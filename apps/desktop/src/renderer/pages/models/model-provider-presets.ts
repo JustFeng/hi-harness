@@ -5,6 +5,7 @@ export interface ModelProviderEndpoint {
   readonly id: string;
   readonly labelKey: MessageKey;
   readonly baseUrl: string;
+  readonly protocolBaseUrls?: Partial<Record<RuntimeModelProtocol, string>>;
   readonly apiKeyUrl?: string;
   readonly workspaceUrlTemplate?: string;
 }
@@ -18,6 +19,7 @@ export interface ModelProviderPreset {
   readonly labelKey?: MessageKey;
   readonly protocols: readonly RuntimeModelProtocol[];
   readonly baseUrl?: string;
+  readonly protocolBaseUrls?: Partial<Record<RuntimeModelProtocol, string>>;
   readonly endpoints?: readonly ModelProviderEndpoint[];
   readonly apiKeyUrl?: string;
 }
@@ -298,18 +300,20 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     group: 'coding-plan',
     label: 'GLM / Z.AI Coding Plan',
     labelKey: 'settings.modelSettings.providerGlmCodingPlan',
-    protocols: ['chat-completions'],
+    protocols: ['chat-completions', 'responses'],
     endpoints: [
       {
         id: 'china',
         labelKey: 'settings.modelSettings.endpointZhipuChina',
         baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
+        protocolBaseUrls: { responses: 'https://open.bigmodel.cn/api/v1' },
         apiKeyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
       },
       {
         id: 'global',
         labelKey: 'settings.modelSettings.endpointZaiGlobal',
         baseUrl: 'https://api.z.ai/api/coding/paas/v4',
+        protocolBaseUrls: { responses: 'https://api.z.ai/api/v1' },
         apiKeyUrl: 'https://z.ai/manage-apikey/apikey-list',
       },
     ],
@@ -452,6 +456,7 @@ export function resolvePresetBaseUrl(
   preset: ModelProviderPreset,
   endpointId?: string,
   workspaceId = '',
+  protocol?: RuntimeModelProtocol,
 ) {
   const endpoint = presetEndpoint(preset, endpointId);
   if (endpoint?.workspaceUrlTemplate && workspaceId) {
@@ -459,7 +464,9 @@ export function resolvePresetBaseUrl(
       ? endpoint.workspaceUrlTemplate.replace('{workspace}', workspaceId)
       : undefined;
   }
-  return endpoint?.baseUrl ?? preset.baseUrl;
+  const protocolBaseUrl =
+    protocol && (endpoint?.protocolBaseUrls?.[protocol] ?? preset.protocolBaseUrls?.[protocol]);
+  return protocolBaseUrl ?? endpoint?.baseUrl ?? preset.baseUrl;
 }
 
 export function resolvePresetApiKeyUrl(preset: ModelProviderPreset, endpointId?: string) {

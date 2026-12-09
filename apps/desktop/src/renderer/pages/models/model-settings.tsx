@@ -390,7 +390,9 @@ function ModelForm({
   const invalidWorkspace =
     Boolean(endpoint?.workspaceUrlTemplate && workspaceId) && !isValidWorkspaceId(workspaceId);
   const workspaceErrorId = useId();
-  const url = preset ? (resolvePresetBaseUrl(preset, endpointId, workspaceId) ?? '') : baseUrl;
+  const url = preset
+    ? (resolvePresetBaseUrl(preset, endpointId, workspaceId, protocol) ?? '')
+    : baseUrl;
   const apiKeyUrl = preset && resolvePresetApiKeyUrl(preset, endpointId);
   const [id] = useState(value?.id ?? crypto.randomUUID());
   function clearDiscovery() {

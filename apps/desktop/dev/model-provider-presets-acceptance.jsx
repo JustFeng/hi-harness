@@ -173,7 +173,7 @@ async function verify(language, kind) {
       [
         'providerGroupCodingPlan',
         kind === 'codex'
-          ? [message('providerVolcengineCodingPlan')]
+          ? [message('providerGlmCodingPlan'), message('providerVolcengineCodingPlan')]
           : [
               message('providerGlmCodingPlan'),
               message('providerAlibabaCodingPlan'),
@@ -241,11 +241,12 @@ async function verify(language, kind) {
     await fill(keyInput(), key);
     await verifyModels(deepSeekUrl);
     await save(deepSeekUrl, kind === 'codex' ? 'responses' : 'chat-completions');
-    if (kind === 'codex') return;
 
     const glmPlan = message('providerGlmCodingPlan');
-    const glmChinaUrl = 'https://open.bigmodel.cn/api/coding/paas/v4';
-    const glmGlobalUrl = 'https://api.z.ai/api/coding/paas/v4';
+    const glmProtocol = kind === 'codex' ? 'responses' : 'chat-completions';
+    const glmPath = kind === 'codex' ? '/api/v1' : '/api/coding/paas/v4';
+    const glmChinaUrl = 'https://open.bigmodel.cn' + glmPath;
+    const glmGlobalUrl = 'https://api.z.ai' + glmPath;
     await startAdd();
     await choose(providerLabel, glmPlan);
     expect(select(regionLabel).textContent, message('endpointZhipuChina'), 'Default GLM site');
@@ -256,7 +257,7 @@ async function verify(language, kind) {
     );
     await fill(keyInput(), key);
     await verifyModels(glmChinaUrl);
-    await save(glmChinaUrl, 'chat-completions');
+    await save(glmChinaUrl, glmProtocol);
 
     await startAdd();
     await choose(providerLabel, glmPlan);
@@ -268,7 +269,8 @@ async function verify(language, kind) {
     expect(keyInput().value, key, 'Changing GLM site preserves the key');
     expect(select(message('modelId')), null, 'Changing GLM site clears a selected model');
     await verifyModels(glmGlobalUrl);
-    await save(glmGlobalUrl, 'chat-completions');
+    await save(glmGlobalUrl, glmProtocol);
+    if (kind === 'codex') return;
 
     await startAdd();
     await choose(providerLabel, 'Moonshot AI (Kimi)');

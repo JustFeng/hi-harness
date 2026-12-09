@@ -94,6 +94,7 @@ test('provider presets are ordered and limited to the protocols supported by the
       'alibaba-model-studio',
       'volcengine-ark',
       'stepfun',
+      'glm-coding-plan',
       'volcengine-coding-plan',
       'openrouter',
       'huggingface',
@@ -110,6 +111,7 @@ test('provider presets are ordered and limited to the protocols supported by the
       preset.id === 'openai' || preset.id === 'xai' ? 'responses' : 'chat-completions';
     assert.equal(defaultProtocolForPreset(preset, piProtocols), expected, preset.id);
   }
+  assert.equal(defaultProtocolForPreset(provider('glm-coding-plan'), ['responses']), 'responses');
   const openRouter = provider('openrouter');
   assert.equal(defaultProtocolForPreset(openRouter, ['responses']), 'responses');
   assert.equal(
@@ -130,6 +132,35 @@ test('catalog URLs resolve for a single endpoint and both Moonshot sites', () =>
   assert.equal(resolvePresetBaseUrl(moonshot, 'global'), 'https://api.moonshot.ai/v1');
   assert.equal(resolvePresetBaseUrl(moonshot, 'china'), 'https://api.moonshot.cn/v1');
   assert.equal(resolvePresetBaseUrl(moonshot, 'unknown'), undefined);
+});
+
+test('GLM Coding Plan uses the base URL for the requested protocol and site', () => {
+  const preset = provider('glm-coding-plan');
+  for (const [site, completionsUrl, responsesUrl] of [
+    ['china', 'https://open.bigmodel.cn/api/coding/paas/v4', 'https://open.bigmodel.cn/api/v1'],
+    ['global', 'https://api.z.ai/api/coding/paas/v4', 'https://api.z.ai/api/v1'],
+  ] as const) {
+    assert.equal(resolvePresetBaseUrl(preset, site, '', 'responses'), responsesUrl);
+    assert.equal(resolvePresetBaseUrl(preset, site, '', 'chat-completions'), completionsUrl);
+    assert.equal(resolvePresetBaseUrl(preset, site), completionsUrl);
+  }
+});
+
+test('site protocol URLs take precedence over preset protocol URLs', () => {
+  const preset = {
+    ...provider('glm-coding-plan'),
+    protocolBaseUrls: { responses: 'https://provider.example/responses' },
+  };
+  assert.equal(
+    resolvePresetBaseUrl(preset, 'china', '', 'responses'),
+    'https://open.bigmodel.cn/api/v1',
+  );
+  const singleSite = { ...provider('deepseek'), protocolBaseUrls: preset.protocolBaseUrls };
+  assert.equal(
+    resolvePresetBaseUrl(singleSite, undefined, '', 'responses'),
+    'https://provider.example/responses',
+  );
+  assert.equal(resolvePresetBaseUrl(singleSite), 'https://api.deepseek.com');
 });
 
 test('Alibaba Cloud URLs resolve for every region and validate workspace host labels', () => {
@@ -325,7 +356,13 @@ test('provider IDs and base URLs are unique and base URLs have no trailing slash
     assert.equal(ids.has(preset.id), false, preset.id);
     ids.add(preset.id);
     const baseUrls = preset.endpoints?.map((endpoint) => endpoint.baseUrl) ?? [preset.baseUrl];
-    for (const url of baseUrls) {
+    const protocolBaseUrls = [
+      ...Object.values(preset.protocolBaseUrls ?? {}),
+      ...(preset.endpoints ?? []).flatMap((endpoint) =>
+        Object.values(endpoint.protocolBaseUrls ?? {}),
+      ),
+    ];
+    for (const url of [...baseUrls, ...protocolBaseUrls]) {
       assert.ok(url, preset.id);
       assert.equal(url.endsWith('/'), false, url);
       assert.equal(urls.has(url), false, url);

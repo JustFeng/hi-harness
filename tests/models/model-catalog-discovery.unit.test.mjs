@@ -83,6 +83,58 @@ test('discoverGptModels maps a refused connection to unavailable', async () => {
   });
 });
 
+test('discoverGptModels filters, deduplicates, and sorts Codex catalog slugs', async (t) => {
+  const baseUrl = 'https://open.bigmodel.cn/api/v1';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, baseUrl + '/models');
+    return Response.json({
+      models: [
+        { slug: 'glm-5.4', supported_in_api: true, visibility: 'list' },
+        { slug: 'glm-5-turbo' },
+        { slug: 'glm-5.3', supported_in_api: true },
+        { slug: 'glm-5.3', visibility: 'list' },
+        { slug: 'not-supported', supported_in_api: false, visibility: 'list' },
+        { slug: 'hidden', visibility: 'hide' },
+        { slug: 'no-visibility', visibility: 'none' },
+        { slug: 'invalid\u0000slug' },
+        { slug: 'x'.repeat(257) },
+      ],
+    });
+  });
+  assert.deepEqual(await settings.api.discoverGptModels(context, { baseUrl, apiKey }), [
+    'glm-5-turbo',
+    'glm-5.3',
+    'glm-5.4',
+  ]);
+});
+
+test('discoverGptModels prefers a valid standard catalog when both formats are present', async (t) => {
+  const baseUrl = 'https://open.bigmodel.cn/api/v1';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ data: [{ id: 'standard-model' }], models: [{ slug: 'codex-model' }] }),
+  );
+  assert.deepEqual(await settings.api.discoverGptModels(context, { baseUrl, apiKey }), [
+    'standard-model',
+  ]);
+});
+
+test('discoverGptModels maps provider error bodies despite HTTP 200', async (t) => {
+  const baseUrl = 'https://open.bigmodel.cn/api/v1';
+  for (const [status, code] of [
+    [401, 'forbidden'],
+    [403, 'forbidden'],
+    [429, 'rate_limited'],
+    [500, 'unavailable'],
+    [undefined, 'unavailable'],
+  ]) {
+    await t.test(`maps body code ${status} to ${code}`, async (t) => {
+      const payload = status === undefined ? { success: false } : { success: false, code: status };
+      t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+      await assert.rejects(settings.api.discoverGptModels(context, { baseUrl, apiKey }), { code });
+    });
+  }
+});
+
 test('discoverGptModels still filters the OpenAI catalog to GPT chat models', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => {
     assert.equal(url, 'https://api.openai.com/v1/models');
