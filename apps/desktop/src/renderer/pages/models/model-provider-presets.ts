@@ -9,11 +9,8 @@ export interface ModelProviderEndpoint {
   readonly workspaceUrlTemplate?: string;
 }
 
-export type ModelProviderGroup = 'global' | 'china' | 'coding-plan' | 'gateway';
-
 export interface ModelProviderPreset {
   readonly id: string;
-  readonly group: ModelProviderGroup;
   readonly label: string;
   readonly labelKey?: MessageKey;
   readonly protocols: readonly RuntimeModelProtocol[];
@@ -28,7 +25,6 @@ const alibabaInternationalApiKeyUrl =
 export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   {
     id: 'openai',
-    group: 'global',
     label: 'OpenAI',
     protocols: ['responses'],
     baseUrl: 'https://api.openai.com/v1',
@@ -36,7 +32,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'xai',
-    group: 'global',
     label: 'xAI',
     protocols: ['responses'],
     baseUrl: 'https://api.x.ai/v1',
@@ -44,7 +39,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'gemini',
-    group: 'global',
     label: 'Google Gemini',
     protocols: ['chat-completions'],
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
@@ -52,7 +46,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'mistral',
-    group: 'global',
     label: 'Mistral AI',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.mistral.ai/v1',
@@ -60,7 +53,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'groq',
-    group: 'global',
     label: 'Groq',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.groq.com/openai/v1',
@@ -68,7 +60,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'together',
-    group: 'global',
     label: 'Together AI',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.together.ai/v1',
@@ -76,7 +67,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'fireworks',
-    group: 'global',
     label: 'Fireworks AI',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.fireworks.ai/inference/v1',
@@ -84,7 +74,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'cerebras',
-    group: 'global',
     label: 'Cerebras',
     protocols: ['chat-completions'],
     baseUrl: 'https://api.cerebras.ai/v1',
@@ -92,7 +81,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'deepinfra',
-    group: 'global',
     label: 'DeepInfra',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.deepinfra.com/v1/openai',
@@ -100,7 +88,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'nvidia-nim',
-    group: 'global',
     label: 'NVIDIA NIM',
     protocols: ['chat-completions'],
     baseUrl: 'https://integrate.api.nvidia.com/v1',
@@ -108,7 +95,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'ollama-cloud',
-    group: 'global',
     label: 'Ollama Cloud',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://ollama.com/v1',
@@ -116,7 +102,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'deepseek',
-    group: 'china',
     label: 'DeepSeek',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://api.deepseek.com',
@@ -124,7 +109,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'zhipu-glm',
-    group: 'china',
     label: 'Zhipu GLM / Z.AI',
     labelKey: 'settings.modelSettings.providerZhipuGlm',
     protocols: ['chat-completions'],
@@ -145,7 +129,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'minimax',
-    group: 'china',
     label: 'MiniMax',
     protocols: ['chat-completions', 'responses'],
     endpoints: [
@@ -165,7 +148,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'moonshot',
-    group: 'china',
     label: 'Moonshot AI (Kimi)',
     protocols: ['chat-completions', 'responses'],
     apiKeyUrl: 'https://platform.kimi.com/console/api-keys',
@@ -184,7 +166,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'alibaba-model-studio',
-    group: 'china',
     label: 'Alibaba Cloud Model Studio (Qwen)',
     labelKey: 'settings.modelSettings.providerAlibabaModelStudio',
     protocols: ['chat-completions', 'responses'],
@@ -215,7 +196,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'volcengine-ark',
-    group: 'china',
     label: 'Volcengine Ark / BytePlus',
     labelKey: 'settings.modelSettings.providerVolcengineArk',
     protocols: ['chat-completions', 'responses'],
@@ -236,7 +216,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'stepfun',
-    group: 'china',
     label: 'StepFun',
     labelKey: 'settings.modelSettings.providerStepfun',
     protocols: ['chat-completions', 'responses'],
@@ -257,7 +236,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'xiaomi-mimo',
-    group: 'china',
     label: 'Xiaomi MiMo',
     labelKey: 'settings.modelSettings.providerXiaomiMimo',
     protocols: ['chat-completions'],
@@ -266,7 +244,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'tencent-hunyuan',
-    group: 'china',
     label: 'Tencent Hunyuan',
     labelKey: 'settings.modelSettings.providerTencentHunyuan',
     protocols: ['chat-completions'],
@@ -275,7 +252,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'siliconflow',
-    group: 'china',
     label: 'SiliconFlow',
     protocols: ['chat-completions'],
     endpoints: [
@@ -295,7 +271,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'glm-coding-plan',
-    group: 'coding-plan',
     label: 'GLM / Z.AI Coding Plan',
     labelKey: 'settings.modelSettings.providerGlmCodingPlan',
     protocols: ['chat-completions'],
@@ -316,7 +291,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'alibaba-coding-plan',
-    group: 'coding-plan',
     label: 'Alibaba Cloud Coding Plan',
     labelKey: 'settings.modelSettings.providerAlibabaCodingPlan',
     protocols: ['chat-completions'],
@@ -337,7 +311,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'volcengine-coding-plan',
-    group: 'coding-plan',
     label: 'Volcengine Ark Coding Plan',
     labelKey: 'settings.modelSettings.providerVolcengineCodingPlan',
     protocols: ['chat-completions', 'responses'],
@@ -346,7 +319,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'stepfun-step-plan',
-    group: 'coding-plan',
     label: 'StepFun Step Plan',
     labelKey: 'settings.modelSettings.providerStepfunPlan',
     protocols: ['chat-completions'],
@@ -367,7 +339,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'xiaomi-token-plan',
-    group: 'coding-plan',
     label: 'Xiaomi Token Plan',
     labelKey: 'settings.modelSettings.providerXiaomiTokenPlan',
     protocols: ['chat-completions'],
@@ -392,7 +363,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'openrouter',
-    group: 'gateway',
     label: 'OpenRouter',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -400,7 +370,6 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'vercel-ai-gateway',
-    group: 'gateway',
     label: 'Vercel AI Gateway',
     protocols: ['chat-completions'],
     baseUrl: 'https://ai-gateway.vercel.sh/v1',
@@ -408,24 +377,12 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: 'huggingface',
-    group: 'gateway',
     label: 'Hugging Face',
     protocols: ['chat-completions', 'responses'],
     baseUrl: 'https://router.huggingface.co/v1',
     apiKeyUrl: 'https://huggingface.co/settings/tokens',
   },
 ];
-
-const providerGroupLabels = {
-  global: 'settings.modelSettings.providerGroupGlobal',
-  china: 'settings.modelSettings.providerGroupChina',
-  'coding-plan': 'settings.modelSettings.providerGroupCodingPlan',
-  gateway: 'settings.modelSettings.providerGroupGateway',
-} as const satisfies Record<ModelProviderGroup, MessageKey>;
-
-export function providerGroupLabelKey(group: ModelProviderGroup) {
-  return providerGroupLabels[group];
-}
 
 export function presetsForProtocols(protocols: readonly RuntimeModelProtocol[]) {
   return MODEL_PROVIDER_PRESETS.filter((preset) => defaultProtocolForPreset(preset, protocols));

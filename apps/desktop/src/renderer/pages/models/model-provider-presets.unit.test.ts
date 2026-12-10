@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { en, zhCN } from '../../i18n/locale-messages.js';
 import {
   defaultProtocolForPreset,
   isValidWorkspaceId,
   MODEL_PROVIDER_PRESETS,
   presetsForProtocols,
-  providerGroupLabelKey,
-  type ModelProviderGroup,
   resolvePresetApiKeyUrl,
   resolvePresetBaseUrl,
 } from './model-provider-presets.js';
@@ -18,62 +15,44 @@ function provider(id: string) {
   return preset;
 }
 
-const providerGroups = {
-  global: [
-    'openai',
-    'xai',
-    'gemini',
-    'mistral',
-    'groq',
-    'together',
-    'fireworks',
-    'cerebras',
-    'deepinfra',
-    'nvidia-nim',
-    'ollama-cloud',
-  ],
-  china: [
-    'deepseek',
-    'zhipu-glm',
-    'minimax',
-    'moonshot',
-    'alibaba-model-studio',
-    'volcengine-ark',
-    'stepfun',
-    'xiaomi-mimo',
-    'tencent-hunyuan',
-    'siliconflow',
-  ],
-  'coding-plan': [
-    'glm-coding-plan',
-    'alibaba-coding-plan',
-    'volcengine-coding-plan',
-    'stepfun-step-plan',
-    'xiaomi-token-plan',
-  ],
-  gateway: ['openrouter', 'vercel-ai-gateway', 'huggingface'],
-} satisfies Record<ModelProviderGroup, string[]>;
+const providerIds = [
+  'openai',
+  'xai',
+  'gemini',
+  'mistral',
+  'groq',
+  'together',
+  'fireworks',
+  'cerebras',
+  'deepinfra',
+  'nvidia-nim',
+  'ollama-cloud',
+  'deepseek',
+  'zhipu-glm',
+  'minimax',
+  'moonshot',
+  'alibaba-model-studio',
+  'volcengine-ark',
+  'stepfun',
+  'xiaomi-mimo',
+  'tencent-hunyuan',
+  'siliconflow',
+  'glm-coding-plan',
+  'alibaba-coding-plan',
+  'volcengine-coding-plan',
+  'stepfun-step-plan',
+  'xiaomi-token-plan',
+  'openrouter',
+  'vercel-ai-gateway',
+  'huggingface',
+];
 
-test('the catalog contains 29 provider presets in group and display order', () => {
+test('the catalog contains 29 provider presets in display order', () => {
   assert.equal(MODEL_PROVIDER_PRESETS.length, 29);
   assert.deepEqual(
-    MODEL_PROVIDER_PRESETS.map(({ group, id }) => [group, id]),
-    Object.entries(providerGroups).flatMap(([group, ids]) => ids.map((id) => [group, id])),
+    MODEL_PROVIDER_PRESETS.map(({ id }) => id),
+    providerIds,
   );
-});
-
-test('provider groups have localized titles in both languages', () => {
-  const labels = [
-    ['global', '国际主流', 'Global providers'],
-    ['china', '国内主流', 'China providers'],
-    ['coding-plan', '编码订阅套餐', 'Coding & Token plans'],
-    ['gateway', '聚合网关', 'Routers & gateways'],
-  ] as const;
-  for (const [group, chinese, english] of labels) {
-    const key = providerGroupLabelKey(group);
-    assert.equal(zhCN[key], chinese);
-    assert.equal(en[key], english);
-  }
 });
 
 test('provider presets are ordered and limited to the protocols supported by the runtime', () => {
@@ -103,7 +82,7 @@ test('provider presets are ordered and limited to the protocols supported by the
   const piPresets = presetsForProtocols(piProtocols);
   assert.deepEqual(
     piPresets.map(({ id }) => id),
-    Object.values(providerGroups).flat(),
+    providerIds,
   );
   for (const preset of piPresets) {
     const expected =
