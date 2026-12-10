@@ -2,9 +2,16 @@ import { startProcess, devSettings, handleShutdown } from './watch.mjs';
 import { desktopMode, desktopSource } from './desktop-options.mjs';
 import { createDevStack, portListening, runtimeReady } from './dev-stack.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
+import { parseLocalPluginArgs } from './local-plugins.mjs';
 
 const log = (message) => console.info(`[dev] ${message}`);
-const args = process.argv.slice(2);
+const { directories: localPlugins, remainingArgs: args } = parseLocalPluginArgs(
+  process.argv.slice(2),
+  process.env,
+);
+const localPluginsEnv = localPlugins.length
+  ? { HH_DEV_LOCAL_PLUGINS: localPlugins.join(process.platform === 'win32' ? ';' : ':') }
+  : {};
 desktopMode(args);
 if (process.platform !== 'darwin')
   throw new Error('pnpm dev requires macOS; use pnpm runtime:dev for the service only');
@@ -42,6 +49,7 @@ if (await portListening('127.0.0.1', 4318)) {
       ownsRuntime = true;
       return startProcess(process.execPath, ['scripts/dev/runtime.mjs'], {
         detached: true,
+        env: { ...process.env, ...localPluginsEnv },
         stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       });
     },

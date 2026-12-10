@@ -1,0 +1,124 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+function splitDirectories(value) {
+  if (!value) return [];
+  return value
+    .split(process.platform === 'win32' ? /[,;]/ : /[:,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/** Parse dev-only --local-plugin flags and HH_DEV_LOCAL_PLUGINS env without affecting desktop args. */
+export function parseLocalPluginArgs(argv = [], env = process.env) {
+  const directories = splitDirectories(env.HH_DEV_LOCAL_PLUGINS);
+  const remainingArgs = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--local-plugin') {
+      const next = argv[++i];
+      if (!next || next.startsWith('--')) throw new Error('Usage: --local-plugin <directory>');
+      directories.push(next);
+    } else if (arg.startsWith('--local-plugin=')) {
+      const value = arg.slice('--local-plugin='.length).trim();
+      if (!value) throw new Error('Usage: --local-plugin=<directory>');
+      directories.push(value);
+    } else {
+      remainingArgs.push(arg);
+    }
+  }
+  const unique = [...new Set(directories.map((dir) => resolve(dir)))];
+  return { directories: unique, remainingArgs };
+}
+
+async function resolveAssetDigest(assetsRoot, assetPath) {
+  if (
+    typeof assetPath !== 'string' ||
+    !assetPath ||
+    isAbsolute(assetPath) ||
+    assetPath.split('/').some((part) => part === '' || part === '.' || part === '..')
+  )
+    throw new Error(`Invalid local plugin UI asset path: ${String(assetPath)}`);
+  const rootReal = await realpath(assetsRoot);
+  const targetReal = await realpath(resolve(rootReal, assetPath));
+  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep))
+    throw new Error(`Local plugin UI asset escapes assets root: ${assetPath}`);
+  const bytes = await readFile(targetReal);
+  return {
+    path: assetPath,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+/** Build a merged temporary plugin catalog with explicitly enabled local development plugins. */
+export async function createDevPluginCatalog(baseCatalogPath, directories) {
+  const baseDir = dirname(resolve(baseCatalogPath));
+  const catalog = JSON.parse(await readFile(baseCatalogPath, 'utf8'));
+  for (const entry of catalog.plugins) {
+    if (entry.module) {
+      if (entry.module.startsWith('.') || isAbsolute(entry.module))
+        entry.module = resolve(baseDir, entry.module);
+    } else if (typeof entry.assets === 'string') {
+      entry.assets = resolve(baseDir, entry.assets);
+    }
+  }
+
+  const seenIds = new Set(catalog.plugins.map((entry) => entry.manifest.id));
+  for (const dir of directories) {
+    const pluginDir = resolve(dir);
+    const pkg = JSON.parse(await readFile(join(pluginDir, 'package.json'), 'utf8'));
+    const descriptor = pkg.hhDevPlugin;
+    if (!descriptor || typeof descriptor !== 'object')
+      throw new Error(`Local plugin ${pluginDir} is missing package.json "hhDevPlugin" metadata`);
+    const entryPath = resolve(pluginDir, descriptor.entry ?? './extension.mjs');
+    const exportName = descriptor.export ?? 'default';
+    const loaded = await import(pathToFileURL(entryPath).href);
+    const definition = loaded[exportName];
+    if (!definition?.manifest?.id)
+      throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
+    if (seenIds.has(definition.manifest.id))
+      throw new Error(`Duplicate plugin id "${definition.manifest.id}" from ${pluginDir}`);
+    seenIds.add(definition.manifest.id);
+
+    let ui;
+    let assets;
+    if (descriptor.ui) {
+      const assetsDir = resolve(pluginDir, descriptor.assets ?? './ui');
+      const files = [];
+      for (const file of descriptor.ui.files ?? []) {
+        files.push(await resolveAssetDigest(assetsDir, file));
+      }
+      ui = {
+        ...descriptor.ui,
+        files,
+      };
+      assets = relative(dirname(entryPath), assetsDir).replaceAll('\\', '/') || '.';
+      if (!assets.startsWith('.') && !isAbsolute(assets)) assets = './' + assets;
+    }
+
+    catalog.plugins.push({
+      manifest: {
+        ...definition.manifest,
+        ...(ui ? { ui } : {}),
+      },
+      ...(assets ? { assets } : {}),
+      module: entryPath,
+      export: exportName,
+      grants: descriptor.grants ?? definition.manifest.capabilities ?? [],
+      ...(descriptor.storageCollections
+        ? { storageCollections: descriptor.storageCollections }
+        : {}),
+      ...(descriptor.defaults ? { defaults: descriptor.defaults } : {}),
+    });
+  }
+
+  const tempDir = await mkdtemp(join(tmpdir(), 'hh-dev-plugins-'));
+  const catalogPath = join(tempDir, 'plugin-catalog.json');
+  await writeFile(catalogPath, JSON.stringify(catalog, null, 2), { flag: 'wx', mode: 0o600 });
+  const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
+  return { catalogPath, cleanup };
+}
