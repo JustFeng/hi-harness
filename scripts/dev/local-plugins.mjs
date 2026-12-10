@@ -54,6 +54,31 @@ async function resolveAssetDigest(assetsRoot, assetPath) {
   };
 }
 
+async function loadLocalPluginDescriptor(dir) {
+  const pluginDir = resolve(dir);
+  const pkg = JSON.parse(await readFile(join(pluginDir, 'package.json'), 'utf8'));
+  const descriptor = pkg.hhDevPlugin;
+  if (!descriptor || typeof descriptor !== 'object')
+    throw new Error(`Local plugin ${pluginDir} is missing package.json "hhDevPlugin" metadata`);
+  const entryPath = resolve(pluginDir, descriptor.entry ?? './extension.mjs');
+  const exportName = descriptor.export ?? 'default';
+  const loaded = await import(pathToFileURL(entryPath).href);
+  const definition = loaded[exportName];
+  if (!definition?.manifest?.id)
+    throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
+  return { pluginDir, descriptor, entryPath, exportName, definition };
+}
+
+/** Resolve manifest IDs for explicitly requested local development plugins. */
+export async function resolveLocalPluginIds(directories) {
+  const ids = [];
+  for (const dir of directories) {
+    const { definition } = await loadLocalPluginDescriptor(dir);
+    ids.push(definition.manifest.id);
+  }
+  return ids;
+}
+
 /** Build a merged temporary plugin catalog with explicitly enabled local development plugins. */
 export async function createDevPluginCatalog(baseCatalogPath, directories) {
   const baseDir = dirname(resolve(baseCatalogPath));
@@ -69,17 +94,8 @@ export async function createDevPluginCatalog(baseCatalogPath, directories) {
 
   const seenIds = new Set(catalog.plugins.map((entry) => entry.manifest.id));
   for (const dir of directories) {
-    const pluginDir = resolve(dir);
-    const pkg = JSON.parse(await readFile(join(pluginDir, 'package.json'), 'utf8'));
-    const descriptor = pkg.hhDevPlugin;
-    if (!descriptor || typeof descriptor !== 'object')
-      throw new Error(`Local plugin ${pluginDir} is missing package.json "hhDevPlugin" metadata`);
-    const entryPath = resolve(pluginDir, descriptor.entry ?? './extension.mjs');
-    const exportName = descriptor.export ?? 'default';
-    const loaded = await import(pathToFileURL(entryPath).href);
-    const definition = loaded[exportName];
-    if (!definition?.manifest?.id)
-      throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
+    const { pluginDir, descriptor, entryPath, exportName, definition } =
+      await loadLocalPluginDescriptor(dir);
     if (seenIds.has(definition.manifest.id))
       throw new Error(`Duplicate plugin id "${definition.manifest.id}" from ${pluginDir}`);
     seenIds.add(definition.manifest.id);

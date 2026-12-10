@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { createDevPluginCatalog, parseLocalPluginArgs } from '../../scripts/dev/local-plugins.mjs';
+import {
+  assertReusedRuntimeLocalPlugins,
+  createDevStack,
+  runtimeReady,
+} from '../../scripts/dev/dev-stack.mjs';
+import {
+  createDevPluginCatalog,
+  parseLocalPluginArgs,
+  resolveLocalPluginIds,
+} from '../../scripts/dev/local-plugins.mjs';
 
 const exec = promisify(execFile);
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -122,4 +132,114 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
     );
   }
   await assert.rejects(() => access(markerFile), { code: 'ENOENT' });
+});
+
+test('createDevStack verifies requested local plugins when reusing an already-ready Runtime', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-dev-reuse-local-plugin-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const fixtureDir = join(dir, 'fixture-plugin');
+  await mkdir(fixtureDir, { recursive: true });
+  await writeFile(
+    join(fixtureDir, 'extension.mjs'),
+    `export const fixture = {
+      manifest: {
+        id: 'fixture-reuse-local',
+        kind: 'extension',
+        version: '0.1.0',
+        contractVersion: 1,
+        implementation: 'experimental',
+      },
+      async create() {},
+    };\n`,
+  );
+  await writeFile(
+    join(fixtureDir, 'package.json'),
+    JSON.stringify({
+      name: 'fixture-reuse-local',
+      type: 'module',
+      hhDevPlugin: { entry: './extension.mjs', export: 'fixture' },
+    }),
+  );
+
+  const requestedIds = await resolveLocalPluginIds([fixtureDir]);
+  assert.deepEqual(requestedIds, ['fixture-reuse-local']);
+
+  let loadedPluginIds = [];
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer dev-fixture-token') {
+      res.writeHead(401).end('{}');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url === '/v1/status') {
+      res.end(JSON.stringify({ protocolVersion: 1, persistence: 'sqlite' }));
+      return;
+    }
+    if (req.url === '/v1/plugins') {
+      res.end(JSON.stringify({ items: loadedPluginIds.map((id) => ({ manifest: { id } })) }));
+      return;
+    }
+    res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const port = server.address().port;
+  const connectionFile = join(dir, 'desktop-connection.json');
+  await writeFile(
+    connectionFile,
+    JSON.stringify({ url: `http://127.0.0.1:${port}`, token: 'dev-fixture-token' }),
+  );
+  const settings = { connectionFile, gateway: { host: '127.0.0.1', port } };
+
+  // 1. Already-ready Runtime missing the requested local plugin must fail with actionable guidance.
+  let runtimeStarts = 0;
+  let desktopStarts = 0;
+  const rejectedStack = createDevStack({
+    ready: () => runtimeReady(settings),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    startRuntime: () => {
+      runtimeStarts++;
+      throw new Error('unexpected startRuntime');
+    },
+    startDesktop: () => {
+      desktopStarts++;
+      throw new Error('unexpected startDesktop');
+    },
+    log: () => {},
+  });
+  await assert.rejects(
+    () => rejectedStack.started,
+    (error) =>
+      error.message.includes('fixture-reuse-local') && error.message.includes('--local-plugin'),
+  );
+  await rejectedStack.close();
+  assert.equal(runtimeStarts, 0);
+  assert.equal(desktopStarts, 0);
+
+  // 2. Already-ready Runtime with the requested local plugin is reused and starts Desktop.
+  loadedPluginIds = ['fixture-reuse-local'];
+  const desktopDeferred = Promise.withResolvers();
+  const acceptedStack = createDevStack({
+    ready: () => runtimeReady(settings),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    startRuntime: () => {
+      runtimeStarts++;
+      throw new Error('unexpected startRuntime');
+    },
+    startDesktop: () => {
+      desktopStarts++;
+      return {
+        child: { pid: null, exitCode: null, signalCode: null, kill() {} },
+        exited: desktopDeferred.promise,
+      };
+    },
+    log: () => {},
+  });
+  assert.equal(await acceptedStack.started, true);
+  assert.equal(runtimeStarts, 0);
+  assert.equal(desktopStarts, 1);
+  desktopDeferred.resolve({ code: 0, signal: null });
+  await acceptedStack.close();
 });
