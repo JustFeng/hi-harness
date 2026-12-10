@@ -20,7 +20,6 @@ import {
   defaultProtocolForPreset,
   isValidWorkspaceId,
   presetsForProtocols,
-  providerGroupLabelKey,
   resolvePresetApiKeyUrl,
   resolvePresetBaseUrl,
 } from './model-provider-presets.js';
@@ -460,7 +459,6 @@ function ModelForm({
             ...presets.map((preset) => ({
               label: preset.labelKey ? t(preset.labelKey) : preset.label,
               value: preset.id,
-              group: t(providerGroupLabelKey(preset.group)),
             })),
             { label: t('settings.modelSettings.customCompatibleService'), value: 'custom' },
           ]}

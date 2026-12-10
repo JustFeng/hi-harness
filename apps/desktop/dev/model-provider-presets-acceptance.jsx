@@ -118,105 +118,70 @@ async function verify(language, kind) {
     expect(link(), 'https://platform.openai.com/api-keys', 'Initial OpenAI key link');
     await fill(keyInput(), key);
     const providers = await options(providerLabel);
-    const expectedGroups = [
-      [
-        'providerGroupGlobal',
-        kind === 'codex'
-          ? [
-              'OpenAI',
-              'xAI',
-              'Mistral AI',
-              'Groq',
-              'Together AI',
-              'Fireworks AI',
-              'DeepInfra',
-              'Ollama Cloud',
-            ]
-          : [
-              'OpenAI',
-              'xAI',
-              'Google Gemini',
-              'Mistral AI',
-              'Groq',
-              'Together AI',
-              'Fireworks AI',
-              'Cerebras',
-              'DeepInfra',
-              'NVIDIA NIM',
-              'Ollama Cloud',
-            ],
-      ],
-      [
-        'providerGroupChina',
-        kind === 'codex'
-          ? [
-              'DeepSeek',
-              'MiniMax',
-              'Moonshot AI (Kimi)',
-              alibaba,
-              message('providerVolcengineArk'),
-              message('providerStepfun'),
-            ]
-          : [
-              'DeepSeek',
-              message('providerZhipuGlm'),
-              'MiniMax',
-              'Moonshot AI (Kimi)',
-              alibaba,
-              message('providerVolcengineArk'),
-              message('providerStepfun'),
-              message('providerXiaomiMimo'),
-              message('providerTencentHunyuan'),
-              'SiliconFlow',
-            ],
-      ],
-      [
-        'providerGroupCodingPlan',
-        kind === 'codex'
-          ? [message('providerGlmCodingPlan'), message('providerVolcengineCodingPlan')]
-          : [
-              message('providerGlmCodingPlan'),
-              message('providerAlibabaCodingPlan'),
-              message('providerVolcengineCodingPlan'),
-              message('providerStepfunPlan'),
-              message('providerXiaomiTokenPlan'),
-            ],
-      ],
-      [
-        'providerGroupGateway',
-        kind === 'codex'
-          ? ['OpenRouter', 'Hugging Face']
-          : ['OpenRouter', 'Vercel AI Gateway', 'Hugging Face'],
-      ],
-    ];
-    const listbox = dialog().querySelector('[role="listbox"]');
-    const groups = [...listbox.querySelectorAll('[role="group"]')];
-    expect(
-      groups.map(
-        (group) => document.getElementById(group.getAttribute('aria-labelledby'))?.textContent,
-      ),
-      expectedGroups.map(([label]) => message(label)),
-      `Group titles for ${kind}`,
-    );
-    for (const [index, [label, expected]] of expectedGroups.entries()) {
-      expect(
-        [...groups[index].querySelectorAll('[role="option"]')].map((option) => option.textContent),
-        expected,
-        `Options in ${message(label)} for ${kind}`,
-      );
-    }
+    const expectedProviders =
+      kind === 'codex'
+        ? [
+            'OpenAI',
+            'xAI',
+            'Mistral AI',
+            'Groq',
+            'Together AI',
+            'Fireworks AI',
+            'DeepInfra',
+            'Ollama Cloud',
+            'DeepSeek',
+            'MiniMax',
+            'Moonshot AI (Kimi)',
+            alibaba,
+            message('providerVolcengineArk'),
+            message('providerStepfun'),
+            message('providerGlmCodingPlan'),
+            message('providerVolcengineCodingPlan'),
+            'OpenRouter',
+            'Hugging Face',
+          ]
+        : [
+            'OpenAI',
+            'xAI',
+            'Google Gemini',
+            'Mistral AI',
+            'Groq',
+            'Together AI',
+            'Fireworks AI',
+            'Cerebras',
+            'DeepInfra',
+            'NVIDIA NIM',
+            'Ollama Cloud',
+            'DeepSeek',
+            message('providerZhipuGlm'),
+            'MiniMax',
+            'Moonshot AI (Kimi)',
+            alibaba,
+            message('providerVolcengineArk'),
+            message('providerStepfun'),
+            message('providerXiaomiMimo'),
+            message('providerTencentHunyuan'),
+            'SiliconFlow',
+            message('providerGlmCodingPlan'),
+            message('providerAlibabaCodingPlan'),
+            message('providerVolcengineCodingPlan'),
+            message('providerStepfunPlan'),
+            message('providerXiaomiTokenPlan'),
+            'OpenRouter',
+            'Vercel AI Gateway',
+            'Hugging Face',
+          ];
     expect(
       providers.map((option) => option.textContent),
-      [...expectedGroups.flatMap(([, entries]) => entries), custom],
+      [...expectedProviders, custom],
       `Provider options for ${kind}`,
     );
-    const lastOption = providers.at(-1);
-    expect(lastOption.closest('[role="group"]'), null, 'Custom is ungrouped');
     expect(
-      lastOption.previousElementSibling?.classList.contains('ui-select-separator'),
-      true,
-      'Custom follows a separator',
+      [...providers[0].parentElement.children].map((child) => child.getAttribute('role')),
+      providers.map(() => 'option'),
+      'The provider picker renders a flat list of options',
     );
+    const lastOption = providers.at(-1);
     const arrow = async (from, key) => {
       await act(async () => {
         from.focus();
@@ -226,9 +191,9 @@ async function verify(language, kind) {
     };
     const lastProvider = providers.at(-2);
     await arrow(lastProvider, 'ArrowDown');
-    expect(document.activeElement === lastOption, true, 'ArrowDown crosses the group boundary');
+    expect(document.activeElement === lastOption, true, 'ArrowDown focuses Custom');
     await arrow(lastOption, 'ArrowUp');
-    expect(document.activeElement === lastProvider, true, 'ArrowUp crosses the group boundary');
+    expect(document.activeElement === lastProvider, true, 'ArrowUp focuses the last preset');
     await click(providers.find((option) => option.textContent === 'OpenRouter'));
     expect(link(), 'https://openrouter.ai/keys', 'OpenRouter key link');
     expect(keyInput().value, '', 'Switching providers clears the key');
@@ -286,7 +251,7 @@ async function verify(language, kind) {
         (child) => child.getAttribute('role') === 'option',
       ),
       true,
-      'The ungrouped Moonshot site picker renders only options',
+      'The Moonshot site picker renders only options',
     );
     await click(sites[1]);
     expect(link(), 'https://platform.kimi.com/console/api-keys', 'China Moonshot key link');
