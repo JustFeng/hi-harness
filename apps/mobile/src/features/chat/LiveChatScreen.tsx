@@ -288,7 +288,7 @@ export function LiveChatScreen({
         }
       />
 
-      {isOfflineBrowsing || !isNetworkOnline ? (
+      {isOfflineBrowsing || (!isNetworkOnline && syncState !== 'connected') ? (
         <View style={[styles.banner, { backgroundColor: theme.colors.drawerActive }]}>
           <MobileIcon name="wifi-off" size={14} color={theme.colors.calloutBar} />
           <Text style={[styles.bannerText, styles.flex, { color: theme.colors.inkSecondary }]}>

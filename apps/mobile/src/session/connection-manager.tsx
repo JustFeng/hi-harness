@@ -760,7 +760,9 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let wasOffline = false;
     const unsubscribe = NetInfo.addEventListener((state) => {
-      const online = state.isConnected !== false && state.isInternetReachable !== false;
+      // Use link connectivity rather than public internet reachability so LAN-only Runtimes
+      // never show a false offline banner when connected over local Wi-Fi.
+      const online = state.isConnected !== false;
       setIsNetworkOnline(online);
       if (online && wasOffline) {
         if (
