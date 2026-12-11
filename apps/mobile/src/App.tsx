@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Settings, StyleSheet, View } from 'react-native';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { ChatDemoMode } from './features/chat/fixtures';
 import { MainChatScreen } from './features/chat/MainChatScreen';
+import { ConnectionFlowScreen } from './features/connection/ConnectionFlowScreen';
 import { NavigationDrawer, type DrawerDestination } from './features/drawer/NavigationDrawer';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
+import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { AppBottomSheet, ListRow } from './ui';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
@@ -47,6 +49,9 @@ function MobileShell({
 }) {
   const { mode, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
+  const { phase, session, profiles, isOfflineBrowsing, pairWithUri, switchProfile, signOut } =
+    useConnection();
+
   const [screen, setScreen] = useState<'main-chat' | 'workbench'>(initialScreen);
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
@@ -54,12 +59,24 @@ function MobileShell({
     'none' | 'chat-options' | 'run-details' | 'approval-details'
   >('none');
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [addingRuntime, setAddingRuntime] = useState(false);
 
+  // Support hhpair://v1?d=... deep links in both dev and release, plus __DEV__ test helpers
   useEffect(() => {
-    if (!__DEV__) return undefined;
-    const applyDevUrl = (url: string | null) => {
+    const handleUrl = (url: string | null) => {
       if (!url) return;
+      if (url.startsWith('hhpair://')) {
+        setAddingRuntime(false);
+        void pairWithUri(url);
+        return;
+      }
+      if (!__DEV__) return;
       const params = parseQueryParams(url);
+      if (params.pair) {
+        setAddingRuntime(false);
+        void pairWithUri(params.pair);
+        return;
+      }
       if (params.lang === 'en' || params.lang === 'zh-CN') setLanguage(params.lang);
       if (params.theme === 'light' || params.theme === 'dark' || params.theme === 'system') {
         setPreference(params.theme);
@@ -79,10 +96,17 @@ function MobileShell({
         setDevSheet(params.sheet);
       }
     };
-    void Linking.getInitialURL().then(applyDevUrl);
-    const sub = Linking.addEventListener('url', ({ url }) => applyDevUrl(url));
+    void Linking.getInitialURL().then(handleUrl);
+    if (__DEV__ && Platform.OS === 'ios') {
+      const devUrl = Settings.get('hhDevUrl');
+      if (typeof devUrl === 'string' && devUrl.trim()) {
+        Settings.set({ hhDevUrl: '' });
+        handleUrl(devUrl.trim());
+      }
+    }
+    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
     return () => sub.remove();
-  }, [setLanguage, setPreference]);
+  }, [pairWithUri, setLanguage, setPreference]);
 
   const handleSelectDestination = (destination: DrawerDestination) => {
     if (destination === 'workbench') {
@@ -96,6 +120,41 @@ function MobileShell({
     setScreen('main-chat');
   };
 
+  const isAuthenticatedShell = (phase === 'connected' && session !== null) || isOfflineBrowsing;
+
+  if (screen === 'workbench') {
+    return (
+      <View style={styles.root}>
+        <StatusBar
+          style={mode === 'dark' ? 'light' : 'dark'}
+          translucent
+          backgroundColor="transparent"
+        />
+        <UiWorkbenchScreen
+          demoMode={demoMode}
+          onChangeDemoMode={setDemoMode}
+          onBackToChat={() => setScreen('main-chat')}
+        />
+      </View>
+    );
+  }
+
+  if (!isAuthenticatedShell || addingRuntime) {
+    return (
+      <View style={styles.root}>
+        <StatusBar
+          style={mode === 'dark' ? 'light' : 'dark'}
+          translucent
+          backgroundColor="transparent"
+        />
+        <ConnectionFlowScreen
+          onOpenWorkbench={__DEV__ ? () => setScreen('workbench') : undefined}
+          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
+        />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.root}>
       <StatusBar
@@ -103,19 +162,11 @@ function MobileShell({
         translucent
         backgroundColor="transparent"
       />
-      {screen === 'workbench' ? (
-        <UiWorkbenchScreen
-          demoMode={demoMode}
-          onChangeDemoMode={setDemoMode}
-          onBackToChat={() => setScreen('main-chat')}
-        />
-      ) : (
-        <MainChatScreen
-          demoMode={demoMode}
-          devSheet={devSheet}
-          onOpenDrawer={() => setDrawerOpen(true)}
-        />
-      )}
+      <MainChatScreen
+        demoMode={demoMode}
+        devSheet={devSheet}
+        onOpenDrawer={() => setDrawerOpen(true)}
+      />
 
       <NavigationDrawer
         open={drawerOpen}
@@ -130,6 +181,42 @@ function MobileShell({
         title={t('nav.settings')}
         onClose={() => setQuickSettingsOpen(false)}
       >
+        {session ? (
+          <ListRow
+            title={session.profile.hostName}
+            subtitle={`${session.profile.accountEmail} · ${session.profile.endpoint}`}
+            icon="server"
+            showDivider
+          />
+        ) : null}
+        {profiles.length > 1
+          ? profiles
+              .filter((p) => p.profileId !== session?.profile.profileId)
+              .map((p) => (
+                <ListRow
+                  key={p.profileId}
+                  title={`${t('connect.switchRuntime')}: ${p.hostName}`}
+                  subtitle={p.endpoint}
+                  icon="server"
+                  showChevron
+                  showDivider
+                  onPress={() => {
+                    setQuickSettingsOpen(false);
+                    void switchProfile(p.profileId);
+                  }}
+                />
+              ))
+          : null}
+        <ListRow
+          title={t('connect.addRuntime')}
+          icon="plus"
+          showChevron
+          showDivider
+          onPress={() => {
+            setQuickSettingsOpen(false);
+            setAddingRuntime(true);
+          }}
+        />
         <ListRow
           title={t('workbench.light')}
           selected={mode === 'light'}
@@ -151,7 +238,16 @@ function MobileShell({
         <ListRow
           title="简体中文"
           selected={language === 'zh-CN'}
+          showDivider
           onPress={() => setLanguage('zh-CN')}
+        />
+        <ListRow
+          title={t('settings.signOut')}
+          destructive
+          onPress={() => {
+            setQuickSettingsOpen(false);
+            void signOut();
+          }}
         />
       </AppBottomSheet>
     </View>
@@ -159,8 +255,8 @@ function MobileShell({
 }
 
 export function App({
-  initialLanguage = 'en',
-  initialAppearance = 'light',
+  initialLanguage,
+  initialAppearance,
   initialScreen = 'main-chat',
   initialDrawerOpen = false,
   initialDemoMode = 'default',
@@ -168,15 +264,17 @@ export function App({
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
-        <ThemeProvider initialPreference={initialAppearance}>
-          <LocaleProvider initialLanguage={initialLanguage}>
-            <BottomSheetModalProvider>
-              <MobileShell
-                initialScreen={initialScreen}
-                initialDrawerOpen={initialDrawerOpen}
-                initialDemoMode={initialDemoMode}
-              />
-            </BottomSheetModalProvider>
+        <ThemeProvider {...(initialAppearance ? { initialPreference: initialAppearance } : {})}>
+          <LocaleProvider {...(initialLanguage ? { initialLanguage } : {})}>
+            <ConnectionProvider>
+              <BottomSheetModalProvider>
+                <MobileShell
+                  initialScreen={initialScreen}
+                  initialDrawerOpen={initialDrawerOpen}
+                  initialDemoMode={initialDemoMode}
+                />
+              </BottomSheetModalProvider>
+            </ConnectionProvider>
           </LocaleProvider>
         </ThemeProvider>
       </SafeAreaProvider>

@@ -1,6 +1,7 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 import { getHhMobileTheme, type HhMobileColorMode, type HhMobileTheme } from '@hh/design-tokens';
+import { readPreference, writePreference } from '../storage/profiles';
 
 export type AppearancePreference = 'system' | HhMobileColorMode;
 
@@ -28,14 +29,25 @@ const monoFamily = Platform.select({
 });
 
 export function ThemeProvider({
-  initialPreference = 'light',
+  initialPreference,
   children,
 }: {
   initialPreference?: AppearancePreference;
   children: ReactNode;
 }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreference] = useState<AppearancePreference>(initialPreference);
+  const [preference, setPreferenceState] = useState<AppearancePreference>(() => {
+    if (initialPreference) return initialPreference;
+    const stored = readPreference('theme_mode');
+    if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+    return 'light';
+  });
+
+  const setPreference = useCallback((next: AppearancePreference) => {
+    setPreferenceState(next);
+    writePreference('theme_mode', next);
+  }, []);
+
   const mode: HhMobileColorMode =
     preference === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : preference;
 
@@ -48,7 +60,7 @@ export function ThemeProvider({
       monoFamily,
       setPreference,
     }),
-    [mode, preference],
+    [mode, preference, setPreference],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

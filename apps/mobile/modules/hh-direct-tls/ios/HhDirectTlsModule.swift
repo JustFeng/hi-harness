@@ -107,6 +107,21 @@ private final class TrustContextSession: NSObject, URLSessionTaskDelegate, URLSe
     self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
   }
 
+  private let lock = NSLock()
+  private var tlsFailureMessages: [Int: String] = [:]
+
+  private func recordTlsFailure(taskIdentifier: Int, message: String) {
+    lock.lock()
+    tlsFailureMessages[taskIdentifier] = message
+    lock.unlock()
+  }
+
+  func consumeTlsFailure(taskIdentifier: Int) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return tlsFailureMessages.removeValue(forKey: taskIdentifier)
+  }
+
   func invalidate() {
     session.invalidateAndCancel()
   }
@@ -124,7 +139,24 @@ private final class TrustContextSession: NSObject, URLSessionTaskDelegate, URLSe
 
   func urlSession(
     _ session: URLSession,
+    task: URLSessionTask,
     didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    handleTrustChallenge(challenge, taskIdentifier: task.taskIdentifier, completionHandler: completionHandler)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    handleTrustChallenge(challenge, taskIdentifier: nil, completionHandler: completionHandler)
+  }
+
+  private func handleTrustChallenge(
+    _ challenge: URLAuthenticationChallenge,
+    taskIdentifier: Int?,
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
   ) {
     let space = challenge.protectionSpace
@@ -140,24 +172,28 @@ private final class TrustContextSession: NSObject, URLSessionTaskDelegate, URLSe
     }
 
     guard trustMode == "pin", let expectedPin = pinnedFingerprint, expectedPin.count == 43 else {
+      if let tid = taskIdentifier { recordTlsFailure(taskIdentifier: tid, message: "Invalid SPKI pin configuration") }
       completionHandler(.cancelAuthenticationChallenge, nil)
       return
     }
 
     guard let chain = SecTrustCopyCertificateChain(serverTrust) as? [SecCertificate],
           let leaf = chain.first else {
+      if let tid = taskIdentifier { recordTlsFailure(taskIdentifier: tid, message: "Missing server TLS certificate") }
       completionHandler(.cancelAuthenticationChallenge, nil)
       return
     }
 
     let leafDer = SecCertificateCopyData(leaf) as Data
     guard let spkiDer = extractSpkiDer(from: leafDer) else {
+      if let tid = taskIdentifier { recordTlsFailure(taskIdentifier: tid, message: "Unable to parse certificate SPKI") }
       completionHandler(.cancelAuthenticationChallenge, nil)
       return
     }
 
     let actualPin = sha256Base64Url(spkiDer)
     guard constantTimeEqual(actualPin, expectedPin) else {
+      if let tid = taskIdentifier { recordTlsFailure(taskIdentifier: tid, message: "SPKI public key fingerprint mismatch") }
       completionHandler(.cancelAuthenticationChallenge, nil)
       return
     }
@@ -173,6 +209,9 @@ private final class TrustContextSession: NSObject, URLSessionTaskDelegate, URLSe
     if evaluated {
       completionHandler(.useCredential, URLCredential(trust: serverTrust))
     } else {
+      if let tid = taskIdentifier {
+        recordTlsFailure(taskIdentifier: tid, message: "TLS certificate hostname or validity check failed")
+      }
       completionHandler(.cancelAuthenticationChallenge, nil)
     }
   }
@@ -377,13 +416,18 @@ public final class HhDirectTlsModule: Module {
         req.httpBody = bodyText.data(using: .utf8)
       }
 
-      let task = trustSession.session.dataTask(with: req) { [weak self] data, response, error in
+      var createdTask: URLSessionDataTask!
+      createdTask = trustSession.session.dataTask(with: req) { [weak self] data, response, error in
         self?.lock.lock()
         self?.activeRequests.removeValue(forKey: requestId)
         self?.lock.unlock()
 
+        let tlsFailure = trustSession.consumeTlsFailure(taskIdentifier: createdTask.taskIdentifier)
+
         if let error = error as NSError? {
-          if error.code == NSURLErrorCancelled {
+          if let tlsFailure {
+            promise.reject("tls_verification_failed", tlsFailure)
+          } else if error.code == NSURLErrorCancelled {
             promise.reject("aborted", "Request aborted")
           } else {
             promise.reject("network_error", error.localizedDescription)
@@ -450,9 +494,9 @@ public final class HhDirectTlsModule: Module {
       }
 
       self.lock.lock()
-      self.activeRequests[requestId] = task
+      self.activeRequests[requestId] = createdTask
       self.lock.unlock()
-      task.resume()
+      createdTask.resume()
     }
 
     Function("cancelRequest") { (requestId: String) in
