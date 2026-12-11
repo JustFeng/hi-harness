@@ -4,11 +4,14 @@ import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import type { SidechatSummary } from '@hh/contracts';
 import type { ChatDemoMode } from './features/chat/fixtures';
-import { MainChatScreen } from './features/chat/MainChatScreen';
+import { LiveChatScreen } from './features/chat/LiveChatScreen';
+import { NewSidechatSheet, SidechatActionsSheet } from './features/chat/SidechatSheets';
 import { ConnectionFlowScreen } from './features/connection/ConnectionFlowScreen';
 import { NavigationDrawer, type DrawerDestination } from './features/drawer/NavigationDrawer';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
+import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { AppBottomSheet, ListRow } from './ui';
@@ -38,77 +41,47 @@ function parseQueryParams(url: string): Readonly<Record<string, string>> {
   return result;
 }
 
-function MobileShell({
+function AuthenticatedWorkspace({
   initialScreen = 'main-chat',
   initialDrawerOpen = false,
   initialDemoMode = 'default',
+  onOpenAddRuntime,
 }: {
   initialScreen?: 'main-chat' | 'workbench';
   initialDrawerOpen?: boolean;
   initialDemoMode?: ChatDemoMode;
+  onOpenAddRuntime(): void;
 }) {
   const { mode, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
-  const { phase, session, profiles, isOfflineBrowsing, pairWithUri, switchProfile, signOut } =
-    useConnection();
+  const { session, profiles: savedProfiles, switchProfile, selectAgent, signOut } = useConnection();
+  const {
+    target,
+    profiles: harnessProfiles,
+    sidechats,
+    goals,
+    unreadNotifications,
+    openMainChat,
+    openGoalChat,
+    openConversation,
+    createSidechat,
+    manageSidechats,
+    refreshWorkspaceLists,
+  } = useChatCoordinator();
 
-  const [screen, setScreen] = useState<'main-chat' | 'workbench'>(initialScreen);
+  const [screen, setScreen] = useState<DrawerDestination>(initialScreen);
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
-  const [devSheet, setDevSheet] = useState<
-    'none' | 'chat-options' | 'run-details' | 'approval-details'
-  >('none');
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
-  const [addingRuntime, setAddingRuntime] = useState(false);
-
-  // Support hhpair://v1?d=... deep links in both dev and release, plus __DEV__ test helpers
-  useEffect(() => {
-    const handleUrl = (url: string | null) => {
-      if (!url) return;
-      if (url.startsWith('hhpair://')) {
-        setAddingRuntime(false);
-        void pairWithUri(url);
-        return;
-      }
-      if (!__DEV__) return;
-      const params = parseQueryParams(url);
-      if (params.pair) {
-        setAddingRuntime(false);
-        void pairWithUri(params.pair);
-        return;
-      }
-      if (params.lang === 'en' || params.lang === 'zh-CN') setLanguage(params.lang);
-      if (params.theme === 'light' || params.theme === 'dark' || params.theme === 'system') {
-        setPreference(params.theme);
-      }
-      if (params.screen === 'main-chat' || params.screen === 'workbench') setScreen(params.screen);
-      if (params.drawer === '1' || params.drawer === 'true') setDrawerOpen(true);
-      if (params.drawer === '0' || params.drawer === 'false') setDrawerOpen(false);
-      if (params.mode === 'default' || params.mode === 'running' || params.mode === 'approval') {
-        setDemoMode(params.mode);
-      }
-      if (
-        params.sheet === 'none' ||
-        params.sheet === 'chat-options' ||
-        params.sheet === 'run-details' ||
-        params.sheet === 'approval-details'
-      ) {
-        setDevSheet(params.sheet);
-      }
-    };
-    void Linking.getInitialURL().then(handleUrl);
-    if (__DEV__ && Platform.OS === 'ios') {
-      const devUrl = Settings.get('hhDevUrl');
-      if (typeof devUrl === 'string' && devUrl.trim()) {
-        Settings.set({ hhDevUrl: '' });
-        handleUrl(devUrl.trim());
-      }
-    }
-    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
-    return () => sub.remove();
-  }, [pairWithUri, setLanguage, setPreference]);
+  const [newSidechatOpen, setNewSidechatOpen] = useState(false);
+  const [selectedSidechat, setSelectedSidechat] = useState<SidechatSummary | null>(null);
 
   const handleSelectDestination = (destination: DrawerDestination) => {
+    if (destination === 'main-chat') {
+      openMainChat();
+      setScreen('main-chat');
+      return;
+    }
     if (destination === 'workbench') {
       setScreen('workbench');
       return;
@@ -117,63 +90,72 @@ function MobileShell({
       setQuickSettingsOpen(true);
       return;
     }
-    setScreen('main-chat');
+    setScreen(destination);
   };
-
-  const isAuthenticatedShell = (phase === 'connected' && session !== null) || isOfflineBrowsing;
 
   if (screen === 'workbench') {
     return (
-      <View style={styles.root}>
-        <StatusBar
-          style={mode === 'dark' ? 'light' : 'dark'}
-          translucent
-          backgroundColor="transparent"
-        />
-        <UiWorkbenchScreen
-          demoMode={demoMode}
-          onChangeDemoMode={setDemoMode}
-          onBackToChat={() => setScreen('main-chat')}
-        />
-      </View>
-    );
-  }
-
-  if (!isAuthenticatedShell || addingRuntime) {
-    return (
-      <View style={styles.root}>
-        <StatusBar
-          style={mode === 'dark' ? 'light' : 'dark'}
-          translucent
-          backgroundColor="transparent"
-        />
-        <ConnectionFlowScreen
-          onOpenWorkbench={__DEV__ ? () => setScreen('workbench') : undefined}
-          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
-        />
-      </View>
+      <UiWorkbenchScreen
+        demoMode={demoMode}
+        onChangeDemoMode={setDemoMode}
+        onBackToChat={() => setScreen('main-chat')}
+      />
     );
   }
 
   return (
     <View style={styles.root}>
-      <StatusBar
-        style={mode === 'dark' ? 'light' : 'dark'}
-        translucent
-        backgroundColor="transparent"
-      />
-      <MainChatScreen
-        demoMode={demoMode}
-        devSheet={devSheet}
-        onOpenDrawer={() => setDrawerOpen(true)}
+      <LiveChatScreen
+        onOpenDrawer={() => {
+          void refreshWorkspaceLists();
+          setDrawerOpen(true);
+        }}
       />
 
       <NavigationDrawer
         open={drawerOpen}
         activeDestination={screen}
+        activeChatTarget={target}
+        goals={goals}
+        sidechats={sidechats}
+        unreadNotifications={unreadNotifications}
         onClose={() => setDrawerOpen(false)}
         onSelectDestination={handleSelectDestination}
-        onSelectConversation={() => setScreen('main-chat')}
+        onSelectGoalChat={(goal) => {
+          openGoalChat(goal.goalId, goal.title);
+          setScreen('main-chat');
+        }}
+        onSelectSidechat={(item) => {
+          openConversation(item.conversationId, item.title);
+          setScreen('main-chat');
+        }}
+        onNewSidechat={() => setNewSidechatOpen(true)}
+        onOpenSidechatActions={(item) => setSelectedSidechat(item)}
+      />
+
+      <NewSidechatSheet
+        visible={newSidechatOpen}
+        profiles={harnessProfiles}
+        onClose={() => setNewSidechatOpen(false)}
+        onCreate={async (profileId) => {
+          await createSidechat(profileId);
+          setScreen('main-chat');
+        }}
+      />
+
+      <SidechatActionsSheet
+        session={selectedSidechat}
+        folders={sidechats?.folders ?? []}
+        onClose={() => setSelectedSidechat(null)}
+        onRename={async (conversationId, name) => {
+          await manageSidechats({ action: 'rename', conversationId, name });
+        }}
+        onMoveToFolder={async (conversationId, folderId) => {
+          await manageSidechats({ action: 'move', conversationId, folderId });
+        }}
+        onToggleArchive={async (conversationId, archived) => {
+          await manageSidechats({ action: 'archive', conversationId, archived });
+        }}
       />
 
       <AppBottomSheet
@@ -189,8 +171,23 @@ function MobileShell({
             showDivider
           />
         ) : null}
-        {profiles.length > 1
-          ? profiles
+        {session && session.agents.length > 1
+          ? session.agents.map((agent) => (
+              <ListRow
+                key={agent.agentId}
+                title={agent.name}
+                subtitle={t('settings.currentAssistant')}
+                selected={agent.agentId === session.agentId}
+                showDivider
+                onPress={() => {
+                  setQuickSettingsOpen(false);
+                  void selectAgent(agent.agentId);
+                }}
+              />
+            ))
+          : null}
+        {savedProfiles.length > 1
+          ? savedProfiles
               .filter((p) => p.profileId !== session?.profile.profileId)
               .map((p) => (
                 <ListRow
@@ -214,7 +211,7 @@ function MobileShell({
           showDivider
           onPress={() => {
             setQuickSettingsOpen(false);
-            setAddingRuntime(true);
+            onOpenAddRuntime();
           }}
         />
         <ListRow
@@ -250,6 +247,116 @@ function MobileShell({
           }}
         />
       </AppBottomSheet>
+    </View>
+  );
+}
+
+function MobileShell({
+  initialScreen = 'main-chat',
+  initialDrawerOpen = false,
+  initialDemoMode = 'default',
+}: {
+  initialScreen?: 'main-chat' | 'workbench';
+  initialDrawerOpen?: boolean;
+  initialDemoMode?: ChatDemoMode;
+}) {
+  const { mode, setPreference } = useTheme();
+  const { setLanguage } = useLocale();
+  const { phase, session, isOfflineBrowsing, pairWithUri } = useConnection();
+
+  const [workbenchFromAuth, setWorkbenchFromAuth] = useState(initialScreen === 'workbench');
+  const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
+  const [addingRuntime, setAddingRuntime] = useState(false);
+
+  useEffect(() => {
+    const handleUrl = (url: string | null) => {
+      if (!url) return;
+      if (url.startsWith('hhpair://')) {
+        setAddingRuntime(false);
+        setWorkbenchFromAuth(false);
+        void pairWithUri(url);
+        return;
+      }
+      if (!__DEV__) return;
+      const params = parseQueryParams(url);
+      if (params.pair) {
+        setAddingRuntime(false);
+        setWorkbenchFromAuth(false);
+        void pairWithUri(params.pair);
+        return;
+      }
+      if (params.lang === 'en' || params.lang === 'zh-CN') setLanguage(params.lang);
+      if (params.theme === 'light' || params.theme === 'dark' || params.theme === 'system') {
+        setPreference(params.theme);
+      }
+      if (params.screen === 'workbench') setWorkbenchFromAuth(true);
+      if (params.screen === 'main-chat') setWorkbenchFromAuth(false);
+      if (params.mode === 'default' || params.mode === 'running' || params.mode === 'approval') {
+        setDemoMode(params.mode);
+      }
+    };
+    void Linking.getInitialURL().then(handleUrl);
+    if (__DEV__ && Platform.OS === 'ios') {
+      const devUrl = Settings.get('hhDevUrl');
+      if (typeof devUrl === 'string' && devUrl.trim()) {
+        Settings.set({ hhDevUrl: '' });
+        handleUrl(devUrl.trim());
+      }
+    }
+    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
+    return () => sub.remove();
+  }, [pairWithUri, setLanguage, setPreference]);
+
+  const isAuthenticatedShell = (phase === 'connected' && session !== null) || isOfflineBrowsing;
+
+  if (workbenchFromAuth) {
+    return (
+      <View style={styles.root}>
+        <StatusBar
+          style={mode === 'dark' ? 'light' : 'dark'}
+          translucent
+          backgroundColor="transparent"
+        />
+        <UiWorkbenchScreen
+          demoMode={demoMode}
+          onChangeDemoMode={setDemoMode}
+          onBackToChat={() => setWorkbenchFromAuth(false)}
+        />
+      </View>
+    );
+  }
+
+  if (!isAuthenticatedShell || addingRuntime) {
+    return (
+      <View style={styles.root}>
+        <StatusBar
+          style={mode === 'dark' ? 'light' : 'dark'}
+          translucent
+          backgroundColor="transparent"
+        />
+        <ConnectionFlowScreen
+          onOpenWorkbench={__DEV__ ? () => setWorkbenchFromAuth(true) : undefined}
+          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <StatusBar
+        style={mode === 'dark' ? 'light' : 'dark'}
+        translucent
+        backgroundColor="transparent"
+      />
+      <ChatCoordinatorProvider>
+        <AuthenticatedWorkspace
+          initialScreen={initialScreen}
+          initialDrawerOpen={initialDrawerOpen}
+          initialDemoMode={demoMode}
+          onOpenAddRuntime={() => setAddingRuntime(true)}
+        />
+      </ChatCoordinatorProvider>
     </View>
   );
 }

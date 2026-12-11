@@ -35,12 +35,12 @@ import type { GatewayServices } from './ports.js';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'GET') {
-    return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/.test(
+    return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|references(?:\/[^/]+)?|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/.test(
       pathname,
     );
   }
   if (method === 'POST') {
-    return /^\/v1\/(?:devices\/(?:pair|login)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
+    return /^\/v1\/(?:devices\/(?:pair|login)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|references\/(?:list|projects|prepare)|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
       pathname,
     );
   }
