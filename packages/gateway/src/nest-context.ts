@@ -27,4 +27,6 @@ export interface GatewayContext {
   active: Set<Promise<void>>;
   draining: boolean;
   allowRegistration: boolean;
+  surface: 'default' | 'direct_access';
+  isLocalRequest(request: IncomingMessage): boolean;
 }

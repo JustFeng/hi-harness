@@ -40,8 +40,13 @@ import {
   petZipMaxBytes,
   MessageReferencesSchema,
   assertDataScope,
+  type DeviceLoginResult,
+  type DevicePlatform,
+  type DirectAccessSettingsUpdate,
+  type DirectAccessStatusView,
   type ErrorCode,
   type JsonValue,
+  type PairingTicketView,
   type RequestContext,
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
@@ -116,6 +121,7 @@ export function observeHttp(
 export const statusCodes: Record<ErrorCode, number> = {
   invalid_request: 400,
   unauthenticated: 401,
+  pairing_invalid: 401,
   forbidden: 403,
   not_found: 404,
   background_target_mismatch: 404,
@@ -623,6 +629,8 @@ export class AccountController {
     return this.deps.localGuestForToken?.(header.slice(7));
   }
   @Get('providers') async providers(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const guest = await this.localGuest(request);
     return {
       items: this.deps.externalLogin?.providers ?? [],
@@ -630,12 +638,16 @@ export class AccountController {
     };
   }
   @Post('external/start') @HttpCode(200) async startExternal(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const provider = this.deps.externalLogin;
     if (!provider)
       throw new ApplicationError('not_implemented', 'External login is not configured');
     return provider.begin(string(await body(request), 'providerId'));
   }
   @Post('external/complete') @HttpCode(200) async completeExternal(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const provider = this.deps.externalLogin;
     if (!provider)
       throw new ApplicationError('not_implemented', 'External login is not configured');
@@ -649,12 +661,17 @@ export class AccountController {
     return this.signIn(request, 'register');
   }
   @Post('login') @HttpCode(200) login(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     return this.signIn(request, 'login');
   }
   @Get('session') @UseGuards(AuthGuard) async session(@Req() request: GatewayRequest) {
     const deps = this.deps;
     const account = await deps.accounts.account(request.context);
     if (!account) throw new ApplicationError('unauthenticated', 'Account is unavailable');
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
     if (
       account.providerId &&
       new URL(request.url!, 'http://localhost').searchParams.get('verifyProvider') === '1'
@@ -662,7 +679,7 @@ export class AccountController {
       const verified = await deps.verifyAccountSession?.(request.context, account.providerId);
       if (verified === false) {
         // The guard already authenticated this bearer. Retire only that hi harness session.
-        await deps.accounts.logout(request.headers.authorization!.slice(7));
+        await deps.accounts.logout(bearer);
         throw new ApplicationError(
           'unauthenticated',
           'External account authorization is no longer valid',
@@ -672,8 +689,9 @@ export class AccountController {
     const agent = (await deps.agents.list(request.context)).find(
       (item) => item.agentId === request.context.scope.agentId,
     )!;
+    const device = bearer && deps.sessionDevice ? await deps.sessionDevice(bearer) : null;
     deps.onAccountSession?.(request.context);
-    return { account, agent };
+    return { account, agent, ...(device ? { device } : {}) };
   }
   @Post('session/reopen')
   @HttpCode(200)
@@ -710,12 +728,240 @@ export class AccountController {
   @UseGuards(AuthGuard)
   async password(@Req() request: GatewayRequest): Promise<AccountLoginResult> {
     const input = await body(request);
-    const result = await this.deps.accounts.changePassword(request.context, {
-      currentPassword: string(input, 'currentPassword'),
-      newPassword: string(input, 'newPassword'),
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
+    const device = bearer && this.deps.sessionDevice ? await this.deps.sessionDevice(bearer) : null;
+    const result = await this.deps.accounts.changePassword(
+      request.context,
+      {
+        currentPassword: string(input, 'currentPassword'),
+        newPassword: string(input, 'newPassword'),
+      },
+      device?.deviceId ?? null,
+    );
+    const agent = (await this.deps.agents.list(request.context)).find(
+      (item) => item.agentId === request.context.scope.agentId,
+    )!;
+    return { ...result, agent, ...(device ? { device } : {}) };
+  }
+}
+
+async function optionalBody(request: IncomingMessage, maxBytes = 128 * 1024) {
+  const hasContent =
+    Number(request.headers['content-length'] ?? 0) > 0 ||
+    request.headers['transfer-encoding'] !== undefined;
+  if (!hasContent) return {};
+  return body(request, maxBytes);
+}
+
+@Controller('v1/devices')
+export class DeviceOnboardingController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  private get deps() {
+    if (this.gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
+    const deps = this.gateway.dependencies;
+    if (!deps?.accounts || !deps.agents)
+      throw new ApplicationError('not_implemented', 'Device authentication is not configured');
+    return { ...deps, accounts: deps.accounts, agents: deps.agents };
+  }
+  private parseDevice(input: Record<string, JsonValue>) {
+    const deviceId = input['deviceId'] !== undefined ? string(input, 'deviceId') : undefined;
+    return {
+      ...(deviceId ? { deviceId } : {}),
+      platform: string(input, 'platform') as DevicePlatform,
+      deviceName: string(input, 'deviceName'),
+    };
+  }
+  private async finishDeviceSignIn(
+    request: GatewayRequest,
+    result: {
+      account: import('@hh/contracts').AccountView;
+      device: import('@hh/contracts').DeviceGrantView;
+      token: string;
+      expiresAt: string;
+    },
+  ): Promise<DeviceLoginResult> {
+    const deps = this.deps;
+    const context = await authenticated(deps, result.token, request.requestId);
+    request.context = context;
+    await deps.conversations.main(context);
+    const agent = await deps.agents.ensureDefault(context);
+    deps.onAccountSession?.(context);
+    return {
+      ...result,
+      agent,
+      runtimeId: deps.directAccess?.runtimeId ?? '',
+    };
+  }
+  @Post('pair')
+  @HttpCode(200)
+  async pair(@Req() request: GatewayRequest): Promise<DeviceLoginResult> {
+    const input = await body(request, 16 * 1024);
+    const result = await this.deps.accounts.exchangePairing({
+      pairingCode: string(input, 'pairingCode'),
+      device: this.parseDevice(input),
     });
-    const { agent } = await this.session(request);
-    return { ...result, agent };
+    return this.finishDeviceSignIn(request, result);
+  }
+  @Post('login')
+  @HttpCode(200)
+  async login(@Req() request: GatewayRequest): Promise<DeviceLoginResult> {
+    const input = await body(request, 16 * 1024);
+    const result = await this.deps.accounts.loginDevice({
+      credentials: {
+        username: string(input, 'username'),
+        password: string(input, 'password'),
+      },
+      device: this.parseDevice(input),
+    });
+    return this.finishDeviceSignIn(request, result);
+  }
+}
+
+@Controller('v1')
+export class DeviceManagementController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  private assertLoopbackSurface(request: GatewayRequest) {
+    if (this.gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
+    if (this.gateway.surface === 'direct_access' || !this.gateway.isLocalRequest(request)) {
+      throw new ApplicationError('not_found', 'Route not found');
+    }
+    const deps = this.gateway.dependencies;
+    if (!deps) throw new ApplicationError('not_found', 'Route not found');
+    return deps;
+  }
+  private async assertHostCredential(
+    request: GatewayRequest,
+    allowBearerFallback: boolean,
+  ): Promise<void> {
+    const deps = this.assertLoopbackSurface(request);
+    const header =
+      request.headers['x-hh-host-credential'] ?? request.headers['x-hh-install-credential'];
+    let credential = typeof header === 'string' ? header : '';
+    if (
+      !credential &&
+      allowBearerFallback &&
+      request.headers.authorization?.startsWith('Bearer ')
+    ) {
+      credential = request.headers.authorization.slice(7);
+    }
+    if (!credential || !(await deps.canManageHost?.(credential))) {
+      throw new ApplicationError('forbidden', 'Host management credential required');
+    }
+  }
+  private async rejectDeviceSession(request: GatewayRequest): Promise<void> {
+    const deps = this.gateway.dependencies;
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
+    if (bearer && deps?.sessionDevice && (await deps.sessionDevice(bearer))) {
+      throw new ApplicationError('forbidden', 'Device sessions cannot access host management');
+    }
+  }
+  @Get('direct-access/status')
+  async directAccessStatus(@Req() request: GatewayRequest): Promise<DirectAccessStatusView> {
+    const deps = this.assertLoopbackSurface(request);
+    await this.assertHostCredential(request, true);
+    if (!deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Direct access is not configured');
+    return deps.directAccess.status();
+  }
+  @Post('direct-access/settings')
+  @HttpCode(200)
+  async updateDirectAccessSettings(
+    @Req() request: GatewayRequest,
+  ): Promise<DirectAccessStatusView> {
+    const deps = this.assertLoopbackSurface(request);
+    await this.assertHostCredential(request, true);
+    if (!deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Direct access is not configured');
+    const input = await body(request, 16 * 1024);
+    const update: DirectAccessSettingsUpdate = {};
+    if (input['enabled'] !== undefined) {
+      if (typeof input['enabled'] !== 'boolean')
+        throw new ApplicationError('invalid_request', 'enabled must be a boolean');
+      update.enabled = input['enabled'];
+    }
+    if (input['port'] !== undefined) {
+      if (
+        typeof input['port'] !== 'number' ||
+        !Number.isInteger(input['port']) ||
+        input['port'] < 0 ||
+        input['port'] > 65535
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'port must be an integer between 0 and 65535',
+        );
+      update.port = input['port'];
+    }
+    if (input['host'] !== undefined) {
+      if (typeof input['host'] !== 'string' || !input['host'].trim())
+        throw new ApplicationError('invalid_request', 'host must be a non-empty string');
+      update.host = input['host'].trim();
+    }
+    if (input['customEndpoints'] !== undefined) {
+      if (
+        !Array.isArray(input['customEndpoints']) ||
+        input['customEndpoints'].length > 16 ||
+        input['customEndpoints'].some((item) => typeof item !== 'string')
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'customEndpoints must be an array of strings',
+        );
+      update.customEndpoints = input['customEndpoints'] as string[];
+    }
+    return deps.directAccess.updateSettings(update);
+  }
+  @Post('devices/pairing')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async createPairing(@Req() request: GatewayRequest): Promise<PairingTicketView> {
+    const deps = this.assertLoopbackSurface(request);
+    await this.rejectDeviceSession(request);
+    await this.assertHostCredential(request, false);
+    if (!deps.accounts || !deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Device pairing is not configured');
+    const input = await optionalBody(request, 4096);
+    const endpoint = input['endpoint'] !== undefined ? string(input, 'endpoint') : undefined;
+    const issued = await deps.accounts.createPairing(request.context);
+    return deps.directAccess.buildPairingTicket(issued, endpoint);
+  }
+  @Post('devices/pairing/clear')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async clearPairing(@Req() request: GatewayRequest) {
+    const deps = this.assertLoopbackSurface(request);
+    await this.rejectDeviceSession(request);
+    await this.assertHostCredential(request, false);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device pairing is not configured');
+    await deps.accounts.clearPairing(request.context);
+    return { ok: true };
+  }
+  @Get('devices')
+  @UseGuards(AuthGuard)
+  async listDevices(@Req() request: GatewayRequest) {
+    const deps = this.assertLoopbackSurface(request);
+    await this.rejectDeviceSession(request);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device management is not configured');
+    const items = await deps.accounts.listDevices(request.context);
+    return { items };
+  }
+  @Post('devices/:deviceId/revoke')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async revokeDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
+    const deps = this.assertLoopbackSurface(request);
+    await this.rejectDeviceSession(request);
+    await this.assertHostCredential(request, false);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device management is not configured');
+    const revoked = await deps.accounts.revokeDevice(request.context, deviceId);
+    return { revoked };
   }
 }
 @Controller('v1/pets')
@@ -865,7 +1111,14 @@ export class PluginController {
     return host;
   }
   private async manage(request: GatewayRequest) {
-    const authorize = this.gateway.dependencies!.authorizePluginManagement;
+    const deps = this.gateway.dependencies!;
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
+    if (bearer && deps.sessionDevice && (await deps.sessionDevice(bearer))) {
+      throw new ApplicationError('forbidden', 'Device sessions cannot manage plugins');
+    }
+    const authorize = deps.authorizePluginManagement;
     if (!authorize) throw new ApplicationError('forbidden', 'Plugin management is not granted');
     await authorize(request.context);
     return this.host();

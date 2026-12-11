@@ -24,6 +24,7 @@ export const SORTED_EVENT_COLLECTIONS: readonly string[] = [...EVENT_COLLECTIONS
 /** Authoritative tables stored in `shared.sqlite` in FK-safe insert order. */
 export const SHARED_AUTHORITATIVE_TABLES = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',
@@ -68,6 +69,7 @@ export const PA_MEMORY_AUTHORITATIVE_TABLES = [
 /** All authoritative base tables across the v2 `1 + 3N` layout (deduplicated). */
 export const ALL_AUTHORITATIVE_TABLES: readonly string[] = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',
