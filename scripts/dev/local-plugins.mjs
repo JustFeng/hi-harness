@@ -57,9 +57,9 @@ async function resolveAssetDigest(assetsRoot, assetPath) {
 async function loadLocalPluginDescriptor(dir) {
   const pluginDir = resolve(dir);
   const pkg = JSON.parse(await readFile(join(pluginDir, 'package.json'), 'utf8'));
-  const descriptor = pkg.hhDevPlugin;
+  const descriptor = pkg.hhPlugin;
   if (!descriptor || typeof descriptor !== 'object')
-    throw new Error(`Local plugin ${pluginDir} is missing package.json "hhDevPlugin" metadata`);
+    throw new Error(`Local plugin ${pluginDir} is missing package.json "hhPlugin" metadata`);
   const entryPath = resolve(pluginDir, descriptor.entry ?? './extension.mjs');
   const exportName = descriptor.export ?? 'default';
   const loaded = await import(pathToFileURL(entryPath).href);
@@ -103,10 +103,11 @@ export async function createDevPluginCatalog(baseCatalogPath, directories) {
     let ui;
     let assets;
     if (descriptor.ui) {
-      const assetsDir = resolve(pluginDir, descriptor.assets ?? './ui');
+      const assetsDir = resolve(pluginDir, './ui');
       const files = [];
       for (const file of descriptor.ui.files ?? []) {
-        files.push(await resolveAssetDigest(assetsDir, file));
+        const assetPath = typeof file === 'string' ? file : file?.path;
+        files.push(await resolveAssetDigest(assetsDir, assetPath));
       }
       ui = {
         ...descriptor.ui,
@@ -116,6 +117,13 @@ export async function createDevPluginCatalog(baseCatalogPath, directories) {
       if (!assets.startsWith('.') && !isAbsolute(assets)) assets = './' + assets;
     }
 
+    const storageCollections = (descriptor.permissions ?? [])
+      .filter(
+        (permission) =>
+          typeof permission === 'string' && permission.startsWith('storage:intercept:'),
+      )
+      .map((permission) => permission.slice('storage:intercept:'.length));
+
     catalog.plugins.push({
       manifest: {
         ...definition.manifest,
@@ -124,11 +132,8 @@ export async function createDevPluginCatalog(baseCatalogPath, directories) {
       ...(assets ? { assets } : {}),
       module: entryPath,
       export: exportName,
-      grants: descriptor.grants ?? definition.manifest.capabilities ?? [],
-      ...(descriptor.storageCollections
-        ? { storageCollections: descriptor.storageCollections }
-        : {}),
-      ...(descriptor.defaults ? { defaults: descriptor.defaults } : {}),
+      grants: definition.manifest.capabilities ?? [],
+      ...(storageCollections.length > 0 ? { storageCollections } : {}),
     });
   }
 

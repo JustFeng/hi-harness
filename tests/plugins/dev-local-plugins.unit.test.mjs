@@ -58,15 +58,18 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
     JSON.stringify({
       name: 'fixture-dev-local',
       type: 'module',
-      hhDevPlugin: {
-        entry: './extension.mjs',
+      hhPlugin: {
+        kind: 'extension',
+        entry: 'extension.mjs',
         export: 'fixture',
-        assets: './ui',
         ui: {
           contractVersion: 1,
           defaultLocale: 'en',
           entries: { desktop: 'index.js' },
-          files: ['index.js', 'style.css'],
+          files: [
+            { path: 'index.js', sha256: '0'.repeat(64) },
+            { path: 'style.css', sha256: '0'.repeat(64) },
+          ],
           contributions: [
             {
               id: 'fixture',
@@ -93,7 +96,11 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
     entry.manifest.ui.files.map((f) => f.path),
     ['index.js', 'style.css'],
   );
-  assert.ok(entry.manifest.ui.files.every((f) => /^[a-f0-9]{64}$/.test(f.sha256)));
+  assert.ok(
+    entry.manifest.ui.files.every(
+      (f) => /^[a-f0-9]{64}$/.test(f.sha256) && f.sha256 !== '0'.repeat(64),
+    ),
+  );
 
   // Sentinel plugin writes a marker file if imported by production entrypoints.
   const sentinelDir = join(dir, 'sentinel-plugin');
@@ -108,7 +115,7 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
     JSON.stringify({
       name: 'sentinel-dev',
       type: 'module',
-      hhDevPlugin: { entry: './index.mjs', export: 'sentinel' },
+      hhPlugin: { kind: 'extension', entry: 'index.mjs', export: 'sentinel' },
     }),
   );
 
@@ -158,7 +165,7 @@ test('createDevStack verifies requested local plugins when reusing an already-re
     JSON.stringify({
       name: 'fixture-reuse-local',
       type: 'module',
-      hhDevPlugin: { entry: './extension.mjs', export: 'fixture' },
+      hhPlugin: { kind: 'extension', entry: 'extension.mjs', export: 'fixture' },
     }),
   );
 
