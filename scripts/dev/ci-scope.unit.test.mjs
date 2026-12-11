@@ -17,6 +17,14 @@ test('CI selects the union of checks for the changed paths', () => {
   assert.deepEqual(flags(['apps/desktop/native/Client.swift']), ['core', 'macos']);
   assert.deepEqual(flags(['apps/desktop/native-windows/Client.cs']), ['core', 'windows']);
   assert.deepEqual(flags(['apps/desktop/src/renderer/main.ts']), ['core', 'macos', 'windows']);
+  assert.deepEqual(flags(['apps/mobile/src/App.tsx']), ['core', 'mobile']);
+  assert.deepEqual(flags(['apps/mobile/modules/hh-direct-tls/ios/Tls.swift']), ['core', 'mobile']);
+  assert.deepEqual(flags(['packages/design-tokens/src/mobile.ts']), [
+    'core',
+    'mobile',
+    'macos',
+    'windows',
+  ]);
   assert.deepEqual(flags(['packages/harness-driver-pi/src/index.ts', 'website/index.html']), [
     'core',
     'website',
@@ -33,6 +41,7 @@ test('CI selects the union of checks for the changed paths', () => {
   ]);
   assert.deepEqual(flags(['pnpm-lock.yaml']), [
     'core',
+    'mobile',
     'macos',
     'windows',
     'docs',
