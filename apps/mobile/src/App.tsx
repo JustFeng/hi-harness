@@ -29,6 +29,7 @@ import { WorkScreen, type WorkTab } from './features/work/WorkScreen';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
+import { readPreference, writePreference } from './storage/profiles';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
 
@@ -369,9 +370,13 @@ function MobileShell({
   const [devRouteRequest, setDevRouteRequest] = useState<string | null>(null);
 
   useEffect(() => {
-    const handleUrl = (url: string | null) => {
+    const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
       if (url.startsWith('hhpair://')) {
+        if (isInitialLaunch && readPreference('last_initial_pair_url') === url) {
+          return;
+        }
+        writePreference('last_initial_pair_url', url);
         setAddingRuntime(false);
         setWorkbenchFromAuth(false);
         void pairWithUri(url);
@@ -380,6 +385,10 @@ function MobileShell({
       if (!__DEV__) return;
       const params = parseQueryParams(url);
       if (params.pair) {
+        if (isInitialLaunch && readPreference('last_initial_pair_url') === params.pair) {
+          return;
+        }
+        writePreference('last_initial_pair_url', params.pair);
         setAddingRuntime(false);
         setWorkbenchFromAuth(false);
         void pairWithUri(params.pair);
@@ -400,15 +409,15 @@ function MobileShell({
         setDemoMode(params.mode);
       }
     };
-    void Linking.getInitialURL().then(handleUrl);
+    void Linking.getInitialURL().then((url) => handleUrl(url, true));
     if (__DEV__ && Platform.OS === 'ios') {
       const devUrl = Settings.get('hhDevUrl');
       if (typeof devUrl === 'string' && devUrl.trim()) {
         Settings.set({ hhDevUrl: '' });
-        handleUrl(devUrl.trim());
+        handleUrl(devUrl.trim(), false);
       }
     }
-    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
+    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url, false));
     return () => sub.remove();
   }, [pairWithUri, setLanguage, setPreference]);
 

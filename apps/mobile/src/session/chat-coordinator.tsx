@@ -116,21 +116,21 @@ function scopeKeyFor(runtimeId: string, accountId: string, agentId: string): str
   return `${runtimeId}::${accountId}::${agentId}`;
 }
 
-function readCachedSnapshot(scopeKey: string, conversationKey: string): ChatSnapshot | null {
+function readCachedJson<T>(scopeKey: string, key: string): T | null {
   try {
     const db = getMobileDatabase();
     const row = db.getFirstSync<{ snapshot_json: string }>(
       'SELECT snapshot_json FROM scoped_snapshots WHERE scope_key = ? AND conversation_id = ?',
-      [scopeKey, conversationKey],
+      [scopeKey, key],
     );
     if (!row?.snapshot_json) return null;
-    return JSON.parse(row.snapshot_json) as ChatSnapshot;
+    return JSON.parse(row.snapshot_json) as T;
   } catch {
     return null;
   }
 }
 
-function writeCachedSnapshot(scopeKey: string, conversationKey: string, snap: ChatSnapshot): void {
+function writeCachedJson(scopeKey: string, key: string, value: unknown): void {
   try {
     const db = getMobileDatabase();
     db.runSync(
@@ -139,11 +139,19 @@ function writeCachedSnapshot(scopeKey: string, conversationKey: string, snap: Ch
        ON CONFLICT(scope_key, conversation_id) DO UPDATE SET
          snapshot_json = excluded.snapshot_json,
          updated_at = excluded.updated_at`,
-      [scopeKey, conversationKey, JSON.stringify(snap), new Date().toISOString()],
+      [scopeKey, key, JSON.stringify(value), new Date().toISOString()],
     );
   } catch {
     // Best-effort offline cache
   }
+}
+
+function readCachedSnapshot(scopeKey: string, conversationKey: string): ChatSnapshot | null {
+  return readCachedJson<ChatSnapshot>(scopeKey, conversationKey);
+}
+
+function writeCachedSnapshot(scopeKey: string, conversationKey: string, snap: ChatSnapshot): void {
+  writeCachedJson(scopeKey, conversationKey, snap);
 }
 
 function readPersistedDraft(scopeKey: string, conversationKey: string): string {
@@ -195,8 +203,14 @@ function isAuthInvalidationError(error: unknown): boolean {
 }
 
 export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
-  const { session, activeProfile, isOfflineBrowsing, appState, handleAuthInvalidated } =
-    useConnection();
+  const {
+    session,
+    activeProfile,
+    isOfflineBrowsing,
+    foregroundCount,
+    appState,
+    handleAuthInvalidated,
+  } = useConnection();
 
   const [target, setTarget] = useState<ActiveChatTarget>({ kind: 'main' });
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
@@ -321,7 +335,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       c.sidechats({ limit: 50 }),
       c.goals(undefined, 50),
       activeSession.transport.request('/v1/notifications') as Promise<{
-        items?: readonly { readAt?: string | null }[];
+        items?: readonly { seen?: boolean }[];
       }>,
     ]);
 
@@ -335,21 +349,28 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
 
     if (sidechatsRes.status === 'fulfilled') {
       setSidechats(sidechatsRes.value);
+      if (currentScopeKey) {
+        writeCachedJson(currentScopeKey, '__workspace_sidechats', sidechatsRes.value);
+      }
     } else {
       checkError(sidechatsRes.reason);
     }
 
     if (goalsRes.status === 'fulfilled') {
-      setGoals([...goalsRes.value.items]);
+      const goalItems = [...goalsRes.value.items];
+      setGoals(goalItems);
+      if (currentScopeKey) {
+        writeCachedJson(currentScopeKey, '__workspace_goals', goalItems);
+      }
     } else {
       checkError(goalsRes.reason);
     }
 
     if (notifRes.status === 'fulfilled') {
       const items = notifRes.value?.items ?? [];
-      setUnreadNotifications(items.filter((item) => !item.readAt).length);
+      setUnreadNotifications(items.filter((item) => !item.seen).length);
     }
-  }, [checkError, session]);
+  }, [checkError, currentScopeKey, session]);
 
   const applyLiveSnapshot = useCallback(
     (incoming: ChatSnapshot, expectedEpoch: number) => {
@@ -508,11 +529,30 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  // Hydrate cached workspace lists immediately for instant startup & offline browsing
+  useEffect(() => {
+    if (!currentScopeKey) return;
+    const cachedGoals = readCachedJson<GoalSummary[]>(currentScopeKey, '__workspace_goals');
+    if (cachedGoals) setGoals(cachedGoals);
+    const cachedSidechats = readCachedJson<SidechatWorkspace>(
+      currentScopeKey,
+      '__workspace_sidechats',
+    );
+    if (cachedSidechats) setSidechats(cachedSidechats);
+  }, [currentScopeKey]);
+
   // Load workspace lists & active chat whenever session or target changes
   useEffect(() => {
     if (!session) return;
     void refreshWorkspaceLists();
   }, [refreshWorkspaceLists, session]);
+
+  // Catch up on foreground resume (background/lock-screen recovery)
+  useEffect(() => {
+    if (foregroundCount === 0 || !session) return;
+    watchSubRef.current?.refresh();
+    void refreshWorkspaceLists();
+  }, [foregroundCount, refreshWorkspaceLists, session]);
 
   useEffect(() => {
     void resolveConversationAndWatch(target);

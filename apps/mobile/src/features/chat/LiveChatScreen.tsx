@@ -72,7 +72,7 @@ export function LiveChatScreen({
 }) {
   const { theme } = useTheme();
   const { t } = useLocale();
-  const { session, isOfflineBrowsing } = useConnection();
+  const { session, isOfflineBrowsing, isNetworkOnline, retryLastConnection } = useConnection();
   const {
     target,
     snapshot,
@@ -103,6 +103,8 @@ export function LiveChatScreen({
   } = useChatCoordinator();
 
   const scrollRef = useRef<ScrollView | null>(null);
+  const nearBottomRef = useRef(true);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [expandedUserIds, setExpandedUserIds] = useState<Record<string, boolean>>({});
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null);
   const [activeQuote, setActiveQuote] = useState<{
@@ -286,12 +288,22 @@ export function LiveChatScreen({
         }
       />
 
-      {isOfflineBrowsing ? (
+      {isOfflineBrowsing || !isNetworkOnline ? (
         <View style={[styles.banner, { backgroundColor: theme.colors.drawerActive }]}>
           <MobileIcon name="wifi-off" size={14} color={theme.colors.calloutBar} />
-          <Text style={[styles.bannerText, { color: theme.colors.inkSecondary }]}>
+          <Text style={[styles.bannerText, styles.flex, { color: theme.colors.inkSecondary }]}>
             {t('connect.offlineBanner')}
           </Text>
+          {isNetworkOnline && isOfflineBrowsing ? (
+            <Pressable
+              onPress={() => void retryLastConnection()}
+              style={({ pressed }) => [styles.bannerRetryBtn, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={[styles.bannerRetryText, { color: theme.colors.inkStrong }]}>
+                {t('common.retry')}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : syncState === 'reconnecting' ? (
         <View style={[styles.banner, { backgroundColor: theme.colors.surfaceSubtle }]}>
@@ -307,340 +319,384 @@ export function LiveChatScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
-        <ScrollView
-          ref={scrollRef}
-          style={styles.flex}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
-          {snapshot?.hasEarlier ? (
-            <Pressable
-              onPress={() => void loadEarlierMessages()}
-              disabled={loadingEarlier}
-              style={styles.loadEarlierBtn}
-              accessibilityRole="button"
-            >
-              {loadingEarlier ? (
-                <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-              ) : (
-                <Text style={[styles.loadEarlierText, { color: theme.colors.inkMuted }]}>
-                  {t('chat.loadEarlier')}
-                </Text>
-              )}
-            </Pressable>
-          ) : null}
-
-          {loading && visibleMessages.length === 0 ? (
-            <View style={styles.emptyState}>
-              <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-            </View>
-          ) : chatError && visibleMessages.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Text style={[styles.emptySubtitle, { color: theme.colors.danger }]}>
-                {chatError}
-              </Text>
-              <Pressable onPress={() => void refreshCurrentChat()} style={styles.retryInline}>
-                <Text style={[styles.retryInlineText, { color: theme.colors.inkStrong }]}>
-                  {t('common.retry')}
-                </Text>
+        <View style={styles.flex}>
+          <ScrollView
+            ref={scrollRef}
+            style={styles.flex}
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={100}
+            onScroll={(e) => {
+              const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+              const distanceFromBottom =
+                contentSize.height - (contentOffset.y + layoutMeasurement.height);
+              const isNear = distanceFromBottom < 120;
+              nearBottomRef.current = isNear;
+              setShowScrollToBottom(distanceFromBottom > 240);
+            }}
+            onContentSizeChange={() => {
+              if (nearBottomRef.current && !loadingEarlier) {
+                scrollRef.current?.scrollToEnd({ animated: false });
+              }
+            }}
+          >
+            {snapshot?.hasEarlier ? (
+              <Pressable
+                onPress={() => void loadEarlierMessages()}
+                disabled={loadingEarlier}
+                style={styles.loadEarlierBtn}
+                accessibilityRole="button"
+              >
+                {loadingEarlier ? (
+                  <ActivityIndicator size="small" color={theme.colors.inkMuted} />
+                ) : (
+                  <Text style={[styles.loadEarlierText, { color: theme.colors.inkMuted }]}>
+                    {t('chat.loadEarlier')}
+                  </Text>
+                )}
               </Pressable>
-            </View>
-          ) : visibleMessages.length === 0 && optimisticSends.length === 0 && !streamingText ? (
-            <View style={styles.emptyState}>
-              <HaiAvatar size={48} />
-              <Text style={[styles.emptySubtitle, { color: theme.colors.inkMuted }]}>
-                {t('chat.emptyMain', { assistant: assistantDisplayName })}
-              </Text>
-            </View>
-          ) : null}
+            ) : null}
 
-          {visibleMessages.map((msg) => {
-            if (msg.role === 'user') {
-              const isLong = msg.text.length > 220;
-              const expanded = Boolean(expandedUserIds[msg.id]);
-              return (
-                <View key={msg.id} style={styles.userRow}>
-                  <Pressable
-                    onLongPress={() => setActionMessage(msg)}
-                    style={[styles.userBubble, { backgroundColor: theme.colors.userBubble }]}
-                  >
-                    {msg.quote ? (
-                      <View
-                        style={[
-                          styles.quoteInsideBubble,
-                          { borderLeftColor: theme.colors.calloutBar },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={2}
-                          style={[styles.quoteText, { color: theme.colors.inkMuted }]}
+            {loading && visibleMessages.length === 0 ? (
+              <View style={styles.emptyState}>
+                <ActivityIndicator size="small" color={theme.colors.inkMuted} />
+              </View>
+            ) : chatError && visibleMessages.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={[styles.emptySubtitle, { color: theme.colors.danger }]}>
+                  {chatError}
+                </Text>
+                <Pressable onPress={() => void refreshCurrentChat()} style={styles.retryInline}>
+                  <Text style={[styles.retryInlineText, { color: theme.colors.inkStrong }]}>
+                    {t('common.retry')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : visibleMessages.length === 0 && optimisticSends.length === 0 && !streamingText ? (
+              <View style={styles.emptyState}>
+                <HaiAvatar size={48} />
+                <Text style={[styles.emptySubtitle, { color: theme.colors.inkMuted }]}>
+                  {t('chat.emptyMain', { assistant: assistantDisplayName })}
+                </Text>
+              </View>
+            ) : null}
+
+            {visibleMessages.map((msg) => {
+              if (msg.role === 'user') {
+                const isLong = msg.text.length > 220;
+                const expanded = Boolean(expandedUserIds[msg.id]);
+                return (
+                  <View key={msg.id} style={styles.userRow}>
+                    <Pressable
+                      onLongPress={() => setActionMessage(msg)}
+                      style={[styles.userBubble, { backgroundColor: theme.colors.userBubble }]}
+                    >
+                      {msg.quote ? (
+                        <View
+                          style={[
+                            styles.quoteInsideBubble,
+                            { borderLeftColor: theme.colors.calloutBar },
+                          ]}
                         >
-                          {msg.quote.text}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {msg.references?.length ? (
-                      <View style={styles.refChipsRow}>
-                        {msg.references.map((ref, idx) => (
-                          <View
-                            key={idx}
-                            style={[
-                              styles.refChip,
-                              {
-                                backgroundColor: theme.colors.surface,
-                                borderColor: theme.colors.border,
-                              },
-                            ]}
+                          <Text
+                            numberOfLines={2}
+                            style={[styles.quoteText, { color: theme.colors.inkMuted }]}
                           >
-                            <MobileIcon
-                              name="reference-chat"
-                              size={12}
-                              color={theme.colors.inkMuted}
-                            />
+                            {msg.quote.text}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {msg.references?.length ? (
+                        <View style={styles.refChipsRow}>
+                          {msg.references.map((ref, idx) => (
+                            <View
+                              key={idx}
+                              style={[
+                                styles.refChip,
+                                {
+                                  backgroundColor: theme.colors.surface,
+                                  borderColor: theme.colors.border,
+                                },
+                              ]}
+                            >
+                              <MobileIcon
+                                name="reference-chat"
+                                size={12}
+                                color={theme.colors.inkMuted}
+                              />
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.refChipText, { color: theme.colors.inkSecondary }]}
+                              >
+                                {ref.title}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                      {msg.attachments?.length ? (
+                        <MessageAttachmentsRow attachments={msg.attachments} />
+                      ) : null}
+                      {msg.text ? (
+                        <Text
+                          numberOfLines={isLong && !expanded ? 4 : undefined}
+                          style={[styles.userText, { color: theme.colors.inkStrong }]}
+                        >
+                          {msg.text}
+                        </Text>
+                      ) : null}
+                      {isLong ? (
+                        <Pressable
+                          onPress={() =>
+                            setExpandedUserIds((prev) => ({ ...prev, [msg.id]: !expanded }))
+                          }
+                          style={styles.showMoreBtn}
+                        >
+                          <Text style={[styles.showMoreText, { color: theme.colors.inkMuted }]}>
+                            {expanded ? t('chat.showLess') : t('chat.showMore')}
+                          </Text>
+                          <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
+                        </Pressable>
+                      ) : null}
+                    </Pressable>
+                  </View>
+                );
+              }
+
+              const msgArtifacts =
+                snapshot?.artifacts?.filter((art) => msg.runId && art.runId === msg.runId) ?? [];
+
+              return (
+                <Pressable
+                  key={msg.id}
+                  onLongPress={() => setActionMessage(msg)}
+                  style={styles.assistantBlock}
+                >
+                  <View style={styles.assistantMeta}>
+                    <HaiAvatar size={22} />
+                    <Text style={[styles.assistantName, { color: theme.colors.inkStrong }]}>
+                      {assistantDisplayName}
+                    </Text>
+                    <Text style={[styles.assistantTime, { color: theme.colors.inkFaint }]}>
+                      {formatShortTime(msg.createdAt)}
+                    </Text>
+                  </View>
+
+                  <MarkdownView content={msg.text} />
+
+                  {msgArtifacts.length > 0 ? (
+                    <View style={styles.artifactList}>
+                      {msgArtifacts.map((artifact) => (
+                        <Pressable
+                          key={artifact.id}
+                          onPress={() =>
+                            snapshot && onOpenArtifact?.(snapshot.conversationId, artifact)
+                          }
+                          style={[
+                            styles.artifactCard,
+                            {
+                              backgroundColor: theme.colors.surfaceSubtle,
+                              borderColor: theme.colors.border,
+                            },
+                          ]}
+                        >
+                          <MobileIcon name="file" size={16} color={theme.colors.calloutBar} />
+                          <View style={styles.flex}>
                             <Text
                               numberOfLines={1}
-                              style={[styles.refChipText, { color: theme.colors.inkSecondary }]}
+                              style={[styles.artifactTitle, { color: theme.colors.inkStrong }]}
                             >
-                              {ref.title}
+                              {artifact.title}
                             </Text>
+                            {artifact.summary ? (
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.artifactSummary, { color: theme.colors.inkMuted }]}
+                              >
+                                {artifact.summary}
+                              </Text>
+                            ) : null}
                           </View>
-                        ))}
-                      </View>
-                    ) : null}
-                    {msg.attachments?.length ? (
-                      <MessageAttachmentsRow attachments={msg.attachments} />
-                    ) : null}
-                    {msg.text ? (
-                      <Text
-                        numberOfLines={isLong && !expanded ? 4 : undefined}
-                        style={[styles.userText, { color: theme.colors.inkStrong }]}
-                      >
-                        {msg.text}
-                      </Text>
-                    ) : null}
-                    {isLong ? (
-                      <Pressable
-                        onPress={() =>
-                          setExpandedUserIds((prev) => ({ ...prev, [msg.id]: !expanded }))
-                        }
-                        style={styles.showMoreBtn}
-                      >
-                        <Text style={[styles.showMoreText, { color: theme.colors.inkMuted }]}>
-                          {expanded ? t('chat.showLess') : t('chat.showMore')}
-                        </Text>
-                        <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
-                      </Pressable>
-                    ) : null}
-                  </Pressable>
-                </View>
+                          <MobileIcon
+                            name="chevron-right"
+                            size={15}
+                            color={theme.colors.inkMuted}
+                          />
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  <View style={styles.assistantFooter}>
+                    <View style={styles.assistantFooterLeft}>
+                      <StatusLabel tone="success" label={t('chat.completed')} />
+                      {msg.runId ? (
+                        <Pressable
+                          onPress={() => openRunSteps(msg.runId)}
+                          style={styles.viewStepsBtn}
+                          accessibilityRole="button"
+                        >
+                          <Text style={[styles.viewStepsLabel, { color: theme.colors.inkMuted }]}>
+                            {t('chat.viewSteps')}
+                          </Text>
+                          <MobileIcon name="chevron-down" size={13} color={theme.colors.inkMuted} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <IconButton
+                      icon="copy"
+                      size={16}
+                      color={theme.colors.inkMuted}
+                      accessibilityLabel={t('chat.sheet.copyText')}
+                      onPress={() => {
+                        void Clipboard.setStringAsync(msg.text);
+                        showToast(t('chat.copied'));
+                      }}
+                    />
+                  </View>
+                </Pressable>
               );
-            }
+            })}
 
-            const msgArtifacts =
-              snapshot?.artifacts?.filter((art) => msg.runId && art.runId === msg.runId) ?? [];
+            {optimisticSends.map((pending) => (
+              <View key={pending.clientMessageId} style={styles.userRow}>
+                <View
+                  style={[
+                    styles.userBubble,
+                    { backgroundColor: theme.colors.userBubble, opacity: 0.72 },
+                  ]}
+                >
+                  <Text style={[styles.userText, { color: theme.colors.inkStrong }]}>
+                    {pending.text}
+                  </Text>
+                </View>
+              </View>
+            ))}
 
-            return (
-              <Pressable
-                key={msg.id}
-                onLongPress={() => setActionMessage(msg)}
-                style={styles.assistantBlock}
-              >
+            {failedSends.map((failed) => (
+              <View key={failed.clientMessageId} style={styles.userRow}>
+                <View
+                  style={[
+                    styles.userBubble,
+                    {
+                      backgroundColor: theme.colors.dangerSoft,
+                      borderWidth: 1,
+                      borderColor: theme.colors.dangerBorder,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.userText, { color: theme.colors.inkStrong }]}>
+                    {failed.text}
+                  </Text>
+                  <View style={styles.failedActions}>
+                    <Pressable
+                      onPress={() => void retryFailedSend(failed.clientMessageId)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={[styles.failedRetry, { color: theme.colors.danger }]}>
+                        {t('chat.retry')}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => dismissFailedSend(failed.clientMessageId)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={[styles.failedDismiss, { color: theme.colors.inkMuted }]}>
+                        {t('common.delete')}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ))}
+
+            {isRunning ? (
+              <View style={styles.assistantBlock}>
                 <View style={styles.assistantMeta}>
                   <HaiAvatar size={22} />
                   <Text style={[styles.assistantName, { color: theme.colors.inkStrong }]}>
                     {assistantDisplayName}
                   </Text>
-                  <Text style={[styles.assistantTime, { color: theme.colors.inkFaint }]}>
-                    {formatShortTime(msg.createdAt)}
-                  </Text>
-                </View>
-
-                <MarkdownView content={msg.text} />
-
-                {msgArtifacts.length > 0 ? (
-                  <View style={styles.artifactList}>
-                    {msgArtifacts.map((artifact) => (
-                      <Pressable
-                        key={artifact.id}
-                        onPress={() =>
-                          snapshot && onOpenArtifact?.(snapshot.conversationId, artifact)
-                        }
-                        style={[
-                          styles.artifactCard,
-                          {
-                            backgroundColor: theme.colors.surfaceSubtle,
-                            borderColor: theme.colors.border,
-                          },
-                        ]}
-                      >
-                        <MobileIcon name="file" size={16} color={theme.colors.calloutBar} />
-                        <View style={styles.flex}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.artifactTitle, { color: theme.colors.inkStrong }]}
-                          >
-                            {artifact.title}
-                          </Text>
-                          {artifact.summary ? (
-                            <Text
-                              numberOfLines={1}
-                              style={[styles.artifactSummary, { color: theme.colors.inkMuted }]}
-                            >
-                              {artifact.summary}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <MobileIcon name="chevron-right" size={15} color={theme.colors.inkMuted} />
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
-
-                <View style={styles.assistantFooter}>
-                  <View style={styles.assistantFooterLeft}>
-                    <StatusLabel tone="success" label={t('chat.completed')} />
-                    {msg.runId ? (
-                      <Pressable
-                        onPress={() => openRunSteps(msg.runId)}
-                        style={styles.viewStepsBtn}
-                        accessibilityRole="button"
-                      >
-                        <Text style={[styles.viewStepsLabel, { color: theme.colors.inkMuted }]}>
-                          {t('chat.viewSteps')}
-                        </Text>
-                        <MobileIcon name="chevron-down" size={13} color={theme.colors.inkMuted} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  <IconButton
-                    icon="copy"
-                    size={16}
-                    color={theme.colors.inkMuted}
-                    accessibilityLabel={t('chat.sheet.copyText')}
-                    onPress={() => {
-                      void Clipboard.setStringAsync(msg.text);
-                      showToast(t('chat.copied'));
-                    }}
+                  <StatusLabel
+                    tone={snapshot?.status === 'awaiting_approval' ? 'warning' : 'neutral'}
+                    label={
+                      snapshot?.status === 'awaiting_approval'
+                        ? t('chat.waitingApproval')
+                        : t('chat.running')
+                    }
                   />
                 </View>
-              </Pressable>
-            );
-          })}
 
-          {optimisticSends.map((pending) => (
-            <View key={pending.clientMessageId} style={styles.userRow}>
-              <View
-                style={[
-                  styles.userBubble,
-                  { backgroundColor: theme.colors.userBubble, opacity: 0.72 },
-                ]}
-              >
-                <Text style={[styles.userText, { color: theme.colors.inkStrong }]}>
-                  {pending.text}
-                </Text>
+                {streamingText ? <MarkdownView content={streamingText} /> : null}
+
+                {pendingApprovals.map((approval) => (
+                  <LiveApprovalCard
+                    key={approval.id}
+                    approval={approval}
+                    submitting={submittingApproval}
+                    onDecision={(decision) => {
+                      setSubmittingApproval(true);
+                      void respondApproval(approval.id, decision)
+                        .then(() =>
+                          showToast(
+                            decision === 'deny'
+                              ? t('chat.approval.deniedNotice')
+                              : t('chat.approval.approvedNotice'),
+                          ),
+                        )
+                        .finally(() => setSubmittingApproval(false));
+                    }}
+                  />
+                ))}
+
+                {snapshot?.userInputRequests?.slice(0, 1).map((req) => (
+                  <LiveUserInputCard
+                    key={req.id}
+                    request={req}
+                    submitting={submittingInput}
+                    onSubmit={(answers) => {
+                      setSubmittingInput(true);
+                      void respondUserInput(req.runId, req.id, answers).finally(() =>
+                        setSubmittingInput(false),
+                      );
+                    }}
+                  />
+                ))}
+
+                <Pressable
+                  onPress={() => openRunSteps(snapshot?.runId)}
+                  style={styles.viewStepsBtn}
+                >
+                  <Text style={[styles.viewStepsLabel, { color: theme.colors.inkMuted }]}>
+                    {t('chat.viewSteps')}
+                  </Text>
+                  <MobileIcon name="chevron-down" size={13} color={theme.colors.inkMuted} />
+                </Pressable>
               </View>
-            </View>
-          ))}
+            ) : null}
+          </ScrollView>
 
-          {failedSends.map((failed) => (
-            <View key={failed.clientMessageId} style={styles.userRow}>
-              <View
-                style={[
-                  styles.userBubble,
-                  {
-                    backgroundColor: theme.colors.dangerSoft,
-                    borderWidth: 1,
-                    borderColor: theme.colors.dangerBorder,
-                  },
-                ]}
-              >
-                <Text style={[styles.userText, { color: theme.colors.inkStrong }]}>
-                  {failed.text}
-                </Text>
-                <View style={styles.failedActions}>
-                  <Pressable
-                    onPress={() => void retryFailedSend(failed.clientMessageId)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={[styles.failedRetry, { color: theme.colors.danger }]}>
-                      {t('chat.retry')}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => dismissFailedSend(failed.clientMessageId)}
-                    accessibilityRole="button"
-                  >
-                    <Text style={[styles.failedDismiss, { color: theme.colors.inkMuted }]}>
-                      {t('common.delete')}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            </View>
-          ))}
-
-          {isRunning ? (
-            <View style={styles.assistantBlock}>
-              <View style={styles.assistantMeta}>
-                <HaiAvatar size={22} />
-                <Text style={[styles.assistantName, { color: theme.colors.inkStrong }]}>
-                  {assistantDisplayName}
-                </Text>
-                <StatusLabel
-                  tone={snapshot?.status === 'awaiting_approval' ? 'warning' : 'neutral'}
-                  label={
-                    snapshot?.status === 'awaiting_approval'
-                      ? t('chat.waitingApproval')
-                      : t('chat.running')
-                  }
-                />
-              </View>
-
-              {streamingText ? <MarkdownView content={streamingText} /> : null}
-
-              {pendingApprovals.map((approval) => (
-                <LiveApprovalCard
-                  key={approval.id}
-                  approval={approval}
-                  submitting={submittingApproval}
-                  onDecision={(decision) => {
-                    setSubmittingApproval(true);
-                    void respondApproval(approval.id, decision)
-                      .then(() =>
-                        showToast(
-                          decision === 'deny'
-                            ? t('chat.approval.deniedNotice')
-                            : t('chat.approval.approvedNotice'),
-                        ),
-                      )
-                      .finally(() => setSubmittingApproval(false));
-                  }}
-                />
-              ))}
-
-              {snapshot?.userInputRequests?.slice(0, 1).map((req) => (
-                <LiveUserInputCard
-                  key={req.id}
-                  request={req}
-                  submitting={submittingInput}
-                  onSubmit={(answers) => {
-                    setSubmittingInput(true);
-                    void respondUserInput(req.runId, req.id, answers).finally(() =>
-                      setSubmittingInput(false),
-                    );
-                  }}
-                />
-              ))}
-
-              <Pressable onPress={() => openRunSteps(snapshot?.runId)} style={styles.viewStepsBtn}>
-                <Text style={[styles.viewStepsLabel, { color: theme.colors.inkMuted }]}>
-                  {t('chat.viewSteps')}
-                </Text>
-                <MobileIcon name="chevron-down" size={13} color={theme.colors.inkMuted} />
-              </Pressable>
-            </View>
+          {showScrollToBottom ? (
+            <Pressable
+              onPress={() => {
+                nearBottomRef.current = true;
+                setShowScrollToBottom(false);
+                scrollRef.current?.scrollToEnd({ animated: true });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Scroll to bottom"
+              style={[
+                styles.scrollBottomBtn,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.borderStrong,
+                },
+              ]}
+            >
+              <MobileIcon name="arrow-down" size={16} color={theme.colors.inkStrong} />
+            </Pressable>
           ) : null}
-        </ScrollView>
+        </View>
 
         {toast ? (
           <View style={[styles.toastPill, { backgroundColor: theme.colors.primaryButton }]}>
@@ -1255,6 +1311,30 @@ const styles = StyleSheet.create({
   bannerText: {
     fontSize: 12.5,
     fontWeight: '500',
+  },
+  bannerRetryBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  bannerRetryText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  scrollBottomBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
   },
   scrollContent: {
     paddingHorizontal: 18,

@@ -21,7 +21,10 @@ function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView })
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
-    if (dataUri || !session) return;
+    if (dataUri || !session) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     void session.transport

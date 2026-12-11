@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import type { AgentView, DevicePlatform } from '@hh/contracts';
 import {
   GatewayClientError,
@@ -114,6 +115,8 @@ export interface ConnectionContextValue {
   enterOfflineMode(): void;
   handleAuthInvalidated(reason?: string): Promise<void>;
   readonly isOfflineBrowsing: boolean;
+  readonly isNetworkOnline: boolean;
+  readonly foregroundCount: number;
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
@@ -197,6 +200,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [connectingHostLabel, setConnectingHostLabel] = useState<string | null>(null);
   const [failure, setFailure] = useState<ConnectionFailure | null>(null);
   const [isOfflineBrowsing, setIsOfflineBrowsing] = useState(false);
+  const [isNetworkOnline, setIsNetworkOnline] = useState(true);
+  const [foregroundCount, setForegroundCount] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const attemptIdRef = useRef(0);
@@ -742,6 +747,66 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     setIsOfflineBrowsing(true);
   }, [appState]);
 
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const offlineRef = useRef(isOfflineBrowsing);
+  offlineRef.current = isOfflineBrowsing;
+  const failureRef = useRef(failure);
+  failureRef.current = failure;
+  const networkOnlineRef = useRef(isNetworkOnline);
+  networkOnlineRef.current = isNetworkOnline;
+
+  // Monitor network reachability for weak-network banner & silent reconnect
+  useEffect(() => {
+    let wasOffline = false;
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      const online = state.isConnected !== false && state.isInternetReachable !== false;
+      setIsNetworkOnline(online);
+      if (online && wasOffline) {
+        if (
+          offlineRef.current ||
+          (phaseRef.current === 'failed' && failureRef.current?.kind === 'network')
+        ) {
+          void retryLastConnection();
+        }
+      }
+      wasOffline = !online;
+    });
+    return () => unsubscribe();
+  }, [retryLastConnection]);
+
+  // Monitor AppState foreground/background transitions for catch-up sync & lock-screen revocation check
+  useEffect(() => {
+    let previousState: AppStateStatus = AppState.currentState;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const resumed =
+        (previousState === 'background' || previousState === 'inactive') && nextState === 'active';
+      previousState = nextState;
+      if (!resumed) return;
+
+      setForegroundCount((count) => count + 1);
+      const currentSession = sessionRef.current;
+      if (currentSession) {
+        // Lightweight session check catches revocation that occurred while backgrounded or locked
+        const deviceClient = createDeviceClient(currentSession.transport);
+        void deviceClient.session().catch((err) => {
+          if (
+            err instanceof GatewayClientError &&
+            (err.status === 401 ||
+              err.code === 'unauthorized' ||
+              err.code === 'device_revoked' ||
+              err.code === 'session_expired')
+          ) {
+            void handleAuthInvalidated(err.message);
+          }
+        });
+      } else if (offlineRef.current && networkOnlineRef.current) {
+        void retryLastConnection();
+      }
+    });
+    return () => sub.remove();
+  }, [handleAuthInvalidated, retryLastConnection]);
+
   const value = useMemo<ConnectionContextValue>(
     () => ({
       phase,
@@ -763,6 +828,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       enterOfflineMode,
       handleAuthInvalidated,
       isOfflineBrowsing,
+      isNetworkOnline,
+      foregroundCount,
     }),
     [
       phase,
@@ -784,6 +851,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       enterOfflineMode,
       handleAuthInvalidated,
       isOfflineBrowsing,
+      isNetworkOnline,
+      foregroundCount,
     ],
   );
 
