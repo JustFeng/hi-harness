@@ -96,6 +96,7 @@ import {
   type ToolService,
 } from '@hh/tools';
 import { createWorkspaceReader } from './workspace-read.js';
+import { createChatAttachmentService } from './chat-attachments.js';
 import {
   deleteSkill,
   installSkill,
@@ -1113,6 +1114,10 @@ async function startWithProvider(
       goalsRoot: join(storage.databasePath, '..', '..', 'goals'),
       subagentResultsRoot: join(storage.databasePath, '..', '..', 'subagent-results'),
     }),
+  });
+  const chatAttachments = createChatAttachmentService({
+    storage,
+    workspace: async (context) => (await agents.getDefinition(context)).workspace,
   });
   const goalHooks: GoalMutationHooks = {
     async onGoalCreated(context, goalId) {
@@ -2764,6 +2769,7 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              chatAttachments,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2863,6 +2869,7 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              chatAttachments,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,

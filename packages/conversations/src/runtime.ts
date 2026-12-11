@@ -1,4 +1,5 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
+import { extractAttachmentViews } from '@hh/contracts/chat-attachment';
 import { observePreparation } from '@hh/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hh/contracts';
@@ -1469,11 +1470,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               })
               .join('\n\n');
         }
+        const extractedAttachments = text.includes('/.hh-attachments/')
+          ? extractAttachmentViews(text).attachments
+          : [];
         return {
           id: m.messageId,
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
+          ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
           ...(m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),

@@ -592,30 +592,16 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       ]);
 
       try {
-        let updated: ChatSnapshot;
-        if (attachmentIds?.length) {
-          // M3 generic Runtime attachment path
-          updated = (await activeSession.transport.request(
-            `/v1/chat/conversations/${encodeURIComponent(current.conversationId)}/messages`,
-            'POST',
-            {
-              text: trimmed,
-              clientMessageId,
-              attachmentIds,
-              ...(references?.length ? { references } : {}),
-              ...(quote ? { quote } : {}),
-            },
-          )) as ChatSnapshot;
-        } else {
-          updated = await c.send(
-            current.conversationId,
-            trimmed,
-            clientMessageId,
-            undefined,
-            references?.length ? references : undefined,
-            quote,
-          );
-        }
+        const updated = await c.send(
+          current.conversationId,
+          trimmed,
+          clientMessageId,
+          undefined,
+          references?.length ? references : undefined,
+          quote,
+          undefined,
+          attachmentIds?.length ? attachmentIds : undefined,
+        );
         applyLiveSnapshot(updated, epoch);
         setOptimisticSends((prev) =>
           prev.filter((item) => item.clientMessageId !== clientMessageId),

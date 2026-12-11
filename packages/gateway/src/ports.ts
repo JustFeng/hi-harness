@@ -85,6 +85,7 @@ export interface GatewayServices {
   onHttpError?: import('./api.js').GatewayDependencies['onHttpError'];
   taskConfirmations?: import('@hh/contracts').TaskConfirmationService;
   sessionReferences?: import('@hh/contracts').SessionReferenceService;
+  chatAttachments?: GatewayChatAttachments;
   diagnosticReports?: {
     accept(context: RequestContext, input: JsonValue): Promise<{ reportId: string }>;
   };
@@ -206,4 +207,26 @@ export interface GatewayAuthorization {
   begin(context: RequestContext, connectionId: string): Promise<AuthorizationFlow>;
   status(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
   revoke(context: RequestContext, connectionId: string): Promise<void>;
+}
+
+export interface GatewayChatAttachments {
+  upload(
+    context: RequestContext,
+    input: { name: string; bytes: Uint8Array },
+  ): Promise<import('@hh/contracts').ChatAttachmentView>;
+  bindToConversation(
+    context: RequestContext,
+    conversationId: string,
+    attachmentIds: readonly string[],
+  ): Promise<string[]>;
+  read(
+    context: RequestContext,
+    attachmentId: string,
+  ): Promise<
+    import('@hh/contracts').ChatAttachmentView & {
+      mimeType: string;
+      sizeBytes: number;
+      bytes: Uint8Array;
+    }
+  >;
 }

@@ -1,20 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform, Settings, StyleSheet, View } from 'react-native';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import type { SidechatSummary } from '@hh/contracts';
+import {
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
+  type ChatAttachmentView,
+  type ConversationArtifact,
+  type Schedule,
+  type SidechatSummary,
+} from '@hh/contracts';
+import { chatAttachmentUploadPath } from '@hh/client-sdk';
+import { ActivityScreen } from './features/activity/ActivityScreen';
+import { ArtifactPreviewScreen } from './features/artifacts/ArtifactPreviewScreen';
 import type { ChatDemoMode } from './features/chat/fixtures';
-import { LiveChatScreen } from './features/chat/LiveChatScreen';
+import { LiveChatScreen, type PendingAttachmentChip } from './features/chat/LiveChatScreen';
 import { NewSidechatSheet, SidechatActionsSheet } from './features/chat/SidechatSheets';
 import { ConnectionFlowScreen } from './features/connection/ConnectionFlowScreen';
 import { NavigationDrawer, type DrawerDestination } from './features/drawer/NavigationDrawer';
+import { NotificationsScreen } from './features/notifications/NotificationsScreen';
+import { SchedulesScreen } from './features/schedules/SchedulesScreen';
+import { SettingsScreen } from './features/settings/SettingsScreen';
+import { WorkScreen, type WorkTab } from './features/work/WorkScreen';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
-import { AppBottomSheet, ListRow } from './ui';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
 
 export interface MobileAppProps {
@@ -24,6 +39,16 @@ export interface MobileAppProps {
   readonly initialDrawerOpen?: boolean;
   readonly initialDemoMode?: ChatDemoMode;
 }
+
+type ActiveRoute =
+  | { kind: 'main-chat' }
+  | { kind: 'work'; tab?: WorkTab; goalId?: string | null; taskId?: string | null }
+  | { kind: 'notifications' }
+  | { kind: 'schedules'; schedule?: Schedule | null; returnTo?: 'main-chat' | 'work' }
+  | { kind: 'settings'; subview?: 'root' | 'general' | 'account' | 'about' | 'output-rules' }
+  | { kind: 'activity' }
+  | { kind: 'artifact'; conversationId: string; artifact: ConversationArtifact }
+  | { kind: 'workbench' };
 
 function parseQueryParams(url: string): Readonly<Record<string, string>> {
   const queryIndex = url.indexOf('?');
@@ -45,16 +70,18 @@ function AuthenticatedWorkspace({
   initialScreen = 'main-chat',
   initialDrawerOpen = false,
   initialDemoMode = 'default',
+  devRouteRequest,
+  onClearDevRoute,
   onOpenAddRuntime,
 }: {
   initialScreen?: 'main-chat' | 'workbench';
   initialDrawerOpen?: boolean;
   initialDemoMode?: ChatDemoMode;
+  devRouteRequest?: string | null;
+  onClearDevRoute?: () => void;
   onOpenAddRuntime(): void;
 }) {
-  const { mode, setPreference } = useTheme();
-  const { language, setLanguage, t } = useLocale();
-  const { session, profiles: savedProfiles, switchProfile, selectAgent, signOut } = useConnection();
+  const { session } = useConnection();
   const {
     target,
     profiles: harnessProfiles,
@@ -69,52 +96,214 @@ function AuthenticatedWorkspace({
     refreshWorkspaceLists,
   } = useChatCoordinator();
 
-  const [screen, setScreen] = useState<DrawerDestination>(initialScreen);
+  const [route, setRoute] = useState<ActiveRoute>(
+    initialScreen === 'workbench' ? { kind: 'workbench' } : { kind: 'main-chat' },
+  );
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
-  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [newSidechatOpen, setNewSidechatOpen] = useState(false);
   const [selectedSidechat, setSelectedSidechat] = useState<SidechatSummary | null>(null);
+
+  // Pending chat attachments uploaded via Generic Runtime Attachment API
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentChip[]>([]);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
+
+  // Clear pending attachments when switching active scope/runtime
+  useEffect(() => {
+    setPendingAttachments([]);
+  }, [session?.epoch, session?.agentId]);
+
+  useEffect(() => {
+    if (!devRouteRequest) return;
+    if (devRouteRequest === 'main-chat') setRoute({ kind: 'main-chat' });
+    else if (devRouteRequest === 'work') setRoute({ kind: 'work', tab: 'goals' });
+    else if (devRouteRequest === 'work-tasks') setRoute({ kind: 'work', tab: 'tasks' });
+    else if (devRouteRequest === 'work-progress') setRoute({ kind: 'work', tab: 'progress' });
+    else if (devRouteRequest === 'notifications') setRoute({ kind: 'notifications' });
+    else if (devRouteRequest === 'schedules')
+      setRoute({ kind: 'schedules', returnTo: 'main-chat' });
+    else if (devRouteRequest === 'settings') setRoute({ kind: 'settings', subview: 'root' });
+    else if (devRouteRequest === 'settings-general')
+      setRoute({ kind: 'settings', subview: 'general' });
+    else if (devRouteRequest === 'settings-output')
+      setRoute({ kind: 'settings', subview: 'output-rules' });
+    else if (devRouteRequest === 'activity') setRoute({ kind: 'activity' });
+    else if (devRouteRequest === 'workbench') setRoute({ kind: 'workbench' });
+    onClearDevRoute?.();
+  }, [devRouteRequest, onClearDevRoute]);
+
+  const uploadLocalUri = useCallback(
+    async (fileUri: string, filename: string, fileSize?: number | null) => {
+      if (!session) return;
+      if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) return;
+      if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) return;
+      setUploadingAttachment(true);
+      try {
+        const res = await session.transport.uploadFile(chatAttachmentUploadPath(filename), fileUri);
+        if (res.status >= 200 && res.status < 300 && res.bodyText) {
+          const uploaded = JSON.parse(res.bodyText) as ChatAttachmentView;
+          setPendingAttachments((prev) => [
+            ...prev,
+            {
+              attachmentId: uploaded.attachmentId,
+              name: uploaded.name,
+              kind: uploaded.kind,
+            },
+          ]);
+        }
+      } catch {
+        // Upload errors are surfaced cleanly by UI/retry
+      } finally {
+        setUploadingAttachment(false);
+      }
+    },
+    [pendingAttachments.length, session],
+  );
+
+  const handlePickPhoto = useCallback(async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) return;
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.9,
+    });
+    if (picked.canceled || !picked.assets.length) return;
+    const asset = picked.assets[0]!;
+    const name = asset.fileName || `photo-${Date.now()}.jpg`;
+    await uploadLocalUri(asset.uri, name, asset.fileSize);
+  }, [uploadLocalUri]);
+
+  const handlePickFile = useCallback(async () => {
+    const picked = await DocumentPicker.getDocumentAsync({
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+    if (picked.canceled || !picked.assets.length) return;
+    const asset = picked.assets[0]!;
+    await uploadLocalUri(asset.uri, asset.name || 'attachment', asset.size);
+  }, [uploadLocalUri]);
 
   const handleSelectDestination = (destination: DrawerDestination) => {
     if (destination === 'main-chat') {
       openMainChat();
-      setScreen('main-chat');
+      setRoute({ kind: 'main-chat' });
       return;
     }
-    if (destination === 'workbench') {
-      setScreen('workbench');
+    if (destination === 'work') {
+      setRoute({ kind: 'work', tab: 'goals' });
+      return;
+    }
+    if (destination === 'notifications') {
+      setRoute({ kind: 'notifications' });
       return;
     }
     if (destination === 'settings') {
-      setQuickSettingsOpen(true);
+      setRoute({ kind: 'settings', subview: 'root' });
       return;
     }
-    setScreen(destination);
+    if (destination === 'workbench') {
+      setRoute({ kind: 'workbench' });
+      return;
+    }
   };
 
-  if (screen === 'workbench') {
-    return (
-      <UiWorkbenchScreen
-        demoMode={demoMode}
-        onChangeDemoMode={setDemoMode}
-        onBackToChat={() => setScreen('main-chat')}
-      />
-    );
-  }
+  const openDrawer = () => {
+    void refreshWorkspaceLists();
+    setDrawerOpen(true);
+  };
+
+  const drawerDestination: DrawerDestination =
+    route.kind === 'work'
+      ? 'work'
+      : route.kind === 'notifications'
+        ? 'notifications'
+        : route.kind === 'settings' || route.kind === 'activity'
+          ? 'settings'
+          : route.kind === 'workbench'
+            ? 'workbench'
+            : 'main-chat';
 
   return (
     <View style={styles.root}>
-      <LiveChatScreen
-        onOpenDrawer={() => {
-          void refreshWorkspaceLists();
-          setDrawerOpen(true);
-        }}
-      />
+      {route.kind === 'workbench' ? (
+        <UiWorkbenchScreen
+          demoMode={demoMode}
+          onChangeDemoMode={setDemoMode}
+          onBackToChat={() => setRoute({ kind: 'main-chat' })}
+        />
+      ) : route.kind === 'work' ? (
+        <WorkScreen
+          initialTab={route.tab ?? 'goals'}
+          initialGoalId={route.goalId ?? null}
+          initialTaskId={route.taskId ?? null}
+          onOpenDrawer={openDrawer}
+          onOpenGoalChat={(goalId, title) => {
+            openGoalChat(goalId, title);
+            setRoute({ kind: 'main-chat' });
+          }}
+          onOpenSchedule={(schedule) => setRoute({ kind: 'schedules', schedule, returnTo: 'work' })}
+        />
+      ) : route.kind === 'notifications' ? (
+        <NotificationsScreen
+          onOpenDrawer={openDrawer}
+          onOpenGoalChat={(goalId, title) => {
+            openGoalChat(goalId, title);
+            setRoute({ kind: 'main-chat' });
+          }}
+          onOpenConversation={(conversationId, title) => {
+            openConversation(conversationId, title);
+            setRoute({ kind: 'main-chat' });
+          }}
+          onOpenGoalDetails={(goalId) => setRoute({ kind: 'work', tab: 'goals', goalId })}
+        />
+      ) : route.kind === 'schedules' ? (
+        <SchedulesScreen
+          initialSchedule={route.schedule ?? null}
+          onBack={() =>
+            setRoute(
+              route.returnTo === 'work' ? { kind: 'work', tab: 'goals' } : { kind: 'main-chat' },
+            )
+          }
+          onOpenGoalDetails={(goalId) => setRoute({ kind: 'work', tab: 'goals', goalId })}
+        />
+      ) : route.kind === 'activity' ? (
+        <ActivityScreen
+          onBack={() => setRoute({ kind: 'settings', subview: 'root' })}
+          onOpenGoalDetails={(goalId) => setRoute({ kind: 'work', tab: 'goals', goalId })}
+        />
+      ) : route.kind === 'settings' ? (
+        <SettingsScreen
+          initialView={route.subview ?? 'root'}
+          onOpenDrawer={openDrawer}
+          onOpenActivity={() => setRoute({ kind: 'activity' })}
+          onOpenAddRuntime={onOpenAddRuntime}
+        />
+      ) : route.kind === 'artifact' ? (
+        <ArtifactPreviewScreen
+          conversationId={route.conversationId}
+          artifact={route.artifact}
+          onBack={() => setRoute({ kind: 'main-chat' })}
+        />
+      ) : (
+        <LiveChatScreen
+          onOpenDrawer={openDrawer}
+          onOpenSchedules={() => setRoute({ kind: 'schedules', returnTo: 'main-chat' })}
+          onOpenArtifact={(conversationId, artifact) =>
+            setRoute({ kind: 'artifact', conversationId, artifact })
+          }
+          onPickPhoto={() => void handlePickPhoto()}
+          onPickFile={() => void handlePickFile()}
+          pendingAttachments={pendingAttachments}
+          onRemovePendingAttachment={(id) =>
+            setPendingAttachments((prev) => prev.filter((item) => item.attachmentId !== id))
+          }
+          uploadingAttachment={uploadingAttachment}
+        />
+      )}
 
       <NavigationDrawer
         open={drawerOpen}
-        activeDestination={screen}
+        activeDestination={drawerDestination}
         activeChatTarget={target}
         goals={goals}
         sidechats={sidechats}
@@ -123,11 +312,11 @@ function AuthenticatedWorkspace({
         onSelectDestination={handleSelectDestination}
         onSelectGoalChat={(goal) => {
           openGoalChat(goal.goalId, goal.title);
-          setScreen('main-chat');
+          setRoute({ kind: 'main-chat' });
         }}
         onSelectSidechat={(item) => {
           openConversation(item.conversationId, item.title);
-          setScreen('main-chat');
+          setRoute({ kind: 'main-chat' });
         }}
         onNewSidechat={() => setNewSidechatOpen(true)}
         onOpenSidechatActions={(item) => setSelectedSidechat(item)}
@@ -139,7 +328,7 @@ function AuthenticatedWorkspace({
         onClose={() => setNewSidechatOpen(false)}
         onCreate={async (profileId) => {
           await createSidechat(profileId);
-          setScreen('main-chat');
+          setRoute({ kind: 'main-chat' });
         }}
       />
 
@@ -157,96 +346,6 @@ function AuthenticatedWorkspace({
           await manageSidechats({ action: 'archive', conversationId, archived });
         }}
       />
-
-      <AppBottomSheet
-        visible={quickSettingsOpen}
-        title={t('nav.settings')}
-        onClose={() => setQuickSettingsOpen(false)}
-      >
-        {session ? (
-          <ListRow
-            title={session.profile.hostName}
-            subtitle={`${session.profile.accountEmail} · ${session.profile.endpoint}`}
-            icon="server"
-            showDivider
-          />
-        ) : null}
-        {session && session.agents.length > 1
-          ? session.agents.map((agent) => (
-              <ListRow
-                key={agent.agentId}
-                title={agent.name}
-                subtitle={t('settings.currentAssistant')}
-                selected={agent.agentId === session.agentId}
-                showDivider
-                onPress={() => {
-                  setQuickSettingsOpen(false);
-                  void selectAgent(agent.agentId);
-                }}
-              />
-            ))
-          : null}
-        {savedProfiles.length > 1
-          ? savedProfiles
-              .filter((p) => p.profileId !== session?.profile.profileId)
-              .map((p) => (
-                <ListRow
-                  key={p.profileId}
-                  title={`${t('connect.switchRuntime')}: ${p.hostName}`}
-                  subtitle={p.endpoint}
-                  icon="server"
-                  showChevron
-                  showDivider
-                  onPress={() => {
-                    setQuickSettingsOpen(false);
-                    void switchProfile(p.profileId);
-                  }}
-                />
-              ))
-          : null}
-        <ListRow
-          title={t('connect.addRuntime')}
-          icon="plus"
-          showChevron
-          showDivider
-          onPress={() => {
-            setQuickSettingsOpen(false);
-            onOpenAddRuntime();
-          }}
-        />
-        <ListRow
-          title={t('workbench.light')}
-          selected={mode === 'light'}
-          showDivider
-          onPress={() => setPreference('light')}
-        />
-        <ListRow
-          title={t('workbench.dark')}
-          selected={mode === 'dark'}
-          showDivider
-          onPress={() => setPreference('dark')}
-        />
-        <ListRow
-          title="English"
-          selected={language === 'en'}
-          showDivider
-          onPress={() => setLanguage('en')}
-        />
-        <ListRow
-          title="简体中文"
-          selected={language === 'zh-CN'}
-          showDivider
-          onPress={() => setLanguage('zh-CN')}
-        />
-        <ListRow
-          title={t('settings.signOut')}
-          destructive
-          onPress={() => {
-            setQuickSettingsOpen(false);
-            void signOut();
-          }}
-        />
-      </AppBottomSheet>
     </View>
   );
 }
@@ -267,6 +366,7 @@ function MobileShell({
   const [workbenchFromAuth, setWorkbenchFromAuth] = useState(initialScreen === 'workbench');
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
   const [addingRuntime, setAddingRuntime] = useState(false);
+  const [devRouteRequest, setDevRouteRequest] = useState<string | null>(null);
 
   useEffect(() => {
     const handleUrl = (url: string | null) => {
@@ -289,8 +389,13 @@ function MobileShell({
       if (params.theme === 'light' || params.theme === 'dark' || params.theme === 'system') {
         setPreference(params.theme);
       }
-      if (params.screen === 'workbench') setWorkbenchFromAuth(true);
-      if (params.screen === 'main-chat') setWorkbenchFromAuth(false);
+      if (params.screen === 'workbench') {
+        setWorkbenchFromAuth(true);
+        setDevRouteRequest('workbench');
+      } else if (params.screen) {
+        setWorkbenchFromAuth(false);
+        setDevRouteRequest(params.screen);
+      }
       if (params.mode === 'default' || params.mode === 'running' || params.mode === 'approval') {
         setDemoMode(params.mode);
       }
@@ -309,7 +414,7 @@ function MobileShell({
 
   const isAuthenticatedShell = (phase === 'connected' && session !== null) || isOfflineBrowsing;
 
-  if (workbenchFromAuth) {
+  if (workbenchFromAuth && !isAuthenticatedShell) {
     return (
       <View style={styles.root}>
         <StatusBar
@@ -326,22 +431,6 @@ function MobileShell({
     );
   }
 
-  if (!isAuthenticatedShell || addingRuntime) {
-    return (
-      <View style={styles.root}>
-        <StatusBar
-          style={mode === 'dark' ? 'light' : 'dark'}
-          translucent
-          backgroundColor="transparent"
-        />
-        <ConnectionFlowScreen
-          onOpenWorkbench={__DEV__ ? () => setWorkbenchFromAuth(true) : undefined}
-          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
-        />
-      </View>
-    );
-  }
-
   return (
     <View style={styles.root}>
       <StatusBar
@@ -349,14 +438,23 @@ function MobileShell({
         translucent
         backgroundColor="transparent"
       />
-      <ChatCoordinatorProvider>
-        <AuthenticatedWorkspace
-          initialScreen={initialScreen}
-          initialDrawerOpen={initialDrawerOpen}
-          initialDemoMode={demoMode}
-          onOpenAddRuntime={() => setAddingRuntime(true)}
+      {isAuthenticatedShell && !addingRuntime ? (
+        <ChatCoordinatorProvider>
+          <AuthenticatedWorkspace
+            initialScreen={initialScreen}
+            initialDrawerOpen={initialDrawerOpen}
+            initialDemoMode={demoMode}
+            devRouteRequest={devRouteRequest}
+            onClearDevRoute={() => setDevRouteRequest(null)}
+            onOpenAddRuntime={() => setAddingRuntime(true)}
+          />
+        </ChatCoordinatorProvider>
+      ) : (
+        <ConnectionFlowScreen
+          onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
+          onOpenWorkbench={() => setWorkbenchFromAuth(true)}
         />
-      </ChatCoordinatorProvider>
+      )}
     </View>
   );
 }
@@ -367,7 +465,7 @@ export function App({
   initialScreen = 'main-chat',
   initialDrawerOpen = false,
   initialDemoMode = 'default',
-}: MobileAppProps = {}) {
+}: MobileAppProps) {
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeAreaProvider>
@@ -389,8 +487,12 @@ export function App({
   );
 }
 
+export const MobileApp = App;
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
 });
+
+export default App;

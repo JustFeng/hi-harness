@@ -35,6 +35,7 @@ import {
 } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
 import { LiveApprovalCard, LiveUserInputCard } from './LiveApprovalCard';
+import { MessageAttachmentsRow } from './AttachmentView';
 import { ReferenceChatSheet } from './SidechatSheets';
 import {
   derivePendingApprovals,
@@ -406,12 +407,17 @@ export function LiveChatScreen({
                         ))}
                       </View>
                     ) : null}
-                    <Text
-                      numberOfLines={isLong && !expanded ? 4 : undefined}
-                      style={[styles.userText, { color: theme.colors.inkStrong }]}
-                    >
-                      {msg.text}
-                    </Text>
+                    {msg.attachments?.length ? (
+                      <MessageAttachmentsRow attachments={msg.attachments} />
+                    ) : null}
+                    {msg.text ? (
+                      <Text
+                        numberOfLines={isLong && !expanded ? 4 : undefined}
+                        style={[styles.userText, { color: theme.colors.inkStrong }]}
+                      >
+                        {msg.text}
+                      </Text>
+                    ) : null}
                     {isLong ? (
                       <Pressable
                         onPress={() =>

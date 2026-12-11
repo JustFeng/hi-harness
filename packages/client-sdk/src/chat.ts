@@ -157,6 +157,14 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
+export function chatAttachmentUploadPath(name: string): string {
+  return '/v1/chat/attachments?' + new URLSearchParams({ name }).toString();
+}
+
+export function chatAttachmentContentPath(attachmentId: string): string {
+  return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
+}
+
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
@@ -616,6 +624,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       references?: import('@hh/contracts').MessageReference[],
       quote?: import('@hh/contracts').MessageQuoteInput,
       eventReference?: import('@hh/contracts').MessageEventReference,
+      attachmentIds?: string[],
     ) =>
       request<ChatSnapshot>(path(id) + '/messages', 'POST', {
         text,
@@ -624,6 +633,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),
         ...(quote ? { quote } : {}),
+        ...(attachmentIds?.length ? { attachmentIds } : {}),
       }),
     submitCard: (id: string, response: import('@hh/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),

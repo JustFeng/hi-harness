@@ -1,0 +1,373 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import https from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
+import {
+  chatAttachmentContentPath,
+  chatAttachmentUploadPath,
+  pairWithTicket,
+  parsePairingUri,
+} from '../../packages/client-sdk/dist/index.js';
+
+const TINY_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
+
+function spkiFingerprintFromRawCert(raw) {
+  const cert = new X509Certificate(raw);
+  const spki = cert.publicKey.export({ format: 'der', type: 'spki' });
+  return createHash('sha256').update(spki).digest('base64url');
+}
+
+function pinnedHttpsRaw(baseUrl, path, { method = 'GET', headers = {}, body, ca, expectedFp }) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(path, baseUrl);
+    const req = https.request(
+      target,
+      {
+        method,
+        ca,
+        rejectUnauthorized: true,
+        checkServerIdentity: (_host, peerCert) => {
+          const fp = spkiFingerprintFromRawCert(peerCert.raw);
+          if (expectedFp && fp !== expectedFp) {
+            return new Error(`SPKI fingerprint mismatch: got ${fp}, expected ${expectedFp}`);
+          }
+          return undefined;
+        },
+        headers,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const buffer = Buffer.concat(chunks);
+          let json = null;
+          try {
+            json = buffer.length ? JSON.parse(buffer.toString('utf8')) : null;
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, buffer, json });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolation, direct-access redaction, and Desktop interop', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-chat-attachments-'));
+  const mockClaude = new URL(
+    '../../packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs',
+    import.meta.url,
+  ).pathname;
+  const runtimeConfigPath = join(directory, 'profiles.json');
+  await writeFile(
+    runtimeConfigPath,
+    JSON.stringify({
+      profiles: [
+        {
+          profileId: 'claude-code',
+          kind: 'claude-code',
+          cwd: directory,
+          command: process.execPath,
+          commandArgs: [mockClaude],
+        },
+      ],
+    }),
+  );
+
+  const hostToken = randomBytes(32).toString('base64url');
+  const config = readConfig(
+    {},
+    {
+      version: 1,
+      logLevel: 'silent',
+      gateway: { port: 0, syncIntervalMs: 80 },
+      runtimeConfigPath,
+      storage: { dataRoot: directory },
+      accounts: [{ tenantId: 'attach-test', accountId: 'local-user', token: hostToken }],
+      agent: { config: { workspaceRoot: join(directory, 'agents') } },
+    },
+  );
+
+  const service = await startRuntimeService(config);
+  t.after(async () => {
+    await service.stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  async function localApi(path, { method = 'GET', bearer, hostCred, body, headers } = {}) {
+    const response = await fetch(service.url + path, {
+      method,
+      headers: {
+        ...(body !== undefined && !(body instanceof Uint8Array)
+          ? { 'content-type': 'application/json' }
+          : {}),
+        ...(bearer ? { authorization: 'Bearer ' + bearer } : {}),
+        ...(hostCred ? { 'x-hh-host-credential': hostCred } : {}),
+        ...headers,
+      },
+      ...(body !== undefined
+        ? { body: body instanceof Uint8Array ? body : JSON.stringify(body) }
+        : {}),
+    });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    let json = null;
+    try {
+      json = buffer.length ? JSON.parse(buffer.toString('utf8')) : null;
+    } catch {
+      json = null;
+    }
+    return { status: response.status, headers: response.headers, buffer, json };
+  }
+
+  // Enable direct access TLS on ephemeral port
+  const enabled = await localApi('/v1/direct-access/settings', {
+    method: 'POST',
+    bearer: hostToken,
+    body: {
+      enabled: true,
+      host: '127.0.0.1',
+      port: 0,
+      customEndpoints: [],
+    },
+  });
+  assert.equal(enabled.status, 200);
+  const directBaseUrl = enabled.json.endpoints[0];
+  const expectedFp = enabled.json.fingerprint;
+  const certPem = await readFile(join(directory, 'auth', 'direct-access', 'tls-cert.pem'), 'utf8');
+
+  // Register Account A and Account B
+  const regA = await localApi('/v1/auth/register', {
+    method: 'POST',
+    bearer: hostToken,
+    body: {
+      username: 'alice@example.com',
+      displayName: 'Alice',
+      password: 'Password-Alice-2026!',
+    },
+  });
+  assert.equal(regA.status, 200);
+  const tokenA = regA.json.token;
+
+  const regB = await localApi('/v1/auth/register', {
+    method: 'POST',
+    bearer: hostToken,
+    body: {
+      username: 'bob@example.com',
+      displayName: 'Bob',
+      password: 'Password-Bob-2026!',
+    },
+  });
+  assert.equal(regB.status, 200);
+  const tokenB = regB.json.token;
+
+  // Pair mobile device for Account A
+  const ticketRes = await localApi('/v1/devices/pairing', {
+    method: 'POST',
+    bearer: tokenA,
+    hostCred: hostToken,
+    body: {},
+  });
+  assert.equal(ticketRes.status, 200);
+  const ticket = parsePairingUri(ticketRes.json.pairingUri);
+  const paired = await pairWithTicket(
+    ticket,
+    ticket.endpoints[0],
+    { platform: 'ios', deviceName: 'Test iPhone' },
+    {
+      pinnedFingerprint: expectedFp,
+      fetch: async (url, init) => {
+        const res = await pinnedHttpsRaw(directBaseUrl, new URL(String(url)).pathname, {
+          method: init?.method ?? 'POST',
+          headers: init?.headers ?? {},
+          body: init?.body,
+          ca: certPem,
+          expectedFp,
+        });
+        return new Response(res.buffer, { status: res.status });
+      },
+    },
+  );
+  const deviceTokenA = paired.token;
+
+  // 1. Upload PNG without extension over direct_access -> magic bytes detect image/png and normalize .png
+  const imageUpload = await pinnedHttpsRaw(directBaseUrl, chatAttachmentUploadPath('camera_shot'), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + deviceTokenA,
+      'content-type': 'application/octet-stream',
+    },
+    body: TINY_PNG,
+    ca: certPem,
+    expectedFp,
+  });
+  assert.equal(imageUpload.status, 201);
+  assert.equal(imageUpload.json.kind, 'image');
+  assert.equal(imageUpload.json.mimeType, 'image/png');
+  assert.equal(imageUpload.json.name, 'camera_shot.png');
+  assert.equal(imageUpload.json.sizeBytes, TINY_PNG.byteLength);
+  assert.equal('path' in imageUpload.json, false, 'must never leak host absolute path');
+
+  // 2. Upload plain text file
+  const docBytes = Buffer.from('Release notes v2\n- Pinned TLS\n', 'utf8');
+  const docUpload = await pinnedHttpsRaw(directBaseUrl, chatAttachmentUploadPath('notes.md'), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + deviceTokenA,
+      'content-type': 'application/octet-stream',
+    },
+    body: docBytes,
+    ca: certPem,
+    expectedFp,
+  });
+  assert.equal(docUpload.status, 201);
+  assert.equal(docUpload.json.kind, 'file');
+  assert.equal(docUpload.json.mimeType, 'text/markdown; charset=utf-8');
+
+  // 3. Reject >20 MiB upload with 413 (real body exceeding 20 MiB)
+  const tooLargeRes = await pinnedHttpsRaw(directBaseUrl, chatAttachmentUploadPath('huge.bin'), {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + deviceTokenA,
+      'content-type': 'application/octet-stream',
+    },
+    body: Buffer.alloc(20 * 1024 * 1024 + 16),
+    ca: certPem,
+    expectedFp,
+  });
+  assert.equal(tooLargeRes.status, 413);
+
+  // 4. Reject path traversal / non-UUID attachment IDs
+  const traversalDirect = await pinnedHttpsRaw(
+    directBaseUrl,
+    '/v1/chat/attachments/..%2F..%2Fetc%2Fpasswd/content',
+    {
+      headers: { authorization: 'Bearer ' + deviceTokenA },
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(traversalDirect.status, 404);
+
+  const traversalLoopback = await localApi('/v1/chat/attachments/not-a-uuid/content', {
+    bearer: tokenA,
+  });
+  assert.equal(traversalLoopback.status, 400);
+
+  // 5. Cross-account isolation: Account B cannot read Account A's attachment
+  const crossAccountRead = await localApi(
+    chatAttachmentContentPath(imageUpload.json.attachmentId),
+    {
+      bearer: tokenB,
+    },
+  );
+  assert.equal(crossAccountRead.status, 404);
+
+  // 6. Send message with attachmentIds and empty text over direct_access
+  const mainConv = await pinnedHttpsRaw(directBaseUrl, '/v1/chat/conversations/main', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + deviceTokenA,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ profileId: 'claude-code' }),
+    ca: certPem,
+    expectedFp,
+  });
+  assert.equal(mainConv.status, 200);
+  const conversationId = mainConv.json.conversationId;
+
+  const sentDirect = await pinnedHttpsRaw(
+    directBaseUrl,
+    `/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + deviceTokenA,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: '',
+        clientMessageId: 'attach-msg-1',
+        attachmentIds: [imageUpload.json.attachmentId, docUpload.json.attachmentId],
+      }),
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(sentDirect.status, 200);
+  assert.equal(sentDirect.json.fileRoots, undefined, 'direct_access must omit host fileRoots');
+  const userDirectMsg = sentDirect.json.messages.find((m) => m.clientMessageId === 'attach-msg-1');
+  assert.ok(userDirectMsg);
+  assert.equal(userDirectMsg.text, '', 'direct_access must strip host absolute path markdown');
+  assert.equal(userDirectMsg.attachments?.length, 2);
+  assert.equal(userDirectMsg.attachments[0].attachmentId, imageUpload.json.attachmentId);
+  assert.equal(userDirectMsg.attachments[0].kind, 'image');
+  assert.equal(userDirectMsg.attachments[1].attachmentId, docUpload.json.attachmentId);
+  assert.equal(userDirectMsg.attachments[1].kind, 'file');
+
+  // Loopback Desktop still gets full attachmentMarkdown + structured attachments
+  const desktopSnap = await localApi(
+    `/v1/chat/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      bearer: tokenA,
+    },
+  );
+  assert.equal(desktopSnap.status, 200);
+  const userDesktopMsg = desktopSnap.json.messages.find(
+    (m) => m.clientMessageId === 'attach-msg-1',
+  );
+  assert.ok(userDesktopMsg);
+  assert.ok(userDesktopMsg.text.includes('/.hh-attachments/' + imageUpload.json.attachmentId));
+  assert.equal(userDesktopMsg.attachments?.length, 2);
+
+  // 7. Download attachment bytes over direct_access with safe security headers
+  const downloaded = await pinnedHttpsRaw(
+    directBaseUrl,
+    chatAttachmentContentPath(imageUpload.json.attachmentId),
+    {
+      headers: { authorization: 'Bearer ' + deviceTokenA },
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers['content-type'], 'image/png');
+  assert.equal(downloaded.headers['x-content-type-options'], 'nosniff');
+  assert.equal(downloaded.headers['cache-control'], 'private, max-age=3600');
+  assert.ok(String(downloaded.headers['content-disposition']).startsWith('attachment;'));
+  assert.deepEqual(downloaded.buffer, TINY_PNG);
+
+  // 8. Desktop-to-Mobile interop: file placed directly in <agentWorkspace>/.hh-attachments/<uuid>/
+  const wsRes = await localApi('/v1/me/workspace', { bearer: tokenA });
+  assert.equal(wsRes.status, 200);
+  const desktopUuid = randomUUID();
+  const desktopDir = join(wsRes.json.workspace, '.hh-attachments', desktopUuid);
+  await mkdir(desktopDir, { recursive: true });
+  await writeFile(join(desktopDir, 'desktop-note.txt'), 'Written by Desktop native bridge', 'utf8');
+
+  const desktopInteropRead = await pinnedHttpsRaw(
+    directBaseUrl,
+    chatAttachmentContentPath(desktopUuid),
+    {
+      headers: { authorization: 'Bearer ' + deviceTokenA },
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(desktopInteropRead.status, 200);
+  assert.equal(desktopInteropRead.buffer.toString('utf8'), 'Written by Desktop native bridge');
+});
