@@ -3,17 +3,22 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import WebSocket from 'ws';
-import { directLanExtension, startDirectLanServer } from '../extension.mjs';
+import QRCode from 'qrcode';
+import { ensureLocalTls, loadTlsFromPaths } from '../tls.mjs';
+import { directLanExtension, normalizeSettings, startDirectLanServer } from '../extension.mjs';
 import {
+  createHubRelayChannel,
   createSecureTransport,
+  parseHubPairingUri,
   generateIdentity,
   pairDevice,
 } from '../vendor/secure-transport/index.js';
 
-test('Direct LAN manifest, desktop integrity and installable package', async () => {
+test('Direct manifest, desktop integrity and installable package', async () => {
   const root = new URL('../', import.meta.url);
   const pkg = JSON.parse(await readFile(new URL('package.json', root)));
   assert.equal(pkg.name, '@justfeng/hi-harness-direct-plugin');
@@ -36,7 +41,7 @@ test('Direct LAN manifest, desktop integrity and installable package', async () 
     assert.ok(pack.files.some((f) => f.path === name));
 });
 
-test('Direct LAN waits for enablement before loading and updating saved settings', async (t) => {
+test('Direct migrates saved settings after enablement and applies HTTPS, PEM and proxy changes', async (t) => {
   const root = await mkdtemp(tmpdir() + '/hh-direct-');
   const env = {
     HH_DEV_DATA_ROOT: process.env.HH_DEV_DATA_ROOT,
@@ -80,13 +85,106 @@ test('Direct LAN waits for enablement before loading and updating saved settings
 
   const status = routes.get('GET /status');
   const results = await Promise.all([status(), status()]);
-  for (const result of results) assert.deepEqual(result.body.status.settings, saved);
-  const next = { ...saved, hostName: 'Office' };
+  const migrated = {
+    ...saved,
+    mode: 'https',
+    origin: '',
+    tlsSource: 'local',
+    certPath: '',
+    keyPath: '',
+  };
+  for (const result of results) assert.deepEqual(result.body.status.settings, migrated);
+  const next = { ...migrated, hostName: 'Office' };
   const connected = await routes.get('POST /connect')({ body: next });
   assert.equal(connected.body.ok, true, connected.body.message);
   assert.deepEqual(writes, [{ id: 'direct-lan-settings', expectedRevision: 7, value: next }]);
   assert.deepEqual((await status()).body.status.settings, next);
   assert.deepEqual(reads, ['direct-lan-settings']);
+  const generated = await routes.get('POST /tls-generate')({
+    body: {
+      origin: 'direct.example:8443',
+      bindHost: '127.0.0.1',
+      port: 0,
+      hostName: 'Custom',
+    },
+  });
+  assert.equal(generated.body.ok, true, generated.body.message);
+  assert.equal(generated.body.certInfo.san, 'DNS:direct.example');
+  const { status: running } = generated.body;
+  assert.equal(running.directUrl, 'https://direct.example:8443');
+  assert.equal(running.hostName, 'Custom');
+  assert.match(running.listenAddress, /^https:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(running.tlsFingerprintSha256, generated.body.certInfo.spkiFingerprintSha256);
+  const pem = await ensureLocalTls(root + '/own', 'direct.example');
+  const other = await ensureLocalTls(root + '/other', 'other.example');
+  const certPem = String(pem.certPem),
+    keyPem = String(pem.keyPem);
+  const upload = (body) => routes.get('POST /tls')({ body: { certPem, keyPem, ...body } });
+  assert.equal((await upload({ origin: 'other.example' })).body.code, 'tls_host_mismatch');
+  assert.equal((await upload({ keyPem: String(other.keyPem) })).body.code, 'tls_key_mismatch');
+  assert.equal((await upload({ certPem: 'x'.repeat(65537) })).body.code, 'tls_invalid');
+  assert.equal((await status()).body.status.tlsFingerprintSha256, running.tlsFingerprintSha256);
+  const imported = (await upload({ certPem: certPem + String(pem.caCertPem) })).body;
+  assert.equal(imported.ok, true, imported.message);
+  assert.equal(imported.status.certInfo.source, 'imported');
+  assert.equal(imported.status.hasLocalCa, false);
+  assert.equal(imported.status.tlsFingerprintSha256, null);
+  const verifyServing = async (settings) => {
+    const response = await new Promise((resolve, reject) => {
+      request(
+        settings.listenAddress + '/healthz',
+        {
+          ca: pem.caCertPem,
+          servername: 'direct.example',
+          agent: false,
+        },
+        resolve,
+      )
+        .on('error', reject)
+        .end();
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.socket.getPeerCertificate().fingerprint256, pem.info.fingerprint256);
+    response.resume();
+  };
+  await verifyServing(imported.status);
+  assert.equal(imported.status.certInfo.spkiFingerprintSha256, pem.spkiFingerprintSha256);
+  assert.ok(!JSON.stringify([writes, imported]).includes('PRIVATE KEY'));
+  const paths = {
+    certPath: root + '/own/cert.pem',
+    keyPath: root + '/own/key.pem',
+    tlsSource: 'paths',
+  };
+  await assert.rejects(loadTlsFromPaths(paths.certPath, paths.keyPath, 'wrong.example'), {
+    code: 'tls_host_mismatch',
+  });
+  const configure = (body) => routes.get('POST /configure')({ body });
+  const fromPaths = (await configure(paths)).body.status;
+  assert.equal(fromPaths.certInfo.source, 'paths');
+  await verifyServing(fromPaths);
+  const proxy = (await configure({ mode: 'http', origin: 'https://proxy.example' })).body.status;
+  assert.equal(proxy.hostId, running.hostId);
+  assert.match(proxy.listenAddress, /^http:\/\/127\.0\.0\.1:/);
+  assert.equal((await fetch(proxy.listenAddress + '/ca.crt')).status, 404);
+  assert.equal(
+    (await (await fetch(proxy.listenAddress + '/healthz')).json()).hostId,
+    running.hostId,
+  );
+  const { invite, hhhubUri, directUri, qrDataUrl } = (await routes.get('POST /pair-invite')()).body;
+  assert.equal(invite.relayUrl, 'https://proxy.example');
+  assert.equal(invite.tlsFingerprintSha256, undefined);
+  assert.equal(invite.directUrl, undefined);
+  assert.equal(parseHubPairingUri(directUri).directUrl, 'https://proxy.example');
+  assert.equal(parseHubPairingUri(directUri).tlsFingerprintSha256, undefined);
+  assert.equal(qrDataUrl, await QRCode.toDataURL(hhhubUri, { width: 512, margin: 4 }));
+  const occupied = createServer();
+  await new Promise((resolve) => occupied.listen(0, '127.0.0.1', resolve));
+  t.after(() => occupied.close());
+  const failed = await configure({ port: occupied.address().port });
+  assert.equal(failed.body.code, 'EADDRINUSE');
+  assert.equal((await status()).body.status.listenAddress, proxy.listenAddress);
+  assert.deepEqual(writes.at(-1).value, proxy.settings);
+  assert.equal((await fetch(proxy.listenAddress + '/healthz')).status, 200);
 });
 
 test(
@@ -119,10 +217,16 @@ test(
       await connector.close();
       await rm(stateDir, { recursive: true, force: true });
     });
-    const { invite, directUri, pairUrl, qrDataUrl } = await connector.createDirectPairInvite();
+    const {
+      directUri,
+      directQrDataUrl,
+      invite: hubInvite,
+    } = await connector.createDirectPairInvite();
+    const invite = parseHubPairingUri(directUri);
     assert.equal(invite.relayUrl, undefined);
-    assert.match(qrDataUrl, /^data:image\/png/);
-    assert.equal(pairUrl, 'https://app.example/#/pair?d=' + directUri.split('=')[1]);
+    assert.equal(invite.pairCode, hubInvite.pairCode);
+    assert.equal(invite.tlsFingerprintSha256, connector.spkiFingerprintSha256);
+    assert.equal(directQrDataUrl, await QRCode.toDataURL(directUri, { width: 512, margin: 4 }));
     assert.deepEqual(JSON.parse(Buffer.from(directUri.split('=')[1], 'base64url')), invite);
     const ca = await readFile(stateDir + '/tls/ca.crt');
     function send(path, body) {
@@ -198,5 +302,227 @@ test(
     await connector.host.revokeDevice(client.deviceId);
     await closed.promise;
     await assert.rejects(client.chat.request('/v1/tasks'), /untrusted_device/);
+  },
+);
+
+test('external origins are HTTPS and independent of the listener', () => {
+  assert.equal(
+    normalizeSettings({ origin: 'direct.example', port: 7444 }).origin,
+    'https://direct.example',
+  );
+  for (const origin of [
+    '',
+    'http://host.example',
+    'https://user@host.example',
+    'https://host.example/path',
+    'https://host.example?token=x',
+    'https://host.example#x',
+    'https://0.0.0.0',
+    'https://host.example:0',
+  ]) {
+    assert.throws(() => normalizeSettings({ mode: 'http', origin }));
+  }
+});
+
+test(
+  'legacy Hub invitations terminate locally with strict targets and shared E2EE trust',
+  { timeout: 10000 },
+  async (t) => {
+    const stateDir = await mkdtemp(tmpdir() + '/hh-direct-');
+    const connector = await startDirectLanServer({
+      stateDir,
+      bindHost: '127.0.0.1',
+      port: 0,
+      clientAppUrl: 'https://client.example/v4/',
+      async readRuntimeClient() {
+        return {
+          request(method, path, body) {
+            assert.equal(method, 'POST');
+            assert.equal(path, '/v1/chat/messages');
+            return { text: body.text };
+          },
+          openSync({ agentId, onEvent }) {
+            onEvent({ type: 'ready', agentId });
+            onEvent({ type: 'invalidate', cursor: 'private-cursor' });
+            return { close() {} };
+          },
+        };
+      },
+    });
+    t.after(async () => {
+      await connector.close();
+      await rm(stateDir, { recursive: true, force: true });
+    });
+    const ca = await readFile(stateDir + '/tls/ca.crt');
+    const { invite, hhhubUri, pairUrl, qrDataUrl, directUri } =
+      await connector.createDirectPairInvite();
+    assert.ok(hhhubUri.startsWith('hhhub://v1?d='));
+    const data = hhhubUri.split('=')[1];
+    const decoded = JSON.parse(Buffer.from(data, 'base64url'));
+    // The original app rejects any additional fields, even a valid SPKI pin.
+    assert.deepEqual(Object.keys(decoded).sort(), [
+      'expiresAt',
+      'hostDhPublic',
+      'hostId',
+      'hostName',
+      'hostSignPublic',
+      'pairCode',
+      'relayUrl',
+      'v',
+    ]);
+    assert.deepEqual(decoded, invite);
+    assert.equal(invite.relayUrl, connector.directUrl);
+    assert.equal(pairUrl, 'https://client.example/v4/#/pair?d=' + data);
+    assert.equal(qrDataUrl, await QRCode.toDataURL(pairUrl, { width: 512, margin: 4 }));
+    assert.deepEqual(parseHubPairingUri(pairUrl), invite);
+    const { hostId, relayUrl } = invite;
+    const deviceIdentity = await generateIdentity();
+    const deviceId = deviceIdentity.id;
+    const other = hostId === '0'.repeat(24) ? '1'.repeat(24) : '0'.repeat(24);
+    const wire = [];
+    function send(path, body, method = body ? 'POST' : 'GET') {
+      return new Promise((resolve, reject) => {
+        const req = request(
+          relayUrl + path,
+          { ca, method, headers: { 'Content-Type': 'application/json' } },
+          async (res) => {
+            let raw = '';
+            for await (const chunk of res) raw += chunk;
+            wire.push(raw);
+            resolve({
+              status: res.statusCode,
+              origin: res.headers['access-control-allow-origin'],
+              data: raw ? JSON.parse(raw) : null,
+            });
+          },
+        );
+        req.on('error', reject);
+        const raw = body ? JSON.stringify(body) : undefined;
+        if (raw) wire.push(raw);
+        req.end(raw);
+      });
+    }
+    const rpc = '/v1/relay/rpc';
+    const probe = '/v1/relay/host-status?hostId=';
+    assert.deepEqual(await send(probe + hostId), {
+      status: 200,
+      origin: '*',
+      data: { ok: true, hostId, online: true },
+    });
+    assert.equal((await send(probe + other)).data.online, false);
+    assert.equal((await send(probe + hostId + '&hostId=' + other)).status, 400);
+    assert.equal((await send('/v1/relay/host-status')).status, 400);
+    assert.equal((await send(rpc, null, 'OPTIONS')).status, 204);
+    const wrap = (envelope) => ({ targetHostId: hostId, deviceId, envelope });
+    assert.equal((await send(rpc, { ...wrap({ hostId }), targetHostId: other })).status, 503);
+    assert.equal((await send(rpc, wrap({ hostId: other }))).status, 400);
+    assert.equal((await send(rpc, { hostId })).status, 400);
+    const url =
+      relayUrl.replace('https:', 'wss:') +
+      '/v1/relay/stream?role=client&hostId=' +
+      hostId +
+      '&deviceId=' +
+      deviceId;
+    function rejectUpgrade(target) {
+      return new Promise((resolve, reject) => {
+        const ws = new WebSocket(target, { ca });
+        ws.on('open', () => {
+          ws.close();
+          reject(new Error('Unexpected upgrade'));
+        });
+        ws.on('error', reject);
+        ws.on('unexpected-response', (_, response) => {
+          response.resume();
+          resolve(response.statusCode);
+        });
+      });
+    }
+    assert.equal(await rejectUpgrade(url.replace(hostId, other)), 503);
+    assert.equal(await rejectUpgrade(url.replace('role=client', 'role=host')), 400);
+    assert.equal(await rejectUpgrade(url.replace('/stream?', '/host?')), 404);
+    const wrongFrame = new WebSocket(url, { ca });
+    await new Promise((resolve, reject) => {
+      wrongFrame.on('open', () =>
+        wrongFrame.send(
+          JSON.stringify({
+            ...wrap({ hostId, deviceId, type: 'client_hello' }),
+            targetHostId: other,
+          }),
+        ),
+      );
+      wrongFrame.on('message', () => reject(new Error('Wrong target reached secure host')));
+      wrongFrame.on('error', reject);
+      wrongFrame.on('close', resolve);
+    });
+    const channel = createHubRelayChannel({
+      hostId,
+      relayUrl,
+      deviceId,
+      async fetchImpl(target, init) {
+        assert.equal(target, relayUrl + rpc);
+        const result = await send(rpc, JSON.parse(init.body), init.method);
+        assert.deepEqual(Object.keys(result.data), ['envelope']);
+        return Response.json(result.data, { status: result.status });
+      },
+      WebSocketImpl: class extends WebSocket {
+        constructor(target) {
+          assert.equal(target, url);
+          super(target, { ca });
+          this.on('message', (raw) => {
+            assert.deepEqual(Object.keys(JSON.parse(raw)), ['envelope']);
+            wire.push(String(raw));
+          });
+        }
+        send(raw) {
+          wire.push(raw);
+          return super.send(raw);
+        }
+      },
+    });
+    const options = { ...invite, channel, deviceIdentity, agentId: 'qa' };
+    await pairDevice({ ...options, deviceName: 'Private phone' });
+    const direct = parseHubPairingUri(directUri);
+    await assert.rejects(
+      pairDevice({
+        ...direct,
+        deviceIdentity,
+        channel: {
+          exchange: async (frame) => (await send('/v1/e2ee/rpc', frame)).data,
+        },
+      }),
+      /invalid_or_expired_pair_code/,
+    );
+    const client = await createSecureTransport(options);
+    t.after(() => client.close());
+    const message = { text: 'Private message' };
+    assert.deepEqual(await client.chat.request('/v1/chat/messages', 'POST', message), message);
+    const synced = Promise.withResolvers(),
+      closed = Promise.withResolvers();
+    const events = [];
+    client.sync('cursor', {
+      message(event) {
+        events.push(event);
+        if (event.type === 'invalidate') synced.resolve();
+      },
+      error: synced.reject,
+      close: closed.resolve,
+    });
+    await synced.promise;
+    assert.deepEqual(events, [
+      { type: 'ready', agentId: 'qa' },
+      { type: 'invalidate', cursor: 'private-cursor' },
+    ]);
+    for (const secret of [
+      invite.pairCode,
+      'Private phone',
+      message.text,
+      'private-cursor',
+      '/v1/chat/messages',
+    ])
+      assert.ok(!wire.join('').includes(secret));
+    assert.equal(connector.host.listDevices()[0].online, true);
+    await connector.host.revokeDevice(deviceId);
+    await closed.promise;
+    await assert.rejects(client.chat.request('/v1/chat/messages'), /untrusted_device/);
   },
 );

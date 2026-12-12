@@ -68,15 +68,14 @@ export function ConnectionFlowScreen({
   } = useConnection();
 
   const [step, setStep] = useState<ConnectStep>(
-    initialMode ??
-      (reloginProfile && reloginProfile.transportKind !== 'hub' ? 'manual' : 'welcome'),
+    initialMode ?? (reloginProfile && !('hostId' in reloginProfile) ? 'manual' : 'welcome'),
   );
   const [pasteSheetOpen, setPasteSheetOpen] = useState(false);
   const [pasteValue, setPasteValue] = useState('');
   const [reconnectSheetOpen, setReconnectSheetOpen] = useState(false);
 
   const candidate = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
-  const targetRelogin = candidate?.transportKind === 'hub' ? null : candidate;
+  const targetRelogin = candidate && 'hostId' in candidate ? null : candidate;
   const [runtimeUrl, setRuntimeUrl] = useState(targetRelogin?.endpoint ?? '');
   const [account, setAccount] = useState(targetRelogin?.accountEmail ?? '');
   const [password, setPassword] = useState('');
@@ -289,7 +288,7 @@ export function ConnectionFlowScreen({
               setPasteSheetOpen(true);
             }}
           />
-          {activeProfile?.transportKind !== 'hub' && (
+          {(!activeProfile || !('hostId' in activeProfile)) && (
             <ListRow
               title={t('connect.reloginTitle')}
               subtitle={activeProfile?.endpoint}
@@ -610,12 +609,16 @@ export function ConnectionFlowScreen({
                 {t('connect.pasteValidHost', { host: parsedPaste.ticket.hostName })}
               </Text>
               <Text style={[styles.ticketMeta, { color: theme.colors.inkSecondary }]}>
-                {'relayUrl' in parsedPaste.ticket
-                  ? parsedPaste.ticket.relayUrl
+                {'hostId' in parsedPaste.ticket
+                  ? (parsedPaste.ticket.directUrl ?? parsedPaste.ticket.relayUrl)
                   : parsedPaste.ticket.endpoints[0]}
               </Text>
-              {'relayUrl' in parsedPaste.ticket ? (
-                <StatusLabel tone="neutral" icon="shield" label={t('connect.hubE2ee')} />
+              {'hostId' in parsedPaste.ticket ? (
+                <StatusLabel
+                  tone="neutral"
+                  icon="shield"
+                  label={t(parsedPaste.ticket.directUrl ? 'connect.directE2ee' : 'connect.hubE2ee')}
+                />
               ) : (
                 <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
                   {parsedPaste.ticket.trustMode === 'pin'
@@ -690,7 +693,7 @@ export function ConnectionFlowScreen({
               <ListRow
                 key={profile.profileId}
                 title={profile.hostName}
-                subtitle={`${profile.transportKind === 'hub' ? t('connect.hubE2ee') + ' · ' : ''}${profile.accountEmail} · ${profile.endpoint}`}
+                subtitle={`${'hostId' in profile ? t(profile.transportKind === 'hub' ? 'connect.hubE2ee' : 'connect.directE2ee') + ' · ' : ''}${profile.accountEmail} · ${profile.endpoint}`}
                 icon="server"
                 showChevron
                 showDivider={idx < profiles.length - 1}

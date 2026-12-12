@@ -8,6 +8,7 @@ export interface HubPairingInvite {
   pairCode: string;
   relayUrl?: string;
   directUrl?: string;
+  tlsFingerprintSha256?: string;
   expiresAt?: string;
 }
 export interface RelayPolicy {
@@ -59,6 +60,14 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
     if (!relayOrigin(input.directUrl).startsWith('https://'))
       throw new Error('invalid_direct_origin');
   }
+  // App pins the key. Browsers always require a trusted certificate chain.
+  if (
+    input.tlsFingerprintSha256 !== undefined &&
+    (!input.directUrl ||
+      typeof input.tlsFingerprintSha256 !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(input.tlsFingerprintSha256))
+  )
+    throw new Error('invalid_tls_fingerprint');
   if (input.relayUrl !== undefined || !input.directUrl) relayOrigin(input.relayUrl ?? '', policy);
   const { v, hostId, hostName, hostSignPublic, hostDhPublic, pairCode, relayUrl, expiresAt } =
     input;
@@ -71,6 +80,7 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
     pairCode,
     ...(relayUrl ? { relayUrl } : {}),
     ...(input.directUrl ? { directUrl: input.directUrl } : {}),
+    ...(input.tlsFingerprintSha256 ? { tlsFingerprintSha256: input.tlsFingerprintSha256 } : {}),
     ...(expiresAt ? { expiresAt } : {}),
   };
   if (Object.keys(input).length !== Object.keys(invite).length)

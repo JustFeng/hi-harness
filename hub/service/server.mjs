@@ -134,8 +134,32 @@ export async function startHubRelayServer({
     if (h) h.devices.set(deviceId, now);
   }
 
-  function statsSnapshot() {
+  function liveSummary() {
     const now = Date.now();
+    return {
+      ok: true,
+      service: 'hh-hub-relay',
+      mode: 'zero-knowledge-e2ee-relay',
+      uptimeSeconds: Math.floor((now - startedAt) / 1000),
+      authPolicy: {
+        hostAuthRequired: Boolean(effectiveHostToken),
+        adminAuthRequired: Boolean(effectiveAdminToken),
+      },
+      summary: {
+        onlineHosts: hostEntries.size,
+        totalDevicesSeen: seenDevices.size,
+        onlineDevices: [...seenDevices.values()].filter((d) => d.onlineStreams > 0).length,
+        activeStreams: clientStreams.size,
+        rpcCount: totals.rpcCount,
+        streamFrameCount: totals.streamFrameCount,
+        bytesRelayed: totals.bytesRelayed,
+        rateLimitedCount: totals.rateLimitedCount,
+        authRejectedCount: totals.authRejectedCount,
+      },
+    };
+  }
+
+  function statsSnapshot() {
     const hosts = [...hostEntries.entries()].map(([hostId, h]) => ({
       hostId,
       ip: h.ip,
@@ -162,29 +186,7 @@ export async function startHubRelayServer({
         lastSeenAt: new Date(d.lastSeenAt).toISOString(),
       }));
 
-    return {
-      ok: true,
-      service: 'hh-hub-relay',
-      mode: 'zero-knowledge-e2ee-relay',
-      uptimeSeconds: Math.floor((now - startedAt) / 1000),
-      authPolicy: {
-        hostAuthRequired: Boolean(effectiveHostToken),
-        adminAuthRequired: Boolean(effectiveAdminToken),
-      },
-      summary: {
-        onlineHosts: hostEntries.size,
-        totalDevicesSeen: seenDevices.size,
-        onlineDevices: [...seenDevices.values()].filter((d) => d.onlineStreams > 0).length,
-        activeStreams: clientStreams.size,
-        rpcCount: totals.rpcCount,
-        streamFrameCount: totals.streamFrameCount,
-        bytesRelayed: totals.bytesRelayed,
-        rateLimitedCount: totals.rateLimitedCount,
-        authRejectedCount: totals.authRejectedCount,
-      },
-      hosts,
-      devices,
-    };
+    return { ...liveSummary(), hosts, devices };
   }
 
   const requestHandler = async (req, res) => {
@@ -228,7 +230,7 @@ export async function startHubRelayServer({
       return;
     }
 
-    if (req.method === 'GET' && (reqUrl.pathname === '/' || reqUrl.pathname === '/admin')) {
+    if (req.method === 'GET' && ['/', '/admin', '/admin/analysis'].includes(reqUrl.pathname)) {
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
@@ -246,7 +248,11 @@ export async function startHubRelayServer({
         res.end(JSON.stringify({ error: 'admin_unauthorized' }));
         return;
       }
-      const data = report ? analytics.query(report[1], reqUrl.searchParams) : statsSnapshot();
+      const data = report
+        ? analytics.query(report[1], reqUrl.searchParams)
+        : reqUrl.searchParams.get('view') === 'summary'
+          ? liveSummary()
+          : statsSnapshot();
       res.writeHead(data.error ? 400 : 200, {
         'content-type': 'application/json',
         'cache-control': 'no-store',

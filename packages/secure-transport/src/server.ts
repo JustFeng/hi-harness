@@ -137,9 +137,13 @@ export async function createSecureHost({
 
   function createPairInvite({
     relayUrl,
+    directUrl,
+    tlsFingerprintSha256,
     hostName,
   }: {
-    relayUrl: string;
+    relayUrl?: string;
+    directUrl?: string;
+    tlsFingerprintSha256?: string;
     hostName?: string;
   }): HubPairingInvite {
     const t = now();
@@ -157,7 +161,9 @@ export async function createSecureHost({
       hostDhPublic: identity.dhPublic,
       pairCode,
       expiresAt: new Date(expiresAt).toISOString(),
-      relayUrl,
+      ...(relayUrl ? { relayUrl } : {}),
+      ...(directUrl ? { directUrl } : {}),
+      ...(tlsFingerprintSha256 ? { tlsFingerprintSha256 } : {}),
     };
   }
 

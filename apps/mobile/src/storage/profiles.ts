@@ -101,11 +101,14 @@ export function getMobileDatabase(): SQLite.SQLiteDatabase {
 }
 
 function securityFromRow(row: ProfileRow): ProfileSecurity {
-  if (row.transport_kind === 'hub') {
+  if (row.transport_kind === 'hub' || row.transport_kind === 'direct-e2ee') {
     if (!row.host_id || !row.host_sign_public || !row.host_dh_public)
-      throw new Error('Incomplete Hub profile');
+      throw new Error('Incomplete E2EE profile');
     return {
-      transportKind: 'hub',
+      transportKind: row.transport_kind,
+      ...(row.transport_kind === 'direct-e2ee' && row.tls_fingerprint_sha256
+        ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 }
+        : {}),
       hostId: row.host_id,
       hostSignPublic: row.host_sign_public,
       hostDhPublic: row.host_dh_public,
@@ -188,7 +191,7 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         profile.runtimeId,
         profile.hostName,
         profile.endpoint,
-        profile.trustMode ?? 'hub',
+        profile.trustMode ?? profile.transportKind,
         profile.tlsFingerprintSha256 ?? null,
         profile.accountId,
         profile.accountName,
@@ -199,9 +202,9 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         profile.isActive ? 1 : 0,
         profile.lastConnectedAt,
         profile.transportKind ?? 'direct',
-        profile.transportKind === 'hub' ? profile.hostId : null,
-        profile.transportKind === 'hub' ? profile.hostSignPublic : null,
-        profile.transportKind === 'hub' ? profile.hostDhPublic : null,
+        'hostId' in profile ? profile.hostId : null,
+        'hostId' in profile ? profile.hostSignPublic : null,
+        'hostId' in profile ? profile.hostDhPublic : null,
       ],
     );
   });

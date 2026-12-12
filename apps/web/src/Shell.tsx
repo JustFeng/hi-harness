@@ -265,7 +265,7 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
         {session !== 'demo' && state !== 'connected' && (
           <ConnectionStatusBanner
             state={state}
-            transport={session.host.directUrl ? 'Direct LAN' : 'Hub E2EE'}
+            transport={session.host.directUrl ? 'Direct E2EE' : 'Hub E2EE'}
           />
         )}
         {page === 'chat' ? (
@@ -341,7 +341,7 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
             <dd>{session.host.hostId}</dd>
             <dt>deviceId</dt>
             <dd>{session.host.identity.id}</dd>
-            <dt>{session.host.directUrl ? 'Direct LAN' : 'Hub E2EE'}</dt>
+            <dt>{session.host.directUrl ? 'Direct E2EE' : 'Hub E2EE'}</dt>
             <dd>{session.host.directUrl ?? session.host.relayUrl}</dd>
           </dl>
         </>

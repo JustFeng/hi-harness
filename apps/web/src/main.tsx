@@ -161,7 +161,7 @@ function Connect({
         </p>
         <ConnectionStatusBanner
           state={busy ? 'connecting' : 'offline'}
-          transport="Hub E2EE / Direct LAN"
+          transport="Hub E2EE / Direct E2EE"
         />
         {error && (
           <p role="alert">

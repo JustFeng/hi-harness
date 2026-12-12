@@ -23,12 +23,12 @@ export type ProfileSecurity =
       readonly tlsFingerprintSha256?: string;
     }
   | {
-      readonly transportKind: 'hub';
+      readonly transportKind: 'hub' | 'direct-e2ee';
       readonly hostId: string;
       readonly hostSignPublic: string;
       readonly hostDhPublic: string;
       readonly trustMode?: never;
-      readonly tlsFingerprintSha256?: never;
+      readonly tlsFingerprintSha256?: string;
     };
 export type ConnectionProfileRecord = ProfileSecurity & {
   readonly profileId: string;
