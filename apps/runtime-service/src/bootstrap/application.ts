@@ -2772,6 +2772,8 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2871,6 +2873,8 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,

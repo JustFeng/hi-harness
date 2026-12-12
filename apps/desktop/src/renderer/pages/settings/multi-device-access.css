@@ -4,6 +4,11 @@
   padding-bottom: 48px;
 }
 
+.multi-device-auth-drawer .account-form {
+  max-width: 100%;
+  padding-top: var(--hh-space-2);
+}
+
 .multi-device-status-inline {
   display: inline-flex;
   align-items: center;

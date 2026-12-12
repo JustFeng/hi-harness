@@ -12,12 +12,13 @@ import type {
 } from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
-import { Icon, SettingsDetailContext } from '../../ui/components.js';
+import { Drawer, Icon, SettingsDetailContext } from '../../ui/components.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
-import { AccountPanel } from '../accounts/accounts.js';
+import { AccountForm } from '../accounts/account-form.js';
+import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import {
@@ -95,11 +96,50 @@ function validateHttpsOrigin(raw: string): string | null {
   }
 }
 
-export function MultiDeviceAccessSettings({
-  session,
-  onAccountChange,
-  onAgentChange,
-}: MultiDeviceAccessSettingsProps) {
+function GuestUpgradeDrawer({ onClose }: { onClose(): void }) {
+  const { options, error } = useAccountLoginOptions();
+  const [busy, setBusy] = useState(false);
+  const providers = options?.items ?? [];
+  const transferGuest = options?.transferGuest;
+
+  return (
+    <Drawer
+      title={t('settings.devices.guestAction')}
+      className="prd-dialog multi-device-auth-drawer"
+      focusTitleOnOpen
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      {!options && !error ? (
+        <LoadingLabel>{t('settings.accounts.preparingSignIn')}</LoadingLabel>
+      ) : (
+        <AccountForm
+          initialMode="register"
+          transferGuest={transferGuest}
+          providers={providers}
+          onExternalLogin={(providerId) =>
+            changeIdentity('externalLogin', { providerId }, false, {
+              skipOnboarding: true,
+              returnHash: '#devices',
+            })
+          }
+          onBusyChange={setBusy}
+          onSubmit={({ action, input }) =>
+            changeIdentity(action, input, false, {
+              skipOnboarding: true,
+              returnHash: '#devices',
+            })
+          }
+        >
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        </AccountForm>
+      )}
+    </Drawer>
+  );
+}
+
+export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
   const toggleLabelId = useId();
   const advancedPanelId = useId();
@@ -228,12 +268,7 @@ export function MultiDeviceAccessSettings({
           <SettingsDetailContext.Provider value={null}>
             <OverlayPresence>
               {accountModalOpen && (
-                <AccountPanel
-                  session={session}
-                  onAccountChange={onAccountChange}
-                  onAgentChange={onAgentChange}
-                  onClose={() => setAccountModalOpen(false)}
-                />
+                <GuestUpgradeDrawer onClose={() => setAccountModalOpen(false)} />
               )}
             </OverlayPresence>
           </SettingsDetailContext.Provider>,

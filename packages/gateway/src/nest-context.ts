@@ -8,6 +8,7 @@ export interface GatewayRequest extends IncomingMessage {
   routeTemplate?: string;
   requestId: string;
   context: RequestContext;
+  deviceSession?: boolean;
   httpError?: unknown;
   httpErrorCode?: string;
   runtimeConnection?: {

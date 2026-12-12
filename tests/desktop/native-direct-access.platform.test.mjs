@@ -1,3 +1,4 @@
+import '../../scripts/dev/distribution.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';

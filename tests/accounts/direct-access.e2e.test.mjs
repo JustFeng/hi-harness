@@ -1340,3 +1340,154 @@ test('failed direct access enable rolls back persisted setting instead of leavin
   assert.equal(afterRestored.json.port, freePort);
   assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).port, freePort);
 });
+
+test('C1: device sessions receive redacted host workspace paths on both loopback and direct_access while desktop keeps full paths', async (t) => {
+  const workspaceRoot = '/private/var/folders/test/hh-c1-workspace/agents/ag1/workspace';
+  const mockSnapshot = {
+    conversationId: 'conv-c1',
+    fileRoots: [workspaceRoot],
+    messages: [{ id: 'm1', role: 'user', text: 'Keep my user prose intact' }],
+    events: [
+      {
+        id: 'e1',
+        event: {
+          type: 'approval.requested',
+          input: { file_path: `${workspaceRoot}/notes/plan.md` },
+          output: { stdout: `Wrote ${workspaceRoot}/notes/plan.md` },
+          request: {
+            details: { cwd: workspaceRoot, command: `cat ${workspaceRoot}/notes/plan.md` },
+          },
+        },
+      },
+    ],
+    artifacts: [
+      {
+        artifactId: 'art-c1',
+        type: 'doc',
+        title: 'Plan',
+        fileRoot: workspaceRoot,
+        path: `${workspaceRoot}/notes/plan.md`,
+      },
+    ],
+  };
+
+  const services = {
+    authenticate: async (token) => {
+      if (token === 'desktop-token' || token === 'device-token') {
+        return {
+          scope: { tenantId: 't1', accountId: 'a1', agentId: 'ag1' },
+          principalId: 'a1',
+          requestId: 'r1',
+          traceId: 'r1',
+        };
+      }
+      throw new Error('unauthenticated');
+    },
+    workspaceRoot: async () => workspaceRoot,
+    conversations: {
+      get: async () => mockSnapshot,
+      run: async () => ({
+        runId: 'run-c1',
+        events: mockSnapshot.events,
+      }),
+    },
+  };
+
+  const deps = {
+    status: { execution: 'external' },
+    authenticate: services.authenticate,
+    sessionDevice: async (token) =>
+      token === 'device-token'
+        ? {
+            deviceId: 'dev-1',
+            platform: 'ios',
+            deviceName: 'iPhone',
+            grantSource: 'pairing',
+            createdAt: new Date().toISOString(),
+            lastSeenAt: new Date().toISOString(),
+          }
+        : null,
+    agents: {
+      list: async () => [],
+      create: async () => {
+        throw new Error('unused');
+      },
+      rename: async () => {
+        throw new Error('unused');
+      },
+      ensureDefault: async () => {
+        throw new Error('unused');
+      },
+      resolve: async (ctx) => ctx,
+      getDefinition: async () => ({ workspace: workspaceRoot }),
+      readReplyStyle: async () => ({ mode: 'balanced' }),
+      changeReplyStyle: async () => ({ mode: 'balanced' }),
+    },
+    conversations: {
+      main: async () => mockSnapshot,
+      list: async () => [],
+      create: async () => mockSnapshot,
+      get: async () => mockSnapshot,
+      listArtifacts: async () => mockSnapshot.artifacts,
+      messages: async () => ({ items: [] }),
+      send: async () => mockSnapshot,
+      cancel: async () => {},
+      reconcile: async () => {},
+      snapshot: async () => ({ cursor: '0', conversations: [], messages: [], turns: [] }),
+      changes: async () => ({ items: [] }),
+    },
+    services,
+  };
+
+  const loopbackGw = await startGateway(
+    { surface: 'default', host: '127.0.0.1', port: 0 },
+    deps,
+    services,
+  );
+  t.after(() => loopbackGw.close());
+
+  // 1. Desktop session on loopback receives unredacted host paths & fileRoots.
+  const desktopChat = await fetch(loopbackGw.url + '/v1/chat/conversations/conv-c1?limit=40', {
+    headers: { authorization: 'Bearer desktop-token' },
+  });
+  assert.equal(desktopChat.status, 200);
+  const desktopJson = await desktopChat.json();
+  assert.deepEqual(desktopJson.fileRoots, [workspaceRoot]);
+  assert.equal(desktopJson.events[0].event.request.details.cwd, workspaceRoot);
+
+  // 2. Device session on loopback receives redacted snapshot, run, and artifacts (zero host paths).
+  const loopbackDeviceChat = await fetch(
+    loopbackGw.url + '/v1/chat/conversations/conv-c1?limit=40',
+    {
+      headers: { authorization: 'Bearer device-token' },
+    },
+  );
+  assert.equal(loopbackDeviceChat.status, 200);
+  const loopbackDeviceJson = await loopbackDeviceChat.json();
+  assert.equal('fileRoots' in loopbackDeviceJson, false);
+  assert.equal(loopbackDeviceJson.events[0].event.request.details.cwd, 'workspace');
+  assert.equal(loopbackDeviceJson.events[0].event.input.file_path, 'notes/plan.md');
+  assert.equal(JSON.stringify(loopbackDeviceJson).includes(workspaceRoot), false);
+  assert.equal(loopbackDeviceJson.messages[0].text, 'Keep my user prose intact');
+
+  const loopbackDeviceRun = await fetch(
+    loopbackGw.url + '/v1/chat/conversations/conv-c1/runs/run-c1',
+    {
+      headers: { authorization: 'Bearer device-token' },
+    },
+  );
+  assert.equal(loopbackDeviceRun.status, 200);
+  const loopbackDeviceRunJson = await loopbackDeviceRun.json();
+  assert.equal(JSON.stringify(loopbackDeviceRunJson).includes(workspaceRoot), false);
+
+  const loopbackDeviceArtifacts = await fetch(
+    loopbackGw.url + '/v1/conversations/conv-c1/artifacts',
+    {
+      headers: { authorization: 'Bearer device-token' },
+    },
+  );
+  assert.equal(loopbackDeviceArtifacts.status, 200);
+  const artifactsJson = await loopbackDeviceArtifacts.json();
+  assert.equal('fileRoot' in artifactsJson[0], false);
+  assert.equal(artifactsJson[0].path, 'notes/plan.md');
+});
