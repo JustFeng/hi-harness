@@ -13,7 +13,9 @@ import {
   createDecipheriv,
 } from 'node:crypto';
 import assert from 'node:assert/strict';
-import WS from 'ws';
+import { createRequire } from 'node:module';
+
+const { Server: WebSocketServer } = createRequire(import.meta.url)('ws');
 
 const b64 = (b) => b.toString('base64url');
 const bytes = (s) => Buffer.from(s, 'base64url');
@@ -174,7 +176,7 @@ export async function relay(t, { onPing, onRequest } = {}) {
     for await (const part of req) input += part;
     res.end(JSON.stringify({ envelope: handle(JSON.parse(input)) }));
   });
-  const wss = new WS.Server({ server, path: '/v1/relay/stream' });
+  const wss = new WebSocketServer({ server, path: '/v1/relay/stream' });
   wss.on('connection', (socket, req) => {
     const params = new URL(req.url, 'http://localhost').searchParams;
     assert.equal(params.get('role'), 'client');
