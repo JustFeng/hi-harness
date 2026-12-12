@@ -234,9 +234,7 @@ export async function createSecureHost({
     return { ok: true };
   }
 
-  async function revokeDevice(deviceId: string) {
-    const existed = trustedDevices.delete(deviceId);
-
+  function disconnectDevice(deviceId: string) {
     for (const [sid, session] of sessions.entries()) {
       if (session.deviceId === deviceId) sessions.delete(sid);
     }
@@ -245,6 +243,11 @@ export async function createSecureHost({
       for (const close of [...closers]) close();
       activeStreamsByDevice.delete(deviceId);
     }
+  }
+
+  async function revokeDevice(deviceId: string) {
+    const existed = trustedDevices.delete(deviceId);
+    disconnectDevice(deviceId);
     if (existed) {
       await persistDevices();
     }
@@ -296,6 +299,7 @@ export async function createSecureHost({
         if (stopped) throw new Error('closed');
         if (authority) await authority.pair(req.pairCode, device);
         const previous = trustedDevices.get(req.deviceId);
+        if (previous) disconnectDevice(req.deviceId);
         trustedDevices.set(req.deviceId, device);
         try {
           await persistDevices();

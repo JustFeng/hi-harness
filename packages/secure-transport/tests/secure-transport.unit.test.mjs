@@ -447,3 +447,26 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
   await assert.rejects(createSecureTransport(options));
   assert.equal(host.listDevices()[0].deviceName, 'Unknown Device');
 });
+
+test('replacing a key registration invalidates its old session even with identical public keys', async (t) => {
+  const { host, options } = await setup();
+  t.after(() => host.closeAll());
+  await pairDevice(options);
+  const first = await createSecureTransport(options);
+  t.after(() => first.close());
+  const previous = first.sessionId;
+  const frames = [];
+  const original = options.channel.exchange;
+  options.channel.exchange = async (frame) => {
+    frames.push(frame);
+    return original(frame);
+  };
+  await pairDevice({ ...options, ...host.createPairInvite({}) });
+  await assert.rejects(
+    first.chat.request('/v1/client/device-profile', 'POST', {}),
+    /session_unknown/,
+  );
+  assert.equal(frames.at(-1).sessionId, previous);
+  await first.chat.request('/v1/me');
+  assert.notEqual(first.sessionId, previous);
+});
