@@ -3,6 +3,7 @@ import type {
   ChatProfile,
   ChatSnapshot,
   ConversationRun,
+  ConversationRunSummary,
   JsonValue,
   RuntimeApproval,
 } from '@hi-harness/contracts';
@@ -104,6 +105,80 @@ export function harnessSubtitle(profile: ChatProfile): string | undefined {
   return profile.profileId.toLowerCase() === profile.kind.toLowerCase()
     ? undefined
     : profile.profileId;
+}
+
+/** A page boundary can split a run. Prefer the status in the newer window. */
+export function mergeRunSummaries(
+  earlier: readonly ConversationRunSummary[] = [],
+  current: readonly ConversationRunSummary[] = [],
+) {
+  const runs = new Map(earlier.map((run) => [run.runId, run]));
+  for (const run of current) runs.set(run.runId, run);
+  return [...runs.values()];
+}
+
+const runStatusLabels: Record<ConversationRunSummary['status'], MobileMessageKey> = {
+  starting: 'chat.running',
+  running: 'chat.running',
+  awaiting_approval: 'chat.waitingApproval',
+  succeeded: 'chat.completed',
+  failed: 'chat.failed',
+  cancelled: 'chat.cancelled',
+  unknown_outcome: 'chat.history.unknown',
+};
+
+export function deriveRunHistory(chat: ChatSnapshot, scope: 'human' | 'all', t: ChatTranslator) {
+  const questions = new Map<string, string>();
+  const rows = new Map<
+    string,
+    {
+      conversationId: string;
+      runId: string;
+      at: string;
+      title: string;
+      status: string;
+    }
+  >();
+  for (const message of visibleChatMessages(chat)) {
+    const title = message.text.trim().split('\n', 1)[0];
+    if (message.role === 'user' && title) {
+      questions.set(message.id, title);
+      if (message.runId && !questions.has(message.runId)) questions.set(message.runId, title);
+    }
+    // A goal may post multiple updates from one run into the main chat.
+    const source = message.source;
+    if (
+      scope === 'all' &&
+      source?.kind === 'goal' &&
+      source.runId &&
+      source.conversationId !== chat.conversationId
+    ) {
+      rows.set(source.runId, {
+        conversationId: source.conversationId,
+        runId: source.runId,
+        at: message.createdAt,
+        title: title || t('chat.history.goal'),
+        status: t('chat.history.goal'),
+      });
+    }
+  }
+  for (const run of chat.runs ?? []) {
+    if (scope === 'human' && run.trigger.kind !== 'human') continue;
+    const title =
+      run.trigger.kind === 'human'
+        ? (questions.get(run.trigger.messageId) ??
+          questions.get(run.runId) ??
+          t('chat.history.message'))
+        : run.trigger.summary.trim().split('\n', 1)[0] || t('chat.history.automatic');
+    rows.set(run.runId, {
+      conversationId: chat.conversationId,
+      runId: run.runId,
+      at: run.startedAt,
+      title,
+      status: t(runStatusLabels[run.status]),
+    });
+  }
+  return [...rows.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** Several replies can be delivered by a single run. Place its actions on the final reply. */

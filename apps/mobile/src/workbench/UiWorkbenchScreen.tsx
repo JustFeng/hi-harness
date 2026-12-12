@@ -243,7 +243,7 @@ export function UiWorkbenchScreen({
             label={t('chat.sidechat.nameLabel')}
             value={textFieldValue}
             onChangeText={setTextFieldValue}
-            placeholder={t('chat.messagePlaceholder')}
+            placeholder={t('chat.messagePlaceholder', { assistant: t('assistantName') })}
           />
         </View>
 
@@ -368,6 +368,7 @@ export function UiWorkbenchScreen({
 
         <View style={styles.edgeToEdge}>
           <Composer
+            assistantName={t('assistantName')}
             value={composerValue}
             onChangeText={setComposerValue}
             isRunning={composerIsRunning}

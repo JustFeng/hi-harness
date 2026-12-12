@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   BottomSheetBackdrop,
   BottomSheetModal,
@@ -26,6 +26,15 @@ function PresentedBottomSheet({
   const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const modalRef = useRef<BottomSheetModal>(null);
+
+  useEffect(() => {
+    const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (onBack) onBack();
+      else modalRef.current?.dismiss();
+      return true;
+    });
+    return () => handler.remove();
+  }, [onBack]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {

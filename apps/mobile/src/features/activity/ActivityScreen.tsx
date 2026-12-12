@@ -333,7 +333,7 @@ export function ActivityScreen({
 
       {loading && !hasLoaded ? (
         <LoadingState />
-      ) : loadError && !hasLoaded ? (
+      ) : loadError && events.length === 0 ? (
         <ErrorState
           message={loadError}
           onRetry={() => void loadEvents(false)}

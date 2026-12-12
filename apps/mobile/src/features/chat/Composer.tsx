@@ -30,6 +30,7 @@ export interface ActiveQuoteDraft {
  */
 export function Composer({
   value,
+  assistantName,
   onChangeText,
   isRunning = false,
   isOffline = false,
@@ -51,6 +52,7 @@ export function Composer({
   onStop,
 }: {
   value: string;
+  assistantName: string;
   onChangeText(text: string): void;
   isRunning?: boolean;
   isOffline?: boolean;
@@ -277,7 +279,11 @@ export function Composer({
           <TextInput
             value={value}
             onChangeText={onChangeText}
-            placeholder={isRunning ? t('chat.steerPlaceholder') : t('chat.messagePlaceholder')}
+            placeholder={
+              isRunning
+                ? t('chat.steerPlaceholder')
+                : t('chat.messagePlaceholder', { assistant: assistantName })
+            }
             placeholderTextColor={theme.colors.inkFaint}
             multiline
             editable={!submitting}

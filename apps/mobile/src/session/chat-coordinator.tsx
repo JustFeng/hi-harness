@@ -37,6 +37,7 @@ import { useConnection } from './connection-manager';
 import { getMobileDatabase } from '../storage/profiles';
 import {
   mergeEarlierMessages,
+  mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
 } from '../features/chat/chat-projection';
@@ -431,6 +432,12 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
               )
             : incoming.messages;
         const nextSnap: ChatSnapshot = { ...incoming, messages };
+        if (prev && messages !== incoming.messages) {
+          nextSnap.runs = mergeRunSummaries(prev.runs, incoming.runs);
+          if (prev.messageWindow) nextSnap.messageWindow = prev.messageWindow;
+          if (prev.nativeWindow) nextSnap.nativeWindow = prev.nativeWindow;
+          nextSnap.hasEarlier = prev.hasEarlier ?? false;
+        }
         if (scopeKey) {
           writeCachedSnapshot(scopeKey, incoming.conversationId, nextSnap);
           if (incoming.purpose === 'main' || targetRef.current.kind === 'main') {
@@ -650,6 +657,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         return {
           ...prev,
           messages: mergeEarlierMessages(page.messages, prev.messages),
+          runs: mergeRunSummaries(page.runs, prev.runs),
           ...(page.messageWindow ? { messageWindow: page.messageWindow } : {}),
           ...(page.nativeWindow ? { nativeWindow: page.nativeWindow } : {}),
           hasEarlier: page.hasEarlier ?? false,

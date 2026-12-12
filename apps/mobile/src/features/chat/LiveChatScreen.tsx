@@ -14,7 +14,15 @@ import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import { useConnection } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
-import { AppBar, AppBottomSheet, IconButton, ListRow, MobileIcon, Screen } from '../../ui';
+import {
+  AppBar,
+  AppBottomSheet,
+  IconButton,
+  ListRow,
+  MobileIcon,
+  Screen,
+  UnderlineTabs,
+} from '../../ui';
 import { Composer, type PendingAttachmentChip } from './Composer';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
@@ -22,8 +30,10 @@ import { RunStepsBottomSheet } from './RunStepsTimeline';
 import { ReferenceChatSheet } from './SidechatSheets';
 import {
   derivePendingApprovals,
+  deriveRunHistory,
   deriveRunSteps,
   deriveStreamingText,
+  formatDetailedTime,
   harnessSubtitle,
   visibleChatMessages,
 } from './chat-projection';
@@ -104,8 +114,9 @@ export function LiveChatScreen({
   const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
   const [artifactsSheetOpen, setArtifactsSheetOpen] = useState(false);
 
-  const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
+  const [historyScope, setHistoryScope] = useState<'human' | 'all' | null>(null);
   const [stepsRunId, setStepsRunId] = useState<string | undefined>(undefined);
+  const stepsSheetOpen = Boolean(historyScope || stepsRunId);
   const [stepsConversationId, setStepsConversationId] = useState<string | undefined>(undefined);
   const [runDetail, setRunDetail] = useState<ConversationRun | null>(null);
   const [loadingRunDetail, setLoadingRunDetail] = useState(false);
@@ -139,7 +150,8 @@ export function LiveChatScreen({
     () => session?.agents.find((a) => a.agentId === session.agentId),
     [session],
   );
-  const assistantDisplayName = activeAgent?.name || t('assistantName');
+  const assistantDisplayName =
+    activeAgent?.name && activeAgent.name !== 'hi bot' ? activeAgent.name : t('assistantName');
 
   const headerTitle = useMemo(() => {
     if (target.kind === 'main') return t('nav.mainChat');
@@ -153,18 +165,25 @@ export function LiveChatScreen({
 
   const openRunSteps = useCallback(
     (runId?: string, conversationId?: string) => {
-      const rid = runId ?? snapshot?.runId ?? snapshot?.runs?.[snapshot.runs.length - 1]?.runId;
+      const rid = runId ?? snapshot?.runId;
+      if (!rid) return;
       setStepsRunId(rid);
       setStepsConversationId(conversationId);
       setRunDetail(null);
-      setStepsSheetOpen(true);
-      setLoadingRunDetail(Boolean(rid));
+      setLoadingRunDetail(true);
     },
-    [snapshot?.runId, snapshot?.runs],
+    [snapshot?.runId],
   );
 
+  const closeRunSteps = () => {
+    setStepsRunId(undefined);
+    setStepsConversationId(undefined);
+    setRunDetail(null);
+    setLoadingRunDetail(false);
+  };
+
   useEffect(() => {
-    if (!stepsSheetOpen || !stepsRunId) return;
+    if (!loadingRunDetail || !stepsRunId) return;
     let current = true;
     void fetchRunDetail(stepsRunId, stepsConversationId).then((detail) => {
       if (!current) return;
@@ -174,7 +193,7 @@ export function LiveChatScreen({
     return () => {
       current = false;
     };
-  }, [stepsSheetOpen, stepsRunId, stepsConversationId, fetchRunDetail]);
+  }, [loadingRunDetail, stepsRunId, stepsConversationId, fetchRunDetail]);
 
   const conversationId = snapshot?.conversationId;
   const markRead = useCallback(
@@ -195,8 +214,12 @@ export function LiveChatScreen({
     !artifactsSheetOpen &&
     !stepsSheetOpen;
 
+  const history = useMemo(
+    () => (historyScope && snapshot ? deriveRunHistory(snapshot, historyScope, t) : []),
+    [historyScope, snapshot, t],
+  );
   const derivedSteps = useMemo(
-    () => deriveRunSteps(snapshot, runDetail, stepsRunId, t),
+    () => (stepsRunId ? deriveRunSteps(snapshot, runDetail, stepsRunId, t) : []),
     [runDetail, snapshot, stepsRunId, t],
   );
 
@@ -316,8 +339,8 @@ export function LiveChatScreen({
         right={
           <IconButton
             icon="history"
-            accessibilityLabel={t('chat.viewSteps')}
-            onPress={() => openRunSteps()}
+            accessibilityLabel={t('chat.sheet.runHistory')}
+            onPress={() => setHistoryScope('human')}
           />
         }
       />
@@ -430,6 +453,7 @@ export function LiveChatScreen({
       ) : null}
 
       <Composer
+        assistantName={assistantDisplayName}
         value={draft}
         onChangeText={setDraft}
         isRunning={isRunning}
@@ -717,11 +741,57 @@ export function LiveChatScreen({
       {/* Shared Run Steps Bottom Sheet */}
       <RunStepsBottomSheet
         visible={stepsSheetOpen}
-        heading={headerTitle}
+        heading={history.find((row) => row.runId === stepsRunId)?.title ?? headerTitle}
         steps={derivedSteps}
         loading={loadingRunDetail}
-        onClose={() => setStepsSheetOpen(false)}
-      />
+        onRetry={() => setLoadingRunDetail(true)}
+        onBack={historyScope && stepsRunId ? closeRunSteps : undefined}
+        onClose={() => {
+          closeRunSteps();
+          setHistoryScope(null);
+        }}
+      >
+        {historyScope && !stepsRunId ? (
+          <>
+            <UnderlineTabs<'human' | 'all'>
+              tabs={[
+                { id: 'human', label: t('chat.history.mine') },
+                { id: 'all', label: t('chat.history.all') },
+              ]}
+              value={historyScope}
+              onChange={setHistoryScope}
+            />
+            {history.map((row) => (
+              <ListRow
+                key={row.runId}
+                title={row.title}
+                subtitle={
+                  new Date(row.at).toLocaleDateString() + ' · ' + formatDetailedTime(row.at)
+                }
+                trailingText={row.status}
+                showChevron
+                onPress={() => openRunSteps(row.runId, row.conversationId)}
+              />
+            ))}
+            {!history.length && !chatError ? (
+              <ListRow title={loading ? t('common.loading') : t('chat.history.empty')} />
+            ) : null}
+            {chatError ? (
+              <ListRow
+                title={t('common.loadError')}
+                trailingText={t('common.retry')}
+                onPress={() => void refreshCurrentChat()}
+              />
+            ) : null}
+            {snapshot?.hasEarlier ? (
+              <ListRow
+                title={loadingEarlier ? t('common.loading') : t('chat.history.earlier')}
+                onPress={loadingEarlier ? undefined : () => void loadEarlierMessages()}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </RunStepsBottomSheet>
     </Screen>
   );
 }

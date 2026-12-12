@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
-import { AppBottomSheet, MobileIcon } from '../../ui';
+import { AppBottomSheet, ListRow, MobileIcon } from '../../ui';
 import type { DerivedRunStep } from './chat-projection';
 
 /**
@@ -138,35 +138,56 @@ export function RunStepsBottomSheet({
   heading,
   steps,
   loading = false,
+  children,
+  onBack,
+  onRetry,
   onClose,
 }: {
   visible: boolean;
   heading: string;
   steps: readonly DerivedRunStep[];
   loading?: boolean;
+  children?: ReactNode;
+  onBack?: (() => void) | undefined;
+  onRetry?: () => void;
   onClose(): void;
 }) {
   const { theme } = useTheme();
   const { t } = useLocale();
   return (
-    <AppBottomSheet visible={visible} title={t('chat.sheet.runDetails')} onClose={onClose}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <Text
-          style={[
-            theme.typography.subtext,
-            { color: theme.colors.inkStrong, fontWeight: '600', marginBottom: theme.spacing.sm },
-          ]}
-        >
-          {heading}
-        </Text>
-        <RunStepsTimeline steps={steps} loading={loading} />
-      </ScrollView>
+    <AppBottomSheet
+      visible={visible}
+      title={children ? t('chat.sheet.runHistory') : t('chat.sheet.runDetails')}
+      onBack={onBack}
+      onClose={onClose}
+    >
+      {children ?? (
+        <View style={styles.scrollContent}>
+          <Text
+            numberOfLines={2}
+            style={[
+              theme.typography.subtext,
+              { color: theme.colors.inkStrong, fontWeight: '600', marginBottom: theme.spacing.sm },
+            ]}
+          >
+            {heading}
+          </Text>
+          {!loading && !steps.length && onRetry ? (
+            <ListRow
+              title={t('common.loadError')}
+              trailingText={t('common.retry')}
+              onPress={onRetry}
+            />
+          ) : (
+            <RunStepsTimeline steps={steps} loading={loading} />
+          )}
+        </View>
+      )}
     </AppBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { maxHeight: 420 },
   scrollContent: { paddingBottom: 16 },
   centered: { paddingVertical: 24, alignItems: 'center' },
   empty: { paddingVertical: 20, textAlign: 'center' },

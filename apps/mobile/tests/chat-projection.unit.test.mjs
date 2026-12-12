@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   derivePendingApprovals,
+  deriveRunHistory,
   deriveRunSteps,
   deriveStreamingText,
   formatRuntimeApproval,
@@ -9,10 +10,63 @@ import {
   runLinks,
   visibleReplyIds,
   mergeEarlierMessages,
+  mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
   visibleChatMessages,
 } from '../dist/features/chat/chat-projection.js';
+
+test('run history keeps older pages, uses the refreshed status and opens the originating conversation', () => {
+  const first = {
+    runId: 'one',
+    trigger: { kind: 'human', messageId: 'q1' },
+    startedAt: '2026-01-01',
+    status: 'cancelled',
+  };
+  const last = {
+    runId: 'two',
+    trigger: { kind: 'human', messageId: 'q2' },
+    startedAt: '2026-01-03',
+    status: 'running',
+  };
+  const automatic = {
+    runId: 'automatic',
+    trigger: { kind: 'event', summary: 'Webhook' },
+    startedAt: '2026-01-02',
+    status: 'failed',
+  };
+  const chat = {
+    conversationId: 'main',
+    runs: mergeRunSummaries([first, automatic, last], [{ ...last, status: 'succeeded' }]),
+    messages: [
+      { id: 'q1', role: 'user', text: 'Older question\nMore text' },
+      { id: 'q2', role: 'user', text: 'Newest question' },
+      ...['Draft', 'Published'].map((text) => ({
+        role: 'assistant',
+        text,
+        createdAt: '2026-01-04',
+        source: { kind: 'goal', conversationId: 'goal', runId: 'report' },
+      })),
+    ],
+  };
+  const t = (key) => key;
+  assert.deepEqual(
+    deriveRunHistory(chat, 'human', t).map((row) => [row.title, row.status]),
+    [
+      ['Newest question', 'chat.completed'],
+      ['Older question', 'chat.cancelled'],
+    ],
+  );
+  assert.deepEqual(
+    deriveRunHistory(chat, 'all', t).map((row) => [row.runId, row.conversationId]),
+    [
+      ['report', 'goal'],
+      ['two', 'main'],
+      ['automatic', 'main'],
+      ['one', 'main'],
+    ],
+  );
+});
 import { resolveComposerAction } from '../dist/features/chat/composer-action.js';
 
 test('one detail link per run uses the last delivered reply or the unanswered question', () => {
