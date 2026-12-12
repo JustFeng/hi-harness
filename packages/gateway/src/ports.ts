@@ -218,6 +218,11 @@ export interface GatewayChatAttachments {
     context: RequestContext,
     input: { name: string; bytes: Uint8Array },
   ): Promise<import('@hi-harness/contracts').ChatAttachmentView>;
+  prepareForConversation?(
+    context: RequestContext,
+    conversationId: string,
+    attachmentIds: readonly string[],
+  ): Promise<string[]>;
   bindToConversation(
     context: RequestContext,
     conversationId: string,

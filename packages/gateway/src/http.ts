@@ -512,6 +512,26 @@ export class ConversationController {
       ? this.deps.attentionReads.annotate(request.context, attention)
       : attention;
   }
+  @Post('notifications/read')
+  @HttpCode(200)
+  async markNotificationsRead(@Req() request: GatewayRequest) {
+    if (!this.deps.attentionReads)
+      throw new ApplicationError('unavailable', 'Notification read receipts unavailable');
+    const input = await body(request);
+    const conversationId = string(input, 'conversationId');
+    const rawIds = input['messageIds'];
+    if (
+      conversationId.length > 160 ||
+      !Array.isArray(rawIds) ||
+      rawIds.length === 0 ||
+      rawIds.length > 100 ||
+      rawIds.some((item) => typeof item !== 'string' || !item.trim() || item.length > 160)
+    )
+      throw new ApplicationError('invalid_request', 'Invalid notification read receipt');
+    const messageIds = [...new Set((rawIds as string[]).map((item) => item.trim()))];
+    await this.deps.attentionReads.mark(request.context, conversationId, messageIds);
+    return { ok: true };
+  }
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');
     return this.deps.outputs;

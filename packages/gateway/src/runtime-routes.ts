@@ -1050,11 +1050,14 @@ export async function routeRuntime(
   if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
     const count = url.searchParams.get('limit');
     const before = url.searchParams.get('before'),
-      onlyId = url.searchParams.get('id');
+      onlyId = url.searchParams.get('id'),
+      archived = url.searchParams.get('archived');
     if (
       (count !== null && (!/^\d{1,3}$/.test(count) || Number(count) < 1 || Number(count) > 100)) ||
       (before !== null && (before.length > 160 || !before)) ||
-      (onlyId !== null && (onlyId.length > 160 || !onlyId))
+      (onlyId !== null && (onlyId.length > 160 || !onlyId)) ||
+      (archived !== null && archived !== '1') ||
+      (count === null && archived !== null)
     )
       throw new ChannelError('invalid_input');
     send(
@@ -1062,7 +1065,12 @@ export async function routeRuntime(
         context,
         count === null
           ? undefined
-          : { limit: Number(count), ...(before ? { before } : {}), ...(onlyId ? { onlyId } : {}) },
+          : {
+              limit: Number(count),
+              ...(before ? { before } : {}),
+              ...(onlyId ? { onlyId } : {}),
+              ...(archived === '1' ? { archived: true } : {}),
+            },
       ),
     );
     return true;
@@ -1358,6 +1366,13 @@ export async function routeRuntime(
     const v = await input();
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
+    const clientMessageId = text(v.clientMessageId);
+    const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
+    const eventReference =
+      v.eventReference !== undefined
+        ? MessageEventReferenceSchema.parse(v.eventReference)
+        : undefined;
+    let attachmentIds: string[] | undefined;
     let attachmentLines: string[] = [];
     if (v.attachmentIds !== undefined) {
       if (
@@ -1371,11 +1386,14 @@ export async function routeRuntime(
       if (!services.chatAttachments) {
         throw new ApplicationError('unavailable', 'Chat attachments unavailable');
       }
-      attachmentLines = await services.chatAttachments.bindToConversation(
-        context,
-        id,
-        v.attachmentIds as string[],
-      );
+      attachmentIds = v.attachmentIds as string[];
+      const target = await conversations.get(context, id, 1);
+      if (!target) {
+        throw new ApplicationError('not_found', 'Conversation not found');
+      }
+      attachmentLines = services.chatAttachments.prepareForConversation
+        ? await services.chatAttachments.prepareForConversation(context, id, attachmentIds)
+        : await services.chatAttachments.bindToConversation(context, id, attachmentIds);
     }
     const rawText =
       typeof v.text === 'string'
@@ -1399,19 +1417,19 @@ export async function routeRuntime(
         : attachmentLines.length > 0
           ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
           : text(rawDisplayText);
-    send(
-      await conversations.append(context, {
-        conversationId: id,
-        clientMessageId: text(v.clientMessageId),
-        text: combinedText,
-        ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
-        ...(v.references === undefined ? {} : { references: references.data! }),
-        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
-        ...(v.eventReference !== undefined
-          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
-          : {}),
-      }),
-    );
+    const result = await conversations.append(context, {
+      conversationId: id,
+      clientMessageId,
+      text: combinedText,
+      ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
+      ...(v.references === undefined ? {} : { references: references.data! }),
+      ...(quote !== undefined ? { quote } : {}),
+      ...(eventReference !== undefined ? { eventReference } : {}),
+    });
+    if (attachmentIds && services.chatAttachments?.prepareForConversation) {
+      await services.chatAttachments.bindToConversation(context, id, attachmentIds);
+    }
+    send(result);
     return true;
   }
   if (parts[3] === 'steer') {

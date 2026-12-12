@@ -19,6 +19,23 @@ test('CI selects the union of checks for the changed paths', () => {
   assert.deepEqual(flags(['apps/desktop/src/renderer/main.ts']), ['core', 'macos', 'windows']);
   assert.deepEqual(flags(['apps/mobile/src/App.tsx']), ['core', 'mobile']);
   assert.deepEqual(flags(['apps/mobile/modules/hh-direct-tls/ios/Tls.swift']), ['core', 'mobile']);
+  assert.deepEqual(flags(['packages/client-sdk/src/device.ts']), [
+    'core',
+    'mobile',
+    'macos',
+    'windows',
+  ]);
+  assert.deepEqual(flags(['packages/contracts/src/identity.ts']), [
+    'core',
+    'mobile',
+    'macos',
+    'windows',
+    'codex',
+    'pi',
+    'openclaw',
+    'opencode',
+    'dsh',
+  ]);
   assert.deepEqual(flags(['packages/design-tokens/src/mobile.ts']), [
     'core',
     'mobile',

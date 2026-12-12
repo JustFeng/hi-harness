@@ -276,6 +276,42 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   );
   assert.equal(crossAccountRead.status, 404);
 
+  // 5b. Failed send to a stale/non-existent conversation must NOT lock draft attachments (B4)
+  const retryableUpload = await pinnedHttpsRaw(
+    directBaseUrl,
+    chatAttachmentUploadPath('retryable.txt'),
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + deviceTokenA,
+        'content-type': 'application/octet-stream',
+      },
+      body: Buffer.from('Reusable after 404 send failure', 'utf8'),
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(retryableUpload.status, 201);
+  const staleSend = await pinnedHttpsRaw(
+    directBaseUrl,
+    '/v1/chat/conversations/nonexistent-conv-id/messages',
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + deviceTokenA,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: 'send to stale conversation',
+        clientMessageId: 'attach-stale-1',
+        attachmentIds: [retryableUpload.json.attachmentId],
+      }),
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(staleSend.status, 404);
+
   // 6. Send message with attachmentIds and empty text over direct_access
   const mainConv = await pinnedHttpsRaw(directBaseUrl, '/v1/chat/conversations/main', {
     method: 'POST',
@@ -289,6 +325,32 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   });
   assert.equal(mainConv.status, 200);
   const conversationId = mainConv.json.conversationId;
+
+  // Now the previously failed draft attachment must succeed on the valid conversation
+  const recoveredSend = await pinnedHttpsRaw(
+    directBaseUrl,
+    `/v1/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + deviceTokenA,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: 'reused on valid main',
+        clientMessageId: 'attach-recovered-1',
+        attachmentIds: [retryableUpload.json.attachmentId],
+      }),
+      ca: certPem,
+      expectedFp,
+    },
+  );
+  assert.equal(recoveredSend.status, 200);
+  const recoveredMsg = recoveredSend.json.messages.find(
+    (m) => m.clientMessageId === 'attach-recovered-1',
+  );
+  assert.equal(recoveredMsg?.attachments?.length, 1);
+  assert.equal(recoveredMsg.attachments[0].attachmentId, retryableUpload.json.attachmentId);
 
   const sentDirect = await pinnedHttpsRaw(
     directBaseUrl,
@@ -370,4 +432,85 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   );
   assert.equal(desktopInteropRead.status, 200);
   assert.equal(desktopInteropRead.buffer.toString('utf8'), 'Written by Desktop native bridge');
+});
+
+test('B8: orphan attachment cleanup deletes disk before SQLite index and retries after transient disk errors', async (t) => {
+  const { openSqliteStorage } = await import('../../plugins/storage/sqlite/dist/index.js');
+  const { createChatAttachmentService } = await import(
+    '../../apps/runtime-service/dist/bootstrap/chat-attachments.js'
+  );
+  const { stat } = await import('node:fs/promises');
+
+  const directory = await mkdtemp(join(tmpdir(), 'hh-b8-attachments-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+
+  const storage = await openSqliteStorage({ dataRoot: join(directory, 'state') });
+  t.after(() => storage.close());
+  const workspaceDir = join(directory, 'workspace');
+  await mkdir(workspaceDir, { recursive: true });
+
+  const ctx = {
+    scope: { tenantId: 'b8', accountId: 'acct', agentId: 'agent' },
+    principalId: 'acct',
+    requestId: 'req-b8',
+    traceId: 'tr-b8',
+  };
+
+  let fakeNow = Date.parse('2026-12-01T00:00:00.000Z');
+  let failDiskDelete = true;
+  const service = createChatAttachmentService({
+    storage,
+    workspace: async () => workspaceDir,
+    now: () => fakeNow,
+    removeDir: async (target) => {
+      if (failDiskDelete) {
+        const err = new Error('Simulated disk busy');
+        err.code = 'EBUSY';
+        throw err;
+      }
+      await rm(target, { recursive: true, force: true });
+    },
+  });
+
+  // Upload one expired orphan and one bound attachment at T0
+  const expiredOrphan = await service.upload(ctx, {
+    name: 'orphan.txt',
+    bytes: Buffer.from('stale draft', 'utf8'),
+  });
+  const boundDraft = await service.upload(ctx, {
+    name: 'bound.txt',
+    bytes: Buffer.from('bound to chat', 'utf8'),
+  });
+  await service.bindToConversation(ctx, 'conv-active', [boundDraft.attachmentId]);
+
+  // Advance 25 hours and upload a fresh draft
+  fakeNow += 25 * 60 * 60 * 1000;
+  const freshOrphan = await service.upload(ctx, {
+    name: 'fresh.txt',
+    bytes: Buffer.from('recent draft', 'utf8'),
+  });
+
+  // 1. Disk delete fails -> SQLite index stays intact so retry can still clean it up
+  const firstPass = await service.cleanupOrphans(ctx, fakeNow);
+  assert.equal(firstPass, 0);
+  const stillReadable = await service.read(ctx, expiredOrphan.attachmentId);
+  assert.equal(stillReadable.attachmentId, expiredOrphan.attachmentId);
+
+  // 2. Disk delete succeeds on retry -> expired orphan removed from BOTH disk & SQLite; bound + fresh preserved
+  failDiskDelete = false;
+  const secondPass = await service.cleanupOrphans(ctx, fakeNow);
+  assert.equal(secondPass, 1);
+  await assert.rejects(() => service.read(ctx, expiredOrphan.attachmentId), { code: 'not_found' });
+  await assert.rejects(
+    () => stat(join(workspaceDir, '.hh-attachments', expiredOrphan.attachmentId)),
+    { code: 'ENOENT' },
+  );
+  assert.equal(
+    (await service.read(ctx, boundDraft.attachmentId)).attachmentId,
+    boundDraft.attachmentId,
+  );
+  assert.equal(
+    (await service.read(ctx, freshOrphan.attachmentId)).attachmentId,
+    freshOrphan.attachmentId,
+  );
 });

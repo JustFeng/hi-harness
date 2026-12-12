@@ -1786,6 +1786,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ? await state.views({
               recentSidechats: {
                 ...(page.onlyId ? { onlyId: page.onlyId } : {}),
+                ...(page.archived ? { archived: true } : {}),
                 ...(anchor
                   ? { before: { createdAt: anchor.createdAt, id: anchor.conversationId } }
                   : {}),

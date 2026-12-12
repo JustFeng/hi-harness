@@ -45,6 +45,11 @@ export interface ChatAttachmentService {
     context: RequestContext,
     input: { name: string; bytes: Uint8Array },
   ): Promise<ChatAttachmentView>;
+  prepareForConversation(
+    context: RequestContext,
+    conversationId: string,
+    attachmentIds: readonly string[],
+  ): Promise<string[]>;
   bindToConversation(
     context: RequestContext,
     conversationId: string,
@@ -165,9 +170,11 @@ export function createChatAttachmentService(options: {
   workspace(context: RequestContext): Promise<string>;
   maxUploadsPerHour?: number;
   now?: () => number;
+  removeDir?: (directory: string) => Promise<void>;
 }): ChatAttachmentService {
   const maxUploadsPerHour = options.maxUploadsPerHour ?? MAX_UPLOADS_PER_WINDOW;
   const now = options.now ?? (() => Date.now());
+  const removeDir = options.removeDir ?? removeDirectory;
   const uploadTimestamps = new Map<string, number[]>();
   const lastCleanupByScope = new Map<string, number>();
 
@@ -194,6 +201,7 @@ export function createChatAttachmentService(options: {
   async function cleanupOrphans(context: RequestContext, nowMs = now()): Promise<number> {
     const cutoff = nowMs - ORPHAN_TTL_MS;
     const expired: StoredChatAttachment[] = [];
+    // 1. Read expired unbound records without mutating SQLite yet so a disk failure stays retryable.
     await options.storage.transaction(context, async (tx) => {
       let cursor: string | undefined;
       for (;;) {
@@ -209,7 +217,6 @@ export function createChatAttachmentService(options: {
             createdMs <= cutoff
           ) {
             expired.push(item.value);
-            await tx.delete(COLLECTION, item.id);
           }
         }
         if (!page.nextCursor) break;
@@ -217,15 +224,38 @@ export function createChatAttachmentService(options: {
       }
     });
     if (!expired.length) return 0;
+
+    // 2. Delete disk files FIRST; only record IDs whose disk removal succeeded or already ENOENT.
     const workspace = await resolveAgentWorkspace(context).catch(() => undefined);
-    if (workspace) {
-      const root = path.join(workspace, '.hh-attachments');
-      for (const item of expired) {
-        if (!CHAT_ATTACHMENT_ID_PATTERN.test(item.attachmentId)) continue;
-        await removeDirectory(path.join(root, item.attachmentId)).catch(() => {});
+    if (!workspace) return 0;
+    const root = path.join(workspace, '.hh-attachments');
+    const removedIds: string[] = [];
+    for (const item of expired) {
+      if (!CHAT_ATTACHMENT_ID_PATTERN.test(item.attachmentId)) continue;
+      try {
+        await removeDir(path.join(root, item.attachmentId));
+        removedIds.push(item.attachmentId);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          removedIds.push(item.attachmentId);
+        }
+        // Any other disk error leaves the index intact so the next sweep retries safely.
       }
     }
-    return expired.length;
+    if (!removedIds.length) return 0;
+
+    // 3. Delete SQLite index entries only after confirmed disk removal, re-checking unbound state.
+    let deleted = 0;
+    await options.storage.transaction(context, async (tx) => {
+      for (const id of removedIds) {
+        const current = await tx.get<StoredChatAttachment>(COLLECTION, id);
+        if (current && current.value.conversationId === null) {
+          await tx.delete(COLLECTION, id);
+          deleted += 1;
+        }
+      }
+    });
+    return deleted;
   }
 
   return {
@@ -286,6 +316,67 @@ export function createChatAttachmentService(options: {
         mimeType: record.mimeType,
         sizeBytes: record.sizeBytes,
       };
+    },
+
+    async prepareForConversation(context, conversationId, attachmentIds) {
+      if (
+        !Array.isArray(attachmentIds) ||
+        attachmentIds.length === 0 ||
+        attachmentIds.length > CHAT_ATTACHMENT_MAX_PER_MESSAGE
+      ) {
+        throw new ApplicationError('invalid_request', 'Invalid attachment count');
+      }
+      const uniqueIds: string[] = [];
+      const seen = new Set<string>();
+      for (const rawId of attachmentIds) {
+        if (typeof rawId !== 'string' || !CHAT_ATTACHMENT_ID_PATTERN.test(rawId)) {
+          throw new ApplicationError('invalid_request', 'Invalid attachment ID');
+        }
+        if (!seen.has(rawId)) {
+          seen.add(rawId);
+          uniqueIds.push(rawId);
+        }
+      }
+
+      const workspace = await resolveAgentWorkspace(context);
+      const records = await options.storage.transaction(context, async (tx) => {
+        const resolved: StoredChatAttachment[] = [];
+        for (const id of uniqueIds) {
+          const found = await tx.get<StoredChatAttachment>(COLLECTION, id);
+          if (!found) {
+            throw new ApplicationError('not_found', 'Attachment not found');
+          }
+          if (found.value.conversationId && found.value.conversationId !== conversationId) {
+            throw new ApplicationError('forbidden', 'Attachment belongs to another conversation');
+          }
+          resolved.push(found.value);
+        }
+        return resolved;
+      });
+
+      const markdownLines: string[] = [];
+      for (const record of records) {
+        try {
+          const resolvedPath = await resolveWorkspaceFile(
+            workspace,
+            record.relativePath,
+            CHAT_ATTACHMENT_MAX_BYTES,
+          );
+          markdownLines.push(
+            attachmentMarkdown({
+              path: resolvedPath.replaceAll('\\', '/'),
+              name: record.name,
+              kind: record.kind,
+            }),
+          );
+        } catch (error) {
+          if (error instanceof WorkspaceReadError) {
+            throw new ApplicationError('not_found', 'Attachment file is no longer available');
+          }
+          throw error;
+        }
+      }
+      return markdownLines;
     },
 
     async bindToConversation(context, conversationId, attachmentIds) {

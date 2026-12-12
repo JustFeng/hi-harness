@@ -835,6 +835,7 @@ async function startWithProvider(
   let diagnosticReports: Awaited<ReturnType<typeof createDesktopDiagnosticReports>> | undefined;
   let recentCleanup: ReturnType<typeof startLoop> | undefined;
   let vectorCleanup: ReturnType<typeof startLoop> | undefined;
+  let attachmentCleanup: ReturnType<typeof startLoop> | undefined;
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
@@ -3067,6 +3068,28 @@ async function startWithProvider(
       }
     }
     if (!dependencies.authenticate) {
+      attachmentCleanup = startLoop(
+        async () => {
+          for (const owner of [
+            ...(await activeLocalAccounts()).map(accountContext),
+            ...(await accounts.list()),
+          ]) {
+            for (const agent of await agents.list(owner)) {
+              try {
+                const context = await agents.resolve(owner, agent.agentId);
+                await chatAttachments.cleanupOrphans(context);
+              } catch (error) {
+                log.warn('chat_attachment_cleanup_failed', {
+                  errorType: error instanceof Error ? error.name : 'Unknown',
+                });
+              }
+            }
+          }
+        },
+        6 * 60 * 60 * 1000,
+        'after-completion',
+        'chat_attachment_cleanup',
+      );
       enterpriseContextRefresh = startLoop(
         async () => {
           for (const owner of [
@@ -3154,6 +3177,7 @@ async function startWithProvider(
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],
+            ['chat_attachment_cleanup', () => attachmentCleanup?.stop()],
             ['event_vector_cleanup', () => vectorCleanup?.stop()],
             ['recent_memory_cleanup', () => recentCleanup?.stop()],
             ['memory', () => memoryStore?.close()],
@@ -3204,6 +3228,7 @@ async function startWithProvider(
       () => nativeRuntime?.close(),
       () => modelSettings.close(),
       () => enterpriseContextRefresh?.stop(),
+      () => attachmentCleanup?.stop(),
       () => vectorCleanup?.stop(),
       () => recentCleanup?.stop(),
       () => memoryStore?.close(),

@@ -2144,7 +2144,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
-        page ? [] : conversations.sidechatFolders(context),
+        page?.before || page?.archived ? [] : conversations.sidechatFolders(context),
       ]);
       const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;

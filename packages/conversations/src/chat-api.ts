@@ -37,7 +37,7 @@ export interface DispatchInput {
 export interface ChatService {
   sidechats(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
   manageSidechats(
     context: RequestContext,

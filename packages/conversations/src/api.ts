@@ -67,7 +67,7 @@ export interface ConversationModelUpgrade {
 export interface ConversationService {
   sidechatConversations(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,
