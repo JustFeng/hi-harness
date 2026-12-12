@@ -3,7 +3,7 @@
     "name": "hi harness",
     "slug": "hi-harness",
     "version": "1.0.0",
-    "scheme": "hiharness",
+    "scheme": ["hiharness", "hhpair"],
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
