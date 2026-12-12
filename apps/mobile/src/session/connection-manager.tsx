@@ -28,7 +28,11 @@ import {
   type DirectTlsTrust,
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
-import { parseHubPairingUri, type Identity } from '@hi-harness/secure-transport/client';
+import {
+  isHubPairingUri,
+  parseHubPairingUri,
+  type Identity,
+} from '@hi-harness/secure-transport/client';
 import { createHubAuthenticatedTransport, pairHubWithUri } from '../transport/hub-e2ee';
 import {
   deleteDeviceToken,
@@ -418,7 +422,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const pairWithUri = useCallback(
     async (rawUri: string): Promise<boolean> => {
-      if (rawUri.trim().startsWith('hhhub://')) {
+      if (isHubPairingUri(rawUri.trim())) {
         const attempt = ++attemptIdRef.current;
         abortRef.current?.abort();
         const controller = new AbortController();

@@ -1,4 +1,6 @@
 import test from 'node:test';
+import * as crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import {
   connectHostToHub,
@@ -10,6 +12,8 @@ import {
   parseHubPairingUri,
   createAutoChannel,
   ReplayWindow,
+  setCryptoProvider,
+  isHubPairingUri,
 } from '../dist/index.js';
 
 async function setup(now = Date.now) {
@@ -75,6 +79,115 @@ test('strict Hub URI, origin and expiry policy', async () => {
   assert.throws(() => parseHubPairingUri(local));
   assert.equal(parseHubPairingUri(local, dev).hostId, invite.hostId);
   assert.throws(() => formatHubPairingUri({ ...invite, relayUrl: 'http://external.example' }, dev));
+});
+test('Web QR fragments follow the same ticket and relay rules as hhhub URIs', async () => {
+  const { invite } = await setup();
+  const data = formatHubPairingUri(invite).split('?d=')[1];
+  for (const base of ['https://example.org/mobile/#/pair?d=', 'https://example.org/#d=']) {
+    const url = base + data;
+    assert.ok(isHubPairingUri(url));
+    assert.deepEqual(parseHubPairingUri(url), invite);
+    for (const bad of [
+      url.replace('https:', 'http:'),
+      url.replace('//', '//user@'),
+      url + '&d=extra',
+      url.replace('#', '?'),
+      base + 'e30',
+    ])
+      assert.throws(() => parseHubPairingUri(bad));
+  }
+  const local = formatHubPairingUri(
+    { ...invite, relayUrl: 'http://localhost' },
+    { allowInsecureLoopbackHttp: true },
+  );
+  assert.throws(
+    () => parseHubPairingUri(local.replace('hhhub://v1?', 'https://app.example/#/pair?')),
+    /insecure_relay_origin/,
+  );
+});
+
+function rawProvider() {
+  const decode = (value) => Buffer.from(value, 'base64url');
+  const encode = (bytes) => Buffer.from(bytes).toString('base64url');
+  const privateKeys = new Map();
+  function generate(type) {
+    const { privateKey } = crypto.generateKeyPairSync(type);
+    const { x, d } = privateKey.export({ format: 'jwk' });
+    privateKeys.set(d, privateKey);
+    return { publicKeyBase64Url: x, privateKeyBase64Url: d };
+  }
+  const pub = (crv, x) => crypto.createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv, x } });
+  return {
+    randomBytes: (length) => encode(crypto.randomBytes(length)),
+    sha256: async (data) => crypto.createHash('sha256').update(decode(data)).digest('base64url'),
+    generateEd25519KeyPair: async () => generate('ed25519'),
+    generateX25519KeyPair: async () => generate('x25519'),
+    ed25519Sign: async (seed, data) =>
+      encode(crypto.sign(null, decode(data), privateKeys.get(seed))),
+    ed25519Verify: async (key, data, signature) =>
+      crypto.verify(null, decode(data), pub('Ed25519', key), decode(signature)),
+    x25519DeriveSharedSecret: async (key, peer) =>
+      encode(
+        crypto.diffieHellman({ privateKey: privateKeys.get(key), publicKey: pub('X25519', peer) }),
+      ),
+    hkdfSha256: async (ikm, salt, info, length) =>
+      encode(crypto.hkdfSync('sha256', decode(ikm), decode(salt), decode(info), length)),
+    async aesGcmEncrypt(key, iv, plaintext, aad) {
+      const cipher = crypto.createCipheriv('aes-256-gcm', decode(key), decode(iv));
+      cipher.setAAD(decode(aad));
+      return encode(
+        Buffer.concat([cipher.update(decode(plaintext)), cipher.final(), cipher.getAuthTag()]),
+      );
+    },
+    async aesGcmDecrypt(key, iv, ciphertext, aad) {
+      const cipher = crypto.createDecipheriv('aes-256-gcm', decode(key), decode(iv));
+      const data = decode(ciphertext);
+      cipher.setAAD(decode(aad));
+      cipher.setAuthTag(data.subarray(-16));
+      return encode(Buffer.concat([cipher.update(data.subarray(0, -16)), cipher.final()]));
+    },
+  };
+}
+
+test('raw-key device pairs, handshakes and exchanges authenticated RPC with a WebCrypto host', async (t) => {
+  const { options } = await setup();
+  // Like an Expo JSI host object, this proxy reports even missing properties as present.
+  const raw = new Proxy(rawProvider(), { has: () => true });
+  const web = globalThis.crypto;
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  t.after(() => {
+    setCryptoProvider(undefined);
+    Object.defineProperty(globalThis, 'crypto', descriptor);
+    globalThis.Buffer = Buffer;
+  });
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+  globalThis.Buffer = undefined;
+  setCryptoProvider(raw);
+  const deviceIdentity = await generateIdentity();
+  const clientOptions = {
+    ...options,
+    deviceIdentity,
+    channel: {
+      ...options.channel,
+      async exchange(frame) {
+        setCryptoProvider(web);
+        try {
+          return await options.channel.exchange(frame);
+        } finally {
+          setCryptoProvider(raw);
+        }
+      },
+    },
+  };
+  await pairDevice(clientOptions);
+  const client = await createSecureTransport(clientOptions);
+  t.after(() => client.close());
+  const message = { text: 'Encrypted 🔑 设备' };
+  assert.deepEqual(await client.chat.request('/v1/chat', 'POST', message), message);
+  setCryptoProvider(web);
+  const restored = await createSecureTransport({ ...options, deviceIdentity });
+  t.after(() => restored.close());
+  assert.equal(restored.deviceId, deviceIdentity.id);
 });
 test(
   'one-time pairing, signed handshake, replay, rekey, binary and sync revocation',

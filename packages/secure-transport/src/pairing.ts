@@ -76,8 +76,18 @@ export function formatHubPairingUri(input: HubPairingInvite, policy: RelayPolicy
     'hhhub://v1?d=' + toBase64Url(new TextEncoder().encode(JSON.stringify(validate(input, policy))))
   );
 }
+// Web tickets stay in the fragment so the static server never receives the pairing secret.
+const webTicket =
+  /^(https:\/\/[^\s/@?#\\]+)(?:\/[^\s#\\]*)?#(?:\/pair\?)?d=([a-zA-Z0-9_-]{1,8192})$/;
+
+export function isHubPairingUri(uri: string) {
+  return uri.startsWith('hhhub://') || webTicket.test(uri);
+}
+
 export function parseHubPairingUri(uri: string, policy: RelayPolicy = {}): HubPairingInvite {
-  const data = /^hhhub:\/\/v1\?d=([a-zA-Z0-9_-]{1,8192})$/.exec(uri)?.[1];
+  const match = webTicket.exec(uri);
+  if (match?.[1]) relayOrigin(match[1]);
+  const data = match?.[2] ?? /^hhhub:\/\/v1\?d=([a-zA-Z0-9_-]{1,8192})$/.exec(uri)?.[1];
   if (!data) throw new Error('invalid_pairing_uri');
   const bytes = fromBase64Url(data);
   if (toBase64Url(bytes) !== data) throw new Error('invalid_pairing_uri');

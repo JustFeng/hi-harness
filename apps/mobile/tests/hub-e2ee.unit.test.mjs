@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { ensureHubCryptoProvider, detectQrFromImageUri } from '../dist/transport/hub-crypto.js';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { createRequire, registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
@@ -110,6 +111,13 @@ test(
       deviceName: 'Private phone',
     });
     assert.equal(host.listDevices()[0].deviceId, paired.deviceIdentity.id);
+    const webInvite = host.createPairInvite({ relayUrl: relay.url });
+    const webUri = formatHubPairingUri(webInvite).replace(
+      'hhhub://v1?',
+      'https://app.example/#/pair?',
+    );
+    const webPair = await pairHubWithUri(webUri, { deviceIdentity: paired.deviceIdentity });
+    assert.equal(webPair.deviceId, paired.deviceId);
     const content = randomBytes(4096).toString('base64');
     const files = new Map([['file://source', content]]);
     transport = await createHubAuthenticatedTransport(
@@ -160,6 +168,7 @@ test(
     for (const frame of frames)
       for (const secret of [
         invite.pairCode,
+        webInvite.pairCode,
         'Private phone',
         body.text,
         'private-cursor',
@@ -178,6 +187,9 @@ test(
 );
 
 test('WebCrypto is required only when used and can be injected', async () => {
+  ensureHubCryptoProvider();
+  assert.equal(await detectQrFromImageUri('file://test'), null);
+  assert.ok((await generateIdentity()).id);
   const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   const crypto = globalThis.crypto;
   try {

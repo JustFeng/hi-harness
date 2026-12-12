@@ -71,19 +71,56 @@ export type Frame =
   | { type: 'error'; code: string; message: string };
 export interface Session {
   sessionId: string;
-  keys: { c2sKey: CryptoKey; s2cKey: CryptoKey };
+  keys: { c2sKey: Key; s2cKey: Key };
 }
-type CryptoProvider = Pick<Crypto, 'subtle' | 'getRandomValues'>;
-let provider: CryptoProvider | undefined;
+type Key = CryptoKey | string;
+interface RawKeyPair {
+  publicKeyBase64Url: string;
+  privateKeyBase64Url: string;
+}
+
+/** Byte strings use unpadded base64url. AES-GCM appends the 16-byte tag to the ciphertext. */
+export interface RawCryptoProvider {
+  generateEd25519KeyPair(): Promise<RawKeyPair>;
+  ed25519Sign(seed: string, data: string): Promise<string>;
+  ed25519Verify(publicKey: string, data: string, signature: string): Promise<boolean>;
+  generateX25519KeyPair(): Promise<RawKeyPair>;
+  x25519DeriveSharedSecret(privateKey: string, peer: string): Promise<string>;
+  hkdfSha256(ikm: string, salt: string, info: string, length: number): Promise<string>;
+  sha256(data: string): Promise<string>;
+  aesGcmEncrypt(key: string, iv: string, plaintext: string, aad: string): Promise<string>;
+  aesGcmDecrypt(key: string, iv: string, ciphertext: string, aad: string): Promise<string>;
+  randomBytes(length: number): string;
+}
+
+type WebCryptoProvider = Pick<Crypto, 'subtle' | 'getRandomValues'>;
+export type CryptoProvider = WebCryptoProvider | RawCryptoProvider;
+let web: WebCryptoProvider | undefined;
+let raw: RawCryptoProvider | undefined;
+// Expo's JSI host objects can report arbitrary properties as present with the 'in' operator.
+function isRawProvider(crypto: CryptoProvider): crypto is RawCryptoProvider {
+  return typeof (crypto as Partial<RawCryptoProvider>).generateEd25519KeyPair === 'function';
+}
+
 /** Configure once before creating any identities or sessions. */
 export function setCryptoProvider(crypto: CryptoProvider | undefined) {
-  provider = crypto;
+  if (crypto && isRawProvider(crypto)) {
+    raw = crypto;
+    web = undefined;
+  } else {
+    raw = undefined;
+    web = crypto;
+  }
+}
+function rawProvider() {
+  if (!raw) throw new Error('Raw crypto provider unavailable');
+  return raw;
 }
 function cryptoProvider() {
-  const crypto = provider ?? globalThis.crypto;
+  const crypto = web ?? globalThis.crypto;
   if (!crypto?.subtle || typeof crypto.getRandomValues !== 'function')
     throw new Error(
-      'Hub E2EE requires WebCrypto. Install a WebCrypto provider with setCryptoProvider() before pairing or connecting.',
+      'Hub E2EE requires WebCrypto or a native provider. Call setCryptoProvider() before pairing or connecting.',
     );
   return crypto;
 }
@@ -96,37 +133,65 @@ let utf8Decoder: TextDecoder | undefined;
 function encode(text: string) {
   return (utf8Encoder ??= new TextEncoder()).encode(text);
 }
-function decode(data: ArrayBuffer) {
+function decode(data: BufferSource) {
   return (utf8Decoder ??= new TextDecoder()).decode(data);
 }
 
+// Hermes may provide neither Buffer nor the browser atob/btoa globals.
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 export function toBase64Url(bytes: Uint8Array | ArrayBuffer) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (typeof Buffer !== 'undefined') return Buffer.from(u8).toString('base64url');
-  let binary = '';
-  for (let i = 0; i < u8.length; i++) binary += String.fromCharCode(u8[i]!);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  let output = '';
+  let buffer = 0,
+    bits = 0;
+  for (const byte of u8) {
+    buffer = (buffer << 8) | byte;
+    bits += 8;
+    while (bits >= 6) {
+      bits -= 6;
+      output += alphabet[(buffer >>> bits) & 63];
+    }
+  }
+  if (bits) output += alphabet[(buffer << (6 - bits)) & 63];
+  return output;
 }
 
 export function fromBase64Url(str: string) {
   if (typeof str !== 'string' || !/^[A-Za-z0-9_-]+$/.test(str) || str.length % 4 === 1)
     throw new Error('Expected base64url string');
   if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(str, 'base64url'));
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (str.length % 4)) % 4);
-  const binary = atob(padded);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  const out = new Uint8Array(Math.floor((str.length * 3) / 4));
+  let index = 0,
+    buffer = 0,
+    bits = 0;
+  for (const char of str) {
+    buffer = (buffer << 6) | alphabet.indexOf(char);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[index++] = buffer >>> bits;
+    }
+  }
   return out;
 }
 
 export function randomBytes(length: number) {
+  if (length === 0) return new Uint8Array(0);
+  if (raw) {
+    const bytes = fromBase64Url(raw.randomBytes(length));
+    if (bytes.length !== length) throw new Error('Invalid random byte count');
+    return bytes;
+  }
   const bytes = new Uint8Array(length);
   cryptoProvider().getRandomValues(bytes);
   return bytes;
 }
 
 export async function sha256Hex(bytes: BufferSource) {
-  const digest = await subtle().digest('SHA-256', bytes);
+  const digest = raw
+    ? fromBase64Url(await raw.sha256(toBase64Url(bytes)))
+    : await subtle().digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -134,26 +199,39 @@ export async function computeIdentityId(signPublicBase64Url: string) {
   return (await sha256Hex(fromBase64Url(signPublicBase64Url))).slice(0, 24);
 }
 
+async function identityKeyPair(crv: 'Ed25519' | 'X25519') {
+  const signing = crv === 'Ed25519';
+  if (raw) {
+    const { publicKeyBase64Url: x, privateKeyBase64Url: d } = await (signing
+      ? raw.generateEd25519KeyPair()
+      : raw.generateX25519KeyPair());
+    const jwk: JsonWebKey = {
+      kty: 'OKP',
+      crv,
+      x,
+      d,
+      ext: true,
+      key_ops: [signing ? 'sign' : 'deriveBits'],
+    };
+    return { publicKey: x, jwk };
+  }
+  const pair = (await subtle().generateKey(
+    crv,
+    true,
+    signing ? ['sign', 'verify'] : ['deriveBits'],
+  )) as CryptoKeyPair;
+  return {
+    publicKey: toBase64Url(await subtle().exportKey('raw', pair.publicKey)),
+    jwk: await subtle().exportKey('jwk', pair.privateKey),
+  };
+}
+
 /** Generate a persistent Ed25519 (signing) + X25519 (key agreement) identity. */
 export async function generateIdentity(): Promise<Identity> {
-  const signPair = (await subtle().generateKey('Ed25519', true, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair;
-  const dhPair = (await subtle().generateKey('X25519', true, ['deriveBits'])) as CryptoKeyPair;
-  const signPublic = toBase64Url(await subtle().exportKey('raw', signPair.publicKey));
-  const dhPublic = toBase64Url(await subtle().exportKey('raw', dhPair.publicKey));
-  const signPrivateJwk = await subtle().exportKey('jwk', signPair.privateKey);
-  const dhPrivateJwk = await subtle().exportKey('jwk', dhPair.privateKey);
+  const { publicKey: signPublic, jwk: signPrivateJwk } = await identityKeyPair('Ed25519');
+  const { publicKey: dhPublic, jwk: dhPrivateJwk } = await identityKeyPair('X25519');
   const id = await computeIdentityId(signPublic);
-  return {
-    v: 1 as const,
-    id,
-    signPublic,
-    dhPublic,
-    signPrivateJwk,
-    dhPrivateJwk,
-  };
+  return { v: 1, id, signPublic, dhPublic, signPrivateJwk, dhPrivateJwk };
 }
 
 export function publicIdentity(identity: Identity) {
@@ -164,27 +242,94 @@ export function publicIdentity(identity: Identity) {
   };
 }
 
-async function importSignPrivate(jwk: JsonWebKey) {
-  return subtle().importKey('jwk', jwk, 'Ed25519', false, ['sign']);
+function privateBytes(jwk: JsonWebKey, curve: 'Ed25519' | 'X25519') {
+  if (jwk.kty !== 'OKP' || jwk.crv !== curve || !jwk.d || fromBase64Url(jwk.d).length !== 32)
+    throw new Error('Invalid private key');
+  return jwk.d;
 }
 
-async function importSignPublic(rawBase64Url: string) {
-  return subtle().importKey('raw', fromBase64Url(rawBase64Url), 'Ed25519', false, ['verify']);
+async function sign(jwk: JsonWebKey, message: string) {
+  const data = encode(message);
+  if (raw) return raw.ed25519Sign(privateBytes(jwk, 'Ed25519'), toBase64Url(data));
+  const key = await subtle().importKey('jwk', jwk, 'Ed25519', false, ['sign']);
+  return toBase64Url(await subtle().sign('Ed25519', key, data));
+}
+
+async function verify(publicKey: string, signature: string, message: string) {
+  const data = encode(message);
+  if (raw) return raw.ed25519Verify(publicKey, toBase64Url(data), signature);
+  const key = await subtle().importKey('raw', fromBase64Url(publicKey), 'Ed25519', false, [
+    'verify',
+  ]);
+  return subtle().verify('Ed25519', key, fromBase64Url(signature), data);
+}
+
+async function ephemeralKeyPair() {
+  if (raw) {
+    const { publicKeyBase64Url, privateKeyBase64Url } = await raw.generateX25519KeyPair();
+    return { publicKey: publicKeyBase64Url, privateKey: privateKeyBase64Url };
+  }
+  const pair = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
+  return {
+    publicKey: toBase64Url(await subtle().exportKey('raw', pair.publicKey)),
+    privateKey: pair.privateKey,
+  };
 }
 
 async function importDhPrivate(jwk: JsonWebKey) {
+  if (raw) return privateBytes(jwk, 'X25519');
   return subtle().importKey('jwk', jwk, 'X25519', false, ['deriveBits']);
 }
 
-async function importDhPublic(rawBase64Url: string) {
-  return subtle().importKey('raw', fromBase64Url(rawBase64Url), 'X25519', false, []);
+async function sharedSecret(privateKey: Key, peer: string) {
+  if (typeof privateKey === 'string')
+    return rawProvider().x25519DeriveSharedSecret(privateKey, peer);
+  const publicKey = await subtle().importKey('raw', fromBase64Url(peer), 'X25519', false, []);
+  return subtle().deriveBits({ name: 'X25519', public: publicKey }, privateKey, 256);
+}
+
+async function encrypt(key: Key, iv: BufferSource, aad: BufferSource, payload: BufferSource) {
+  if (typeof key === 'string')
+    return rawProvider().aesGcmEncrypt(
+      key,
+      toBase64Url(iv),
+      toBase64Url(payload),
+      toBase64Url(aad),
+    );
+  return toBase64Url(
+    await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, payload),
+  );
+}
+
+async function decrypt(key: Key, iv: string | BufferSource, aad: BufferSource, ciphertext: string) {
+  if (typeof key === 'string')
+    return fromBase64Url(
+      await rawProvider().aesGcmDecrypt(
+        key,
+        typeof iv === 'string' ? iv : toBase64Url(iv),
+        ciphertext,
+        toBase64Url(aad),
+      ),
+    );
+  return subtle().decrypt(
+    { name: 'AES-GCM', iv: typeof iv === 'string' ? fromBase64Url(iv) : iv, additionalData: aad },
+    key,
+    fromBase64Url(ciphertext),
+  );
 }
 
 async function deriveAesKeyFromShared(
-  sharedBits: ArrayBuffer,
+  sharedBits: ArrayBuffer | string,
   saltBytes: BufferSource,
   infoString: string,
 ) {
+  if (typeof sharedBits === 'string')
+    return rawProvider().hkdfSha256(
+      sharedBits,
+      toBase64Url(saltBytes),
+      toBase64Url(encode(infoString)),
+      32,
+    );
   const hkdfBase = await subtle().importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
   return subtle().deriveKey(
     {
@@ -209,7 +354,7 @@ export async function deriveSessionKeys({
   deviceId,
   sessionId,
 }: {
-  myEphPrivateKey: CryptoKey;
+  myEphPrivateKey: Key;
   peerEphPublicBase64Url: string;
   nonceC: string;
   nonceS: string;
@@ -217,12 +362,7 @@ export async function deriveSessionKeys({
   deviceId: string;
   sessionId: string;
 }): Promise<Session['keys']> {
-  const peerKey = await importDhPublic(peerEphPublicBase64Url);
-  const shared = await subtle().deriveBits(
-    { name: 'X25519', public: peerKey },
-    myEphPrivateKey,
-    256,
-  );
+  const shared = await sharedSecret(myEphPrivateKey, peerEphPublicBase64Url);
   const salt = encode(`${nonceC}|${nonceS}`);
   const prefix = `hh-e2ee-v1|${hostId}|${deviceId}|${sessionId}`;
   const [c2sKey, s2cKey] = await Promise.all([
@@ -245,19 +385,13 @@ export async function sealPairingRequest({
   pairCode: string;
   deviceIdentity: Identity;
   deviceName?: string;
-}): Promise<{ envelope: PairRequest; ephPrivateKey: CryptoKey }> {
-  const eph = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
-  const ephPub = toBase64Url(await subtle().exportKey('raw', eph.publicKey));
-  const signKey = await importSignPrivate(deviceIdentity.signPrivateJwk);
+}): Promise<{ envelope: PairRequest; ephPrivateKey: Key }> {
+  const eph = await ephemeralKeyPair();
+  const ephPub = eph.publicKey;
   const canonical = `pair-v1|${hostId}|${pairCode}|${deviceIdentity.id}|${deviceIdentity.signPublic}|${deviceIdentity.dhPublic}|${deviceName}`;
-  const sig = toBase64Url(await subtle().sign('Ed25519', signKey, encode(canonical)));
+  const sig = await sign(deviceIdentity.signPrivateJwk, canonical);
 
-  const hostDhKey = await importDhPublic(hostDhPublic);
-  const shared = await subtle().deriveBits(
-    { name: 'X25519', public: hostDhKey },
-    eph.privateKey,
-    256,
-  );
+  const shared = await sharedSecret(eph.privateKey, hostDhPublic);
   const key = await deriveAesKeyFromShared(shared, encode('hh-pair-req-v1'), `${hostId}|${ephPub}`);
   const iv = randomBytes(12);
   const aad = encode(`hh-pair-req|${hostId}|${ephPub}`);
@@ -271,7 +405,7 @@ export async function sealPairingRequest({
       sig,
     }),
   );
-  const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, payload);
+  const ciphertext = await encrypt(key, iv, aad, payload);
   return {
     envelope: {
       v: 1 as const,
@@ -279,7 +413,7 @@ export async function sealPairingRequest({
       hostId,
       ephPub,
       iv: toBase64Url(iv),
-      ciphertext: toBase64Url(ct),
+      ciphertext,
     },
     ephPrivateKey: eph.privateKey,
   };
@@ -296,23 +430,14 @@ export async function openPairingRequest({
     throw new Error('invalid_pairing_envelope');
   }
   const hostDhPriv = await importDhPrivate(hostIdentity.dhPrivateJwk);
-  const clientEphPub = await importDhPublic(envelope.ephPub);
-  const shared = await subtle().deriveBits(
-    { name: 'X25519', public: clientEphPub },
-    hostDhPriv,
-    256,
-  );
+  const shared = await sharedSecret(hostDhPriv, envelope.ephPub);
   const key = await deriveAesKeyFromShared(
     shared,
     encode('hh-pair-req-v1'),
     `${hostIdentity.id}|${envelope.ephPub}`,
   );
   const aad = encode(`hh-pair-req|${hostIdentity.id}|${envelope.ephPub}`);
-  const plain = await subtle().decrypt(
-    { name: 'AES-GCM', iv: fromBase64Url(envelope.iv), additionalData: aad },
-    key,
-    fromBase64Url(envelope.ciphertext),
-  );
+  const plain = await decrypt(key, envelope.iv, aad, envelope.ciphertext);
   const data = JSON.parse(decode(plain)) as {
     deviceSignPublic: string;
     deviceDhPublic: string;
@@ -329,14 +454,8 @@ export async function openPairingRequest({
     throw new Error('invalid_pairing_request');
   const expectedId = await computeIdentityId(data.deviceSignPublic);
   if (expectedId !== data.deviceId) throw new Error('device_id_mismatch');
-  const devSignKey = await importSignPublic(data.deviceSignPublic);
   const canonical = `pair-v1|${hostIdentity.id}|${data.pairCode}|${data.deviceId}|${data.deviceSignPublic}|${data.deviceDhPublic}|${data.deviceName}`;
-  const valid = await subtle().verify(
-    'Ed25519',
-    devSignKey,
-    fromBase64Url(data.sig),
-    encode(canonical),
-  );
+  const valid = await verify(data.deviceSignPublic, data.sig, canonical);
   if (!valid) throw new Error('invalid_device_signature');
   return { ...data, clientEphPub: envelope.ephPub };
 }
@@ -355,21 +474,20 @@ export async function sealPairingAck({
   error?: string;
 }) {
   const hostDhPriv = await importDhPrivate(hostIdentity.dhPrivateJwk);
-  const peerKey = await importDhPublic(clientEphPub);
-  const shared = await subtle().deriveBits({ name: 'X25519', public: peerKey }, hostDhPriv, 256);
+  const shared = await sharedSecret(hostDhPriv, clientEphPub);
   const key = await deriveAesKeyFromShared(
     shared,
     encode('hh-pair-ack-v1'),
     `${hostIdentity.id}|${clientEphPub}`,
   );
-  const hostSignKey = await importSignPrivate(hostIdentity.signPrivateJwk);
   const canonical = `pair-ack-v1|${hostIdentity.id}|${deviceId}|${ok ? '1' : '0'}|${error ?? ''}`;
-  const sig = toBase64Url(await subtle().sign('Ed25519', hostSignKey, encode(canonical)));
+  const sig = await sign(hostIdentity.signPrivateJwk, canonical);
   const iv = randomBytes(12);
   const aad = encode(`hh-pair-ack|${hostIdentity.id}|${clientEphPub}`);
-  const ct = await subtle().encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad },
+  const ciphertext = await encrypt(
     key,
+    iv,
+    aad,
     encode(
       JSON.stringify({
         hostId: hostIdentity.id,
@@ -385,7 +503,7 @@ export async function sealPairingAck({
     type: 'pair_ack' as const,
     hostId: hostIdentity.id,
     iv: toBase64Url(iv),
-    ciphertext: toBase64Url(ct),
+    ciphertext,
   };
 }
 
@@ -400,26 +518,17 @@ export async function openPairingAck({
   hostId: string;
   hostSignPublic: string;
   hostDhPublic: string;
-  ephPrivateKey: CryptoKey;
+  ephPrivateKey: Key;
   ephPub: string;
   envelope: PairAck;
 }) {
   if (envelope?.v !== 1 || envelope?.type !== 'pair_ack' || envelope.hostId !== hostId) {
     throw new Error('invalid_pairing_ack');
   }
-  const hostDhKey = await importDhPublic(hostDhPublic);
-  const shared = await subtle().deriveBits(
-    { name: 'X25519', public: hostDhKey },
-    ephPrivateKey,
-    256,
-  );
+  const shared = await sharedSecret(ephPrivateKey, hostDhPublic);
   const key = await deriveAesKeyFromShared(shared, encode('hh-pair-ack-v1'), `${hostId}|${ephPub}`);
   const aad = encode(`hh-pair-ack|${hostId}|${ephPub}`);
-  const plain = await subtle().decrypt(
-    { name: 'AES-GCM', iv: fromBase64Url(envelope.iv), additionalData: aad },
-    key,
-    fromBase64Url(envelope.ciphertext),
-  );
+  const plain = await decrypt(key, envelope.iv, aad, envelope.ciphertext);
   const data = JSON.parse(decode(plain)) as {
     hostId: string;
     deviceId: string;
@@ -429,14 +538,8 @@ export async function openPairingAck({
   };
   if (data.hostId !== hostId || typeof data.ok !== 'boolean')
     throw new Error('invalid_pairing_ack');
-  const hostSignKey = await importSignPublic(hostSignPublic);
   const canonical = `pair-ack-v1|${hostId}|${data.deviceId}|${data.ok ? '1' : '0'}|${data.error ?? ''}`;
-  const valid = await subtle().verify(
-    'Ed25519',
-    hostSignKey,
-    fromBase64Url(data.sig),
-    encode(canonical),
-  );
+  const valid = await verify(hostSignPublic, data.sig, canonical);
   if (!valid) throw new Error('invalid_host_signature');
   return data;
 }
@@ -450,15 +553,14 @@ export async function createClientHello({
   hostId: string;
 }): Promise<{
   message: ClientHello;
-  state: { ephPrivateKey: CryptoKey; ephPubC: string; nonceC: string };
+  state: { ephPrivateKey: Key; ephPubC: string; nonceC: string };
 }> {
-  const eph = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
-  const ephPubC = toBase64Url(await subtle().exportKey('raw', eph.publicKey));
+  const eph = await ephemeralKeyPair();
+  const ephPubC = eph.publicKey;
   const nonceC = toBase64Url(randomBytes(16));
   const ts = Date.now();
-  const signKey = await importSignPrivate(deviceIdentity.signPrivateJwk);
   const canonical = `hello-c-v1|${hostId}|${deviceIdentity.id}|${ephPubC}|${nonceC}|${ts}`;
-  const sigC = toBase64Url(await subtle().sign('Ed25519', signKey, encode(canonical)));
+  const sigC = await sign(deviceIdentity.signPrivateJwk, canonical);
   return {
     message: {
       v: 1 as const,
@@ -504,23 +606,16 @@ export async function acceptClientHello({
   ) {
     throw new Error('handshake_clock_skew');
   }
-  const devSignKey = await importSignPublic(trustedDevice.signPublic);
   const canonicalC = `hello-c-v1|${hostIdentity.id}|${trustedDevice.deviceId}|${clientHello.ephPubC}|${clientHello.nonceC}|${clientHello.ts}`;
-  const validC = await subtle().verify(
-    'Ed25519',
-    devSignKey,
-    fromBase64Url(clientHello.sigC),
-    encode(canonicalC),
-  );
+  const validC = await verify(trustedDevice.signPublic, clientHello.sigC, canonicalC);
   if (!validC) throw new Error('invalid_client_signature');
 
-  const ephS = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
-  const ephPubS = toBase64Url(await subtle().exportKey('raw', ephS.publicKey));
+  const ephS = await ephemeralKeyPair();
+  const ephPubS = ephS.publicKey;
   const nonceS = toBase64Url(randomBytes(16));
   const sessionId = toBase64Url(randomBytes(16));
-  const hostSignKey = await importSignPrivate(hostIdentity.signPrivateJwk);
   const canonicalS = `hello-s-v1|${hostIdentity.id}|${trustedDevice.deviceId}|${sessionId}|${clientHello.ephPubC}|${ephPubS}|${clientHello.nonceC}|${nonceS}`;
-  const sigS = toBase64Url(await subtle().sign('Ed25519', hostSignKey, encode(canonicalS)));
+  const sigS = await sign(hostIdentity.signPrivateJwk, canonicalS);
 
   const keys = await deriveSessionKeys({
     myEphPrivateKey: ephS.privateKey,
@@ -571,14 +666,8 @@ export async function finishClientHandshake({
   ) {
     throw new Error('invalid_server_hello');
   }
-  const hostSignKey = await importSignPublic(hostSignPublic);
   const canonicalS = `hello-s-v1|${hostId}|${deviceIdentity.id}|${serverHello.sessionId}|${clientState.ephPubC}|${serverHello.ephPubS}|${clientState.nonceC}|${serverHello.nonceS}`;
-  const validS = await subtle().verify(
-    'Ed25519',
-    hostSignKey,
-    fromBase64Url(serverHello.sigS),
-    encode(canonicalS),
-  );
+  const validS = await verify(hostSignPublic, serverHello.sigS, canonicalS);
   if (!validS) throw new Error('invalid_host_signature');
 
   const keys = await deriveSessionKeys({
@@ -598,7 +687,8 @@ function makeNonce(direction: Header['direction'], seq: number) {
   const iv = new Uint8Array(12);
   iv[0] = direction === 'c2s' ? 1 : 2;
   const view = new DataView(iv.buffer);
-  view.setBigUint64(4, BigInt(seq), false);
+  view.setUint32(4, Math.floor(seq / 2 ** 32));
+  view.setUint32(8, seq);
   return iv;
 }
 
@@ -648,16 +738,12 @@ export async function sealEnvelope({
   direction,
   seq,
   payload,
-}: Omit<Header, 'v'> & { key: CryptoKey; payload: unknown }) {
+}: Omit<Header, 'v'> & { key: Key; payload: unknown }) {
   const header = { v: 1 as const, type, sessionId, hostId, deviceId, direction, seq };
   const iv = makeNonce(direction, seq);
   const aad = makeAad(header);
-  const ct = await subtle().encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad },
-    key,
-    encode(JSON.stringify(payload)),
-  );
-  return { ...header, ciphertext: toBase64Url(ct) };
+  const ciphertext = await encrypt(key, iv, aad, encode(JSON.stringify(payload)));
+  return { ...header, ciphertext };
 }
 
 export async function openEnvelope({
@@ -670,7 +756,7 @@ export async function openEnvelope({
   expectedDirection,
   replayWindow,
 }: {
-  key: CryptoKey;
+  key: Key;
   envelope: Envelope;
   expectedType: Header['type'];
   expectedSessionId: string;
@@ -691,11 +777,7 @@ export async function openEnvelope({
   }
   const iv = makeNonce(envelope.direction, envelope.seq);
   const aad = makeAad(envelope);
-  const plain = await subtle().decrypt(
-    { name: 'AES-GCM', iv, additionalData: aad },
-    key,
-    fromBase64Url(envelope.ciphertext),
-  );
+  const plain = await decrypt(key, iv, aad, envelope.ciphertext);
   // Only authenticated frames can advance the receive window.
   if (!replayWindow.accept(envelope.seq)) throw new Error('replay_detected');
   return JSON.parse(decode(plain)) as unknown;
