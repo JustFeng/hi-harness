@@ -1372,8 +1372,7 @@ export async function routeRuntime(
       v.eventReference !== undefined
         ? MessageEventReferenceSchema.parse(v.eventReference)
         : undefined;
-    let attachmentIds: string[] | undefined;
-    let attachmentLines: string[] = [];
+    let prepared: import('./ports.js').PreparedChatAttachments | undefined;
     if (v.attachmentIds !== undefined) {
       if (
         !Array.isArray(v.attachmentIds) ||
@@ -1386,15 +1385,14 @@ export async function routeRuntime(
       if (!services.chatAttachments) {
         throw new ApplicationError('unavailable', 'Chat attachments unavailable');
       }
-      attachmentIds = v.attachmentIds as string[];
+      const attachmentIds = v.attachmentIds as string[];
       const target = await conversations.get(context, id, 1);
       if (!target) {
         throw new ApplicationError('not_found', 'Conversation not found');
       }
-      attachmentLines = services.chatAttachments.prepareForConversation
-        ? await services.chatAttachments.prepareForConversation(context, id, attachmentIds)
-        : await services.chatAttachments.bindToConversation(context, id, attachmentIds);
+      prepared = await services.chatAttachments.prepareForConversation(context, id, attachmentIds);
     }
+    const attachmentLines = prepared?.lines ?? [];
     const rawText =
       typeof v.text === 'string'
         ? v.text
@@ -1421,14 +1419,12 @@ export async function routeRuntime(
       conversationId: id,
       clientMessageId,
       text: combinedText,
+      ...(prepared ? { bindAttachments: prepared.bind } : {}),
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
       ...(v.references === undefined ? {} : { references: references.data! }),
       ...(quote !== undefined ? { quote } : {}),
       ...(eventReference !== undefined ? { eventReference } : {}),
     });
-    if (attachmentIds && services.chatAttachments?.prepareForConversation) {
-      await services.chatAttachments.bindToConversation(context, id, attachmentIds);
-    }
     send(result);
     return true;
   }

@@ -213,21 +213,21 @@ export interface GatewayAuthorization {
   revoke(context: RequestContext, connectionId: string): Promise<void>;
 }
 
+export interface PreparedChatAttachments {
+  lines: string[];
+  bind: NonNullable<import('@hi-harness/conversations').AppendMessageInput['bindAttachments']>;
+}
+
 export interface GatewayChatAttachments {
   upload(
     context: RequestContext,
     input: { name: string; bytes: Uint8Array },
   ): Promise<import('@hi-harness/contracts').ChatAttachmentView>;
-  prepareForConversation?(
+  prepareForConversation(
     context: RequestContext,
     conversationId: string,
     attachmentIds: readonly string[],
-  ): Promise<string[]>;
-  bindToConversation(
-    context: RequestContext,
-    conversationId: string,
-    attachmentIds: readonly string[],
-  ): Promise<string[]>;
+  ): Promise<PreparedChatAttachments>;
   read(
     context: RequestContext,
     attachmentId: string,

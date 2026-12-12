@@ -381,6 +381,29 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.equal(userDirectMsg.attachments[1].attachmentId, docUpload.json.attachmentId);
   assert.equal(userDirectMsg.attachments[1].kind, 'file');
 
+  const goal = await localApi('/v1/goals', {
+    method: 'POST',
+    bearer: tokenA,
+    body: { title: 'Attachment isolation', description: 'Check binding', rules: [] },
+  });
+  assert.equal(goal.status, 200);
+  const other = await localApi(`/v1/goals/${goal.json.goalId}/conversation`, {
+    method: 'POST',
+    bearer: tokenA,
+    body: { profileId: 'claude-code' },
+  });
+  assert.equal(other.status, 200);
+  const reuse = await localApi(`/v1/chat/conversations/${other.json.conversationId}/messages`, {
+    method: 'POST',
+    bearer: tokenA,
+    body: {
+      clientMessageId: 'cross-conversation',
+      attachmentIds: [docUpload.json.attachmentId],
+      text: '',
+    },
+  });
+  assert.equal(reuse.status, 403);
+
   // Loopback Desktop still gets full attachmentMarkdown + structured attachments
   const desktopSnap = await localApi(
     `/v1/chat/conversations/${encodeURIComponent(conversationId)}`,
@@ -458,9 +481,16 @@ test('B8: orphan attachment cleanup deletes disk before SQLite index and retries
 
   let fakeNow = Date.parse('2026-12-01T00:00:00.000Z');
   let failDiskDelete = true;
+  let beforeCleanup;
   const service = createChatAttachmentService({
     storage,
-    workspace: async () => workspaceDir,
+    workspace: async () => {
+      // Cleanup has scanned candidates, but has not started removing their directories.
+      const resume = beforeCleanup;
+      beforeCleanup = undefined;
+      await resume?.();
+      return workspaceDir;
+    },
     now: () => fakeNow,
     removeDir: async (target) => {
       if (failDiskDelete) {
@@ -481,7 +511,31 @@ test('B8: orphan attachment cleanup deletes disk before SQLite index and retries
     name: 'bound.txt',
     bytes: Buffer.from('bound to chat', 'utf8'),
   });
-  await service.bindToConversation(ctx, 'conv-active', [boundDraft.attachmentId]);
+  const prepare = (id) => service.prepareForConversation(ctx, 'conv-active', [id]);
+  const commit = (prepared) => storage.transaction(ctx, prepared.bind);
+  await commit(await prepare(boundDraft.attachmentId));
+  const sending = await service.upload(ctx, {
+    name: 'sending.txt',
+    bytes: Buffer.from('sent during cleanup'),
+  });
+
+  const inFlight = await prepare(sending.attachmentId);
+  const abandoned = await prepare(expiredOrphan.attachmentId);
+  // Simulate a message write failing after binding. No binding should survive rollback.
+  await assert.rejects(
+    storage.transaction(ctx, async (tx) => {
+      await abandoned.bind(tx);
+      throw new Error('message rejected');
+    }),
+    /message rejected/,
+  );
+
+  // Let the send win between scanning and claiming. No further upload is required.
+  beforeCleanup = () => commit(inFlight);
+  await service.cleanupOrphans(ctx, fakeNow + 25 * 60 * 60 * 1000);
+  assert.equal((await service.read(ctx, sending.attachmentId)).attachmentId, sending.attachmentId);
+  // Cleanup claimed the other file even though removing its directory failed.
+  await assert.rejects(commit(abandoned), { code: 'not_found' });
 
   // Advance 25 hours and upload a fresh draft
   fakeNow += 25 * 60 * 60 * 1000;
@@ -498,8 +552,10 @@ test('B8: orphan attachment cleanup deletes disk before SQLite index and retries
 
   // 2. Disk delete succeeds on retry -> expired orphan removed from BOTH disk & SQLite; bound + fresh preserved
   failDiskDelete = false;
+
   const secondPass = await service.cleanupOrphans(ctx, fakeNow);
   assert.equal(secondPass, 1);
+  assert.equal((await service.read(ctx, sending.attachmentId)).attachmentId, sending.attachmentId);
   await assert.rejects(() => service.read(ctx, expiredOrphan.attachmentId), { code: 'not_found' });
   await assert.rejects(
     () => stat(join(workspaceDir, '.hh-attachments', expiredOrphan.attachmentId)),

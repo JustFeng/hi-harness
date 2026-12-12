@@ -9,6 +9,7 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;
   clientMessageId: string;

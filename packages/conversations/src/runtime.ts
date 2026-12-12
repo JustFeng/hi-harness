@@ -2522,10 +2522,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (!turn?.runId) throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
-    async close() {
-      await conversations.close();
-      await execution.close();
-    },
+    close: () => conversations.close(),
   });
   return {
     conversations,
