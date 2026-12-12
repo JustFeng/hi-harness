@@ -1229,3 +1229,114 @@ test('Gateway fails closed (503) when sessionDevice throws a lookup error while 
   });
   assert.equal(unauthRes.status, 401);
 });
+
+test('failed direct access enable rolls back persisted setting instead of leaving enabled=true stuck on disk', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-da-rollback-'));
+  const hostToken = randomBytes(32).toString('base64url');
+  const service = await startRuntimeService(
+    readConfig(
+      {},
+      {
+        version: 1,
+        logLevel: 'silent',
+        gateway: { port: 0 },
+        storage: { dataRoot: directory },
+        accounts: [{ tenantId: 'rb', accountId: 'local-user', token: hostToken }],
+        agent: { config: { workspaceRoot: join(directory, 'agents') } },
+      },
+    ),
+    {
+      context: debugContext,
+      createExecution: ({ storage }) => createDebugExecution(storage, 0),
+    },
+  );
+
+  // Occupy a loopback TCP port so enabling direct access on it fails with EADDRINUSE.
+  const blocker = createServer();
+  await new Promise((resolve, reject) => {
+    blocker.once('error', reject);
+    blocker.listen(0, '127.0.0.1', () => resolve());
+  });
+  const occupiedPort = blocker.address().port;
+
+  t.after(async () => {
+    await new Promise((resolve) => blocker.close(() => resolve()));
+    await service.stop();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  async function localApi(path, { method = 'GET', bearer, hostCred, body } = {}) {
+    const response = await fetch(service.url + path, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(bearer ? { authorization: 'Bearer ' + bearer } : {}),
+        ...(hostCred ? { 'x-hh-host-credential': hostCred } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, json: await response.json() };
+  }
+
+  const reg = await localApi('/v1/auth/register', {
+    method: 'POST',
+    body: { username: 'rollback@example.com', password: 'Synthetic-password-1234' },
+  });
+  assert.equal(reg.status, 200);
+  const accountToken = reg.json.token;
+
+  // 1. Attempting to enable on an already-occupied port fails and rolls back enabled -> false.
+  const failedEnable = await localApi('/v1/direct-access/settings', {
+    method: 'POST',
+    bearer: accountToken,
+    hostCred: hostToken,
+    body: { enabled: true, host: '127.0.0.1', port: occupiedPort },
+  });
+  assert.notEqual(failedEnable.status, 200);
+
+  const afterFailed = await localApi('/v1/direct-access/status', {
+    bearer: accountToken,
+    hostCred: hostToken,
+  });
+  assert.equal(afterFailed.status, 200);
+  assert.equal(afterFailed.json.enabled, false);
+  assert.equal(afterFailed.json.listening, false);
+  assert.ok(afterFailed.json.error, 'expected failure reason to be visible in status');
+
+  const settingsPath = join(directory, 'auth', 'direct-access', 'settings.json');
+  const persistedAfterFail = await readFile(settingsPath, 'utf8').catch(() => null);
+  if (persistedAfterFail !== null) {
+    assert.equal(JSON.parse(persistedAfterFail).enabled, false);
+  }
+
+  // 2. Enabling on a free port succeeds; then switching to the occupied port fails and restores the previous listener.
+  const freePort = await reserveFreePort();
+  const enabledOk = await localApi('/v1/direct-access/settings', {
+    method: 'POST',
+    bearer: accountToken,
+    hostCred: hostToken,
+    body: { enabled: true, host: '127.0.0.1', port: freePort },
+  });
+  assert.equal(enabledOk.status, 200);
+  assert.equal(enabledOk.json.enabled, true);
+  assert.equal(enabledOk.json.listening, true);
+  assert.equal(enabledOk.json.port, freePort);
+
+  const failedPortChange = await localApi('/v1/direct-access/settings', {
+    method: 'POST',
+    bearer: accountToken,
+    hostCred: hostToken,
+    body: { port: occupiedPort },
+  });
+  assert.notEqual(failedPortChange.status, 200);
+
+  const afterRestored = await localApi('/v1/direct-access/status', {
+    bearer: accountToken,
+    hostCred: hostToken,
+  });
+  assert.equal(afterRestored.status, 200);
+  assert.equal(afterRestored.json.enabled, true);
+  assert.equal(afterRestored.json.listening, true);
+  assert.equal(afterRestored.json.port, freePort);
+  assert.equal(JSON.parse(await readFile(settingsPath, 'utf8')).port, freePort);
+});

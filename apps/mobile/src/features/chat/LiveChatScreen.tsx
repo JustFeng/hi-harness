@@ -19,7 +19,7 @@ import type {
   MessageQuoteInput,
   MessageReference,
   RuntimePermission,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';

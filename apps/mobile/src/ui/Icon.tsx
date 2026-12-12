@@ -1,5 +1,5 @@
 import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
-import { hhMobileMetrics } from '@hh/design-tokens';
+import { hhMobileMetrics } from '@hi-harness/design-tokens';
 
 export type MobileIconName =
   | 'menu'

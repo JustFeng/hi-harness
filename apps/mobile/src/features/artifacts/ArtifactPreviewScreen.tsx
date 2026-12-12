@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { WebView } from 'react-native-webview';
-import type { ArtifactPreview, ConversationArtifact } from '@hh/contracts';
+import type { ArtifactPreview, ConversationArtifact } from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';

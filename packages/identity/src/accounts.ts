@@ -7,8 +7,8 @@ import {
   type AccountRequestContext,
   type DeviceGrantView,
   type DevicePlatform,
-} from '@hh/contracts';
-import type { AccountStore, StoredAccount, StoredDeviceGrant } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { AccountStore, StoredAccount, StoredDeviceGrant } from '@hi-harness/storage';
 import type { AccountAuthentication, DeviceClientMetadata } from './api.js';
 
 const DEVICE_PLATFORMS: ReadonlySet<string> = new Set<DevicePlatform>([
@@ -64,16 +64,36 @@ function toDeviceGrantView(grant: StoredDeviceGrant, current = false): DeviceGra
   };
 }
 
+const MAX_TRACKED_RATE_LIMIT_KEYS = 4096;
+
+function normalizeClientKey(value?: string): string {
+  const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!trimmed) return 'pairing';
+  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice('::ffff:'.length) : trimmed;
+  return unmapped.slice(0, 128) || 'pairing';
+}
+
 function createAuthRateLimiter(options: {
   maxInFlight: number;
   maxPerMinute: number;
+  maxPerMinutePerKey?: number;
   maxFailuresPerKey: number;
   lockoutMs: number;
 }) {
   let inFlight = 0;
   let windowStart = Date.now();
   let attempts = 0;
+  const perKeyWindow = new Map<string, { count: number; windowStart: number }>();
   const failed = new Map<string, { count: number; until: number }>();
+  function setBounded<V>(map: Map<string, V>, key: string, value: V) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > MAX_TRACKED_RATE_LIMIT_KEYS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
   return {
     async run<T>(key: string, operation: () => Promise<T>): Promise<T> {
       const now = Date.now();
@@ -82,11 +102,35 @@ function createAuthRateLimiter(options: {
         attempts = 0;
       }
       for (const [entryKey, value] of failed) if (value.until <= now) failed.delete(entryKey);
-      if (
-        inFlight >= options.maxInFlight ||
-        ++attempts > options.maxPerMinute ||
-        (failed.get(key)?.count ?? 0) >= options.maxFailuresPerKey
-      ) {
+      if (options.maxPerMinutePerKey !== undefined) {
+        for (const [entryKey, value] of perKeyWindow) {
+          if (now - value.windowStart >= 60_000) perKeyWindow.delete(entryKey);
+        }
+      }
+      // Enforce per-key lockout and per-key throttling before consuming the global budget
+      // so one abusive source cannot lock out or starve legitimate clients.
+      if ((failed.get(key)?.count ?? 0) >= options.maxFailuresPerKey) {
+        throw new ApplicationError(
+          'rate_limited',
+          'Too many authentication attempts; try again later',
+        );
+      }
+      if (options.maxPerMinutePerKey !== undefined) {
+        const existing = perKeyWindow.get(key);
+        const active = existing && now - existing.windowStart < 60_000 ? existing : undefined;
+        const nextCount = (active?.count ?? 0) + 1;
+        setBounded(perKeyWindow, key, {
+          count: nextCount,
+          windowStart: active?.windowStart ?? now,
+        });
+        if (nextCount > options.maxPerMinutePerKey) {
+          throw new ApplicationError(
+            'rate_limited',
+            'Too many authentication attempts; try again later',
+          );
+        }
+      }
+      if (inFlight >= options.maxInFlight || ++attempts > options.maxPerMinute) {
         throw new ApplicationError(
           'rate_limited',
           'Too many authentication attempts; try again later',
@@ -100,10 +144,12 @@ function createAuthRateLimiter(options: {
       }
     },
     recordFailure(key: string) {
+      const now = Date.now();
       const previous = failed.get(key);
-      failed.set(key, {
-        count: (previous?.count ?? 0) + 1,
-        until: previous?.until ?? Date.now() + options.lockoutMs,
+      const active = previous && previous.until > now ? previous : undefined;
+      setBounded(failed, key, {
+        count: (active?.count ?? 0) + 1,
+        until: active?.until ?? now + options.lockoutMs,
       });
     },
     clearFailure(key: string) {
@@ -183,7 +229,8 @@ export function createAccountAuthentication(
   });
   const pairingLimiter = createAuthRateLimiter({
     maxInFlight: 4,
-    maxPerMinute: 15,
+    maxPerMinute: 120,
+    maxPerMinutePerKey: 15,
     maxFailuresPerKey: 8,
     lockoutMs: 300_000,
   });
@@ -485,7 +532,8 @@ export function createAccountAuthentication(
     },
     async exchangePairing(input) {
       const device = validateDeviceMetadata(input.device);
-      return pairingLimiter.run('pairing', async () => {
+      const rateLimitKey = normalizeClientKey(input.clientKey);
+      return pairingLimiter.run(rateLimitKey, async () => {
         const nowMs = Date.now();
         for (const [codeHash, entry] of pairingsByHash) {
           if (entry.expiresAtMs <= nowMs) {
@@ -498,13 +546,13 @@ export function createAccountAuthentication(
         const codeHash = /^[A-Za-z0-9_-]{24,64}$/.test(pairingCode) ? hash(pairingCode) : '';
         const pending = codeHash ? pairingsByHash.get(codeHash) : undefined;
         if (!pending || pending.expiresAtMs <= nowMs) {
-          pairingLimiter.recordFailure('pairing');
+          pairingLimiter.recordFailure(rateLimitKey);
           throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
         }
         clearAccountPairing(pending.tenantId, pending.accountId);
         const account = await store.get(pending.tenantId, pending.accountId);
         if (!account) {
-          pairingLimiter.recordFailure('pairing');
+          pairingLimiter.recordFailure(rateLimitKey);
           throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
         }
         const issued = await issueDeviceSession({
@@ -513,10 +561,10 @@ export function createAccountAuthentication(
           grantSource: 'pairing',
         });
         if (!issued) {
-          pairingLimiter.recordFailure('pairing');
+          pairingLimiter.recordFailure(rateLimitKey);
           throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
         }
-        pairingLimiter.clearFailure('pairing');
+        pairingLimiter.clearFailure(rateLimitKey);
         return issued;
       });
     },

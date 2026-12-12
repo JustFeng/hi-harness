@@ -4,7 +4,7 @@ import type {
   RuntimeApproval,
   RuntimeUserInputAnswers,
   RuntimeUserInputRequest,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { AppBottomSheet, Button, MobileIcon } from '../../ui';

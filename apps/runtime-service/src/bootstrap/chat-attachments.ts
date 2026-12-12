@@ -8,8 +8,8 @@ import {
   dataScopeKey,
   type ChatAttachmentView,
   type RequestContext,
-} from '@hh/contracts';
-import { attachmentMarkdown } from '@hh/contracts/chat-attachment';
+} from '@hi-harness/contracts';
+import { attachmentMarkdown } from '@hi-harness/contracts/chat-attachment';
 import {
   canonicalWorkspaceRoot,
   ensurePrivateDirectory,
@@ -20,8 +20,8 @@ import {
   resolveWorkspaceFile,
   updatePrivateBytesFile,
   WorkspaceReadError,
-} from '@hh/fs';
-import type { StorageService } from '@hh/storage';
+} from '@hi-harness/fs';
+import type { StorageService } from '@hi-harness/storage';
 
 const COLLECTION = 'chat-attachments';
 const ORPHAN_TTL_MS = 24 * 60 * 60 * 1000;
@@ -251,7 +251,7 @@ export function createChatAttachmentService(options: {
       const relativePath = path.posix.join('.hh-attachments', attachmentId, safeName);
       const targetPath = path.join(targetDir, safeName);
       await updatePrivateBytesFile(targetPath, CHAT_ATTACHMENT_MAX_BYTES, async () => input.bytes);
-      // Verify canonical containment inside workspace via @hh/fs before indexing.
+      // Verify canonical containment inside workspace via @hi-harness/fs before indexing.
       await resolveWorkspaceFile(workspace, relativePath, CHAT_ATTACHMENT_MAX_BYTES);
 
       const record: StoredChatAttachment = {

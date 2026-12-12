@@ -9,7 +9,7 @@ import type {
   AccountView,
   AccountCredentials,
   AccountPasswordChange,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export interface DeviceClientMetadata {
   deviceId?: string;
@@ -60,7 +60,11 @@ export interface AccountAuthentication {
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
   createPairing(context: AccountRequestContext): Promise<IssuedPairingCode>;
   clearPairing(context: AccountRequestContext): Promise<void>;
-  exchangePairing(input: { pairingCode: string; device: DeviceClientMetadata }): Promise<{
+  exchangePairing(input: {
+    pairingCode: string;
+    device: DeviceClientMetadata;
+    clientKey?: string;
+  }): Promise<{
     account: AccountView;
     device: DeviceGrantView;
     token: string;
@@ -98,11 +102,11 @@ export interface AgentDirectory {
   readReplyStyle(
     context: RequestContext,
     signal?: AbortSignal,
-  ): Promise<import('@hh/contracts').ReplyStyle>;
+  ): Promise<import('@hi-harness/contracts').ReplyStyle>;
   changeReplyStyle(
     context: RequestContext,
-    change: import('@hh/contracts').ReplyStyleChange,
-  ): Promise<import('@hh/contracts').ReplyStyle>;
+    change: import('@hi-harness/contracts').ReplyStyleChange,
+  ): Promise<import('@hi-harness/contracts').ReplyStyle>;
   ensureDefault(context: AccountRequestContext): Promise<AgentView>;
   list(context: AccountRequestContext): Promise<readonly AgentView[]>;
   create(context: AccountRequestContext, input: CreateAgentInput): Promise<AgentView>;

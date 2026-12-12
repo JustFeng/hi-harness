@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import type { AgentView, DevicePlatform } from '@hh/contracts';
+import type { AgentView, DevicePlatform } from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createDeviceClient,
@@ -18,7 +18,7 @@ import {
   pairWithTicket,
   parsePairingUri,
   type ParsedPairingTicket,
-} from '@hh/client-sdk';
+} from '@hi-harness/client-sdk';
 import {
   DirectTlsError,
   clearAllDirectTlsSessions,

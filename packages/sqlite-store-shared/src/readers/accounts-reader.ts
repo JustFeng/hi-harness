@@ -1,12 +1,12 @@
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync } from 'node:sqlite';
-import type { DeviceGrantSource, DevicePlatform } from '@hh/contracts';
+import type { DeviceGrantSource, DevicePlatform } from '@hi-harness/contracts';
 import type {
   AccountBackendReader,
   StoredAccount,
   StoredDeviceGrant,
   StoredSessionLookup,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 import { assertSqlIdentifier } from '../schema.js';
 
 const ACCOUNT_COLUMNS = `tenant_id AS tenantId, account_id AS accountId, username,

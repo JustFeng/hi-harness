@@ -4,7 +4,7 @@ import type {
   ConversationRun,
   JsonValue,
   RuntimeApproval,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export interface DerivedRunStep {
   readonly id: string;

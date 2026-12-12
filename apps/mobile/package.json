@@ -1,5 +1,5 @@
 {
-  "name": "@hh/mobile",
+  "name": "@hi-harness/mobile",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -21,9 +21,9 @@
   },
   "dependencies": {
     "@gorhom/bottom-sheet": "5.2.6",
-    "@hh/client-sdk": "workspace:*",
-    "@hh/contracts": "workspace:*",
-    "@hh/design-tokens": "workspace:*",
+    "@hi-harness/client-sdk": "workspace:*",
+    "@hi-harness/contracts": "workspace:*",
+    "@hi-harness/design-tokens": "workspace:*",
     "@react-native-community/netinfo": "11.4.1",
     "expo": "54.0.38",
     "expo-camera": "17.0.10",

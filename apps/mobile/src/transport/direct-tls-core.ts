@@ -1,4 +1,4 @@
-import type { DirectAccessTrustMode, SyncServerMessage } from '@hh/contracts';
+import type { DirectAccessTrustMode, SyncServerMessage } from '@hi-harness/contracts';
 import {
   createGatewayClient,
   createSyncConnection,
@@ -8,7 +8,7 @@ import {
   type SyncOptions,
   type SyncSocket,
   type SyncTransport,
-} from '@hh/client-sdk';
+} from '@hi-harness/client-sdk';
 
 const SPKI_FP_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', '::1', 'localhost', '10.0.2.2']);
@@ -378,7 +378,7 @@ export function createDirectTlsFetchWithNative(
 }
 
 /**
- * Create a `@hh/client-sdk` `SyncTransport` backed by native `HhDirectTls` WebSocket.
+ * Create a `@hi-harness/client-sdk` `SyncTransport` backed by native `HhDirectTls` WebSocket.
  */
 export function createDirectTlsSyncTransportWithNative(
   nativeModule: NativeDirectTlsModule,

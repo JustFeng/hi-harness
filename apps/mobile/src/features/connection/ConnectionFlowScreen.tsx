@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
-import { parsePairingUri, type ParsedPairingTicket } from '@hh/client-sdk';
+import { parsePairingUri, type ParsedPairingTicket } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';

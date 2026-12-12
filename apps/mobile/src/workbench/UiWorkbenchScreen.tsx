@@ -23,7 +23,7 @@ import { getChatFixtures, type ChatDemoMode } from '../features/chat/fixtures';
 import { AssistantMessage, UserMessageBubble } from '../features/chat/MessageItem';
 
 /**
- * Built-in development catalog for inspecting all extracted @hh/mobile UI primitives
+ * Built-in development catalog for inspecting all extracted @hi-harness/mobile UI primitives
  * and chat domain components across Light/Dark and EN/ZH states.
  */
 export function UiWorkbenchScreen({

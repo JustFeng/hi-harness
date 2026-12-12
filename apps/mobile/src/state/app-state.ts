@@ -1,5 +1,5 @@
 /**
- * Lean 3-layer App State for @hh/mobile:
+ * Lean 3-layer App State for @hi-harness/mobile:
  * 1. Connection scope (runtime, account, agent, monotonic epoch for stale-response isolation)
  * 2. Business state (active conversation projection, run/approval state)
  * 3. Local state (drafts, read-only cache, manually retryable failed sends with stable clientMessageId)

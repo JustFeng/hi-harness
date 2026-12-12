@@ -24,13 +24,13 @@ import type {
   SessionReferenceSource,
   SidechatCommand,
   SidechatWorkspace,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createChatClient,
   type ChatSubscription,
   type SyncState,
-} from '@hh/client-sdk';
+} from '@hi-harness/client-sdk';
 import { useConnection } from './connection-manager';
 import { getMobileDatabase } from '../storage/profiles';
 import { mergeEarlierMessages } from '../features/chat/chat-projection';
@@ -489,7 +489,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           void refreshModelsForProfile(initialSnap.profileId, epoch);
         }
 
-        // Open real-time WSS invalidation subscription via @hh/client-sdk watchChat
+        // Open real-time WSS invalidation subscription via @hi-harness/client-sdk watchChat
         const subscription = c.watch(initialSnap.conversationId, {
           ...(initialSnap.cursor ? { cursor: initialSnap.cursor } : {}),
           paged: true,

@@ -13,8 +13,8 @@ import {
   type ConversationArtifact,
   type Schedule,
   type SidechatSummary,
-} from '@hh/contracts';
-import { chatAttachmentUploadPath } from '@hh/client-sdk';
+} from '@hi-harness/contracts';
+import { chatAttachmentUploadPath } from '@hi-harness/client-sdk';
 import { ActivityScreen } from './features/activity/ActivityScreen';
 import { ArtifactPreviewScreen } from './features/artifacts/ArtifactPreviewScreen';
 import type { ChatDemoMode } from './features/chat/fixtures';

@@ -1,6 +1,10 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { Platform, useColorScheme } from 'react-native';
-import { getHhMobileTheme, type HhMobileColorMode, type HhMobileTheme } from '@hh/design-tokens';
+import {
+  getHhMobileTheme,
+  type HhMobileColorMode,
+  type HhMobileTheme,
+} from '@hi-harness/design-tokens';
 import { readPreference, writePreference } from '../storage/profiles';
 
 export type AppearancePreference = 'system' | HhMobileColorMode;

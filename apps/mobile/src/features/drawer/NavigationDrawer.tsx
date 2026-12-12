@@ -8,7 +8,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { GoalSummary, SidechatSummary, SidechatWorkspace } from '@hh/contracts';
+import type { GoalSummary, SidechatSummary, SidechatWorkspace } from '@hi-harness/contracts';
 import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { Divider, HaiAvatar, IconButton, ListRow, MobileIcon, SectionHeader } from '../../ui';

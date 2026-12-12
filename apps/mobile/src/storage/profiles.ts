@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import type { DirectAccessTrustMode } from '@hh/contracts';
+import type { DirectAccessTrustMode } from '@hi-harness/contracts';
 
 export interface SavedRuntimeProfile {
   profileId: string;
