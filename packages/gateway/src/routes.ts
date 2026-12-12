@@ -335,6 +335,15 @@ export function createApplicationHandler(
         })
       )
         return;
+      // The direct listener can list the account's Activity without managing channels.
+      if (services.events && request.method === 'GET' && url.pathname === '/v1/events') {
+        const limit = Number(url.searchParams.get('limit') ?? 50);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+          throw new ChannelError('invalid_input');
+        const cursor = url.searchParams.get('cursor');
+        send(200, await services.events.list(context, { limit, ...(cursor ? { cursor } : {}) }));
+        return;
+      }
       if (!services.channels || !services.events) {
         send(404, { error: 'not_found' });
         return;
@@ -492,14 +501,6 @@ export function createApplicationHandler(
             ? services.authorization.status(context, parts[2]!)
             : services.channels.authorizationStatus(context, parts[2]!)),
         });
-        return;
-      }
-      if (request.method === 'GET' && url.pathname === '/v1/events') {
-        const limit = Number(url.searchParams.get('limit') ?? 50);
-        if (!Number.isInteger(limit) || limit < 1 || limit > 200)
-          throw new ChannelError('invalid_input');
-        const cursor = url.searchParams.get('cursor');
-        send(200, await services.events.list(context, { limit, ...(cursor ? { cursor } : {}) }));
         return;
       }
       // The decided events behind one Run trigger, so the Run can show what it received.

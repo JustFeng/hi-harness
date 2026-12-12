@@ -415,6 +415,19 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(sessionView.status, 200);
   assert.equal(sessionView.json.device.deviceId, device1Id);
 
+  // Activity needs the account's event page without access to channel administration.
+  const readAsDevice = (path) =>
+    pinnedHttpsRequest(activeDirectUrl, path, {
+      ca: certPem,
+      expectedFp: ticket.tlsFingerprintSha256,
+      headers: { authorization: 'Bearer ' + device1Token },
+    });
+  const activity = await readAsDevice('/v1/events?limit=50');
+  assert.equal(activity.status, 200);
+  assert.ok(Array.isArray(activity.json.items));
+  assert.equal((await readAsDevice('/v1/events?limit=201')).status, 400);
+  assert.equal((await readAsDevice('/v1/connections')).status, 404);
+
   const agentsRes = await pinnedHttpsRequest(activeDirectUrl, '/v1/agents', {
     ca: certPem,
     expectedFp: ticket.tlsFingerprintSha256,
