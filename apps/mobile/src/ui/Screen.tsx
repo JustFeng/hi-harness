@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/theme';
 
 /**
@@ -8,8 +8,11 @@ import { useTheme } from '../theme/theme';
  *
  * - iOS uses native KeyboardAvoidingView with `padding` behavior.
  * - Android (API 35/36 edge-to-edge where `windowSoftInputMode="adjustResize"` does not resize
- *   the window reliably) listens to real IME height and switches bottom inset between the safe
- *   area and the active keyboard height so there is never double padding or composer occlusion.
+ *   the window reliably) listens to real IME height. Because React Native's `keyboardDidShow`
+ *   height excludes the bottom system navigation bar inset (`overrideNonDecorFrame`), keeping
+ *   the bottom safe-area inset (or adding `insets.bottom` when the caller omits the `bottom`
+ *   edge) lifts the content to the exact top edge of the IME with zero clipping and zero
+ *   leftover gap on dismiss.
  */
 export function Screen({
   children,
@@ -23,6 +26,7 @@ export function Screen({
   header?: ReactNode;
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [androidImeHeight, setAndroidImeHeight] = useState(0);
 
   useEffect(() => {
@@ -43,14 +47,14 @@ export function Screen({
     };
   }, [keyboardAvoiding]);
 
-  const effectiveEdges: readonly Edge[] =
+  const androidImePadding =
     keyboardAvoiding && Platform.OS === 'android' && androidImeHeight > 0
-      ? edges.filter((edge) => edge !== 'bottom')
-      : edges;
+      ? androidImeHeight + (edges.includes('bottom') ? 0 : insets.bottom)
+      : 0;
 
   return (
     <SafeAreaView
-      edges={effectiveEdges as Edge[]}
+      edges={edges as Edge[]}
       style={[styles.root, { backgroundColor: theme.colors.canvas }]}
     >
       {header}
@@ -60,7 +64,9 @@ export function Screen({
             {children}
           </KeyboardAvoidingView>
         ) : (
-          <View style={[styles.flex, androidImeHeight > 0 && { paddingBottom: androidImeHeight }]}>
+          <View
+            style={[styles.flex, androidImePadding > 0 && { paddingBottom: androidImePadding }]}
+          >
             {children}
           </View>
         )
