@@ -383,11 +383,14 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
       try {
         const pinnedFetch = createDirectTlsFetch(trust, { timeoutMs: 15_000 });
+        let pairedResult: Awaited<ReturnType<typeof pairWithTicket>> | null = null;
+        let pairedEndpoint: string | null = null;
+
         for (const endpoint of ticket.endpoints) {
           if (attemptIdRef.current !== attempt) return false;
           lastEndpoint = endpoint;
           try {
-            const loginResult = await pairWithTicket(
+            pairedResult = await pairWithTicket(
               ticket,
               endpoint,
               { deviceName: defaultDeviceName(), platform: detectDevicePlatform() },
@@ -401,33 +404,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
                   }
                 : { fetch: pinnedFetch, timeoutMs: 15_000 },
             );
-
-            if (attemptIdRef.current !== attempt) return false;
-
-            const accountId = loginResult.account.accountId;
-            const pid = profileIdFor(loginResult.runtimeId, accountId);
-            await saveDeviceToken(pid, loginResult.token);
-
-            const profile: SavedRuntimeProfile = {
-              profileId: pid,
-              runtimeId: loginResult.runtimeId,
-              hostName: ticket.hostName,
-              endpoint,
-              trustMode: ticket.trustMode,
-              ...(ticket.tlsFingerprintSha256
-                ? { tlsFingerprintSha256: ticket.tlsFingerprintSha256 }
-                : {}),
-              accountId,
-              accountName:
-                loginResult.account.displayName || loginResult.account.username || 'Account',
-              accountEmail: loginResult.account.username,
-              deviceId: loginResult.device.deviceId,
-              deviceName: loginResult.device.deviceName,
-              isActive: true,
-              lastConnectedAt: new Date().toISOString(),
-            };
-
-            return await establishAuthenticatedSession(profile, loginResult.token, attempt);
+            pairedEndpoint = endpoint;
+            break;
           } catch (error) {
             lastError = error;
             // Do not keep trying fallback endpoints on hard security or invalid-code errors
@@ -443,10 +421,37 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         }
 
         if (attemptIdRef.current !== attempt) return false;
-        setConnectingHostLabel(null);
-        setFailure(classifyError(lastError, lastEndpoint));
-        setPhase('failed');
-        return false;
+        if (!pairedResult || !pairedEndpoint) {
+          setConnectingHostLabel(null);
+          setFailure(classifyError(lastError, lastEndpoint));
+          setPhase('failed');
+          return false;
+        }
+
+        const accountId = pairedResult.account.accountId;
+        const pid = profileIdFor(pairedResult.runtimeId, accountId);
+        await saveDeviceToken(pid, pairedResult.token);
+
+        const profile: SavedRuntimeProfile = {
+          profileId: pid,
+          runtimeId: pairedResult.runtimeId,
+          hostName: ticket.hostName,
+          endpoint: pairedEndpoint,
+          trustMode: ticket.trustMode,
+          ...(ticket.tlsFingerprintSha256
+            ? { tlsFingerprintSha256: ticket.tlsFingerprintSha256 }
+            : {}),
+          accountId,
+          accountName:
+            pairedResult.account.displayName || pairedResult.account.username || 'Account',
+          accountEmail: pairedResult.account.username,
+          deviceId: pairedResult.device.deviceId,
+          deviceName: pairedResult.device.deviceName,
+          isActive: true,
+          lastConnectedAt: new Date().toISOString(),
+        };
+
+        return await establishAuthenticatedSession(profile, pairedResult.token, attempt);
       } catch (error) {
         if (attemptIdRef.current !== attempt) return false;
         setConnectingHostLabel(null);
