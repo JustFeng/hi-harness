@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import QRCode from 'qrcode';
 import WebSocket from 'ws';
 import {
@@ -117,6 +118,14 @@ export async function startHubConnector({
           headers: effectiveHostToken ? { authorization: 'Bearer ' + effectiveHostToken } : {},
           maxPayload: 40 * 1024 * 1024,
         });
+        this.on('unexpected-response', (_req, res) => {
+          const code = res?.statusCode;
+          lastError =
+            code === 401 || code === 403
+              ? `Hub rejected registration (HTTP ${code}: check Host Auth Token)`
+              : `Hub WebSocket rejected (HTTP ${code ?? 'unknown'})`;
+          lastErrorAt = new Date().toISOString();
+        });
       }
     },
     onState(s) {
@@ -188,7 +197,7 @@ export const hubConnectorExtension = {
       },
     },
     kind: 'extension',
-    version: '0.1.0',
+    version: '0.1.1',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],
@@ -197,16 +206,38 @@ export const hubConnectorExtension = {
   async create(api) {
     const options = await resolveRuntimeOptions(api.request);
     const settingsId = 'hub-connector-settings';
+    const tokenFile = options.stateDir ? join(options.stateDir, 'host-token.json') : null;
     let loaded = false;
     let revision = null;
     let settings = normalizeSettings(null);
+    let savedHostToken = '';
     let active = null;
+
+    async function readSavedHostToken() {
+      if (!tokenFile) return '';
+      try {
+        const parsed = JSON.parse(await readFile(tokenFile, 'utf8'));
+        return typeof parsed?.hostToken === 'string' ? parsed.hostToken.trim() : '';
+      } catch {
+        return '';
+      }
+    }
+
+    async function persistHostToken(token) {
+      savedHostToken = token;
+      if (!tokenFile) return;
+      await mkdir(dirname(tokenFile), { recursive: true, mode: 0o700 });
+      const tmp = `${tokenFile}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(tmp, JSON.stringify({ hostToken: token }) + '\n', { mode: 0o600 });
+      await rename(tmp, tokenFile);
+    }
 
     async function ensureLoaded() {
       if (loaded) return;
       const saved = await api.storage?.get(settingsId).catch(() => null);
       revision = saved?.revision ?? null;
       settings = normalizeSettings(saved?.value);
+      savedHostToken = await readSavedHostToken();
       loaded = true;
     }
 
@@ -237,7 +268,7 @@ export const hubConnectorExtension = {
         clientAppUrl: active?.clientAppUrl ?? (settings.clientAppUrl || null),
         hostName: active?.hostName ?? settings.hostName,
         hostId: active?.host.hostId ?? null,
-        hasHostToken: Boolean(active?.hasHostToken),
+        hasHostToken: Boolean(active?.hasHostToken || savedHostToken),
         settings: {
           relayUrl: settings.relayUrl,
           clientAppUrl: settings.clientAppUrl,
@@ -282,12 +313,14 @@ export const hubConnectorExtension = {
           }
         }
 
-        const hostToken =
+        const providedHostToken =
           typeof req.body?.hostToken === 'string'
             ? req.body.hostToken.trim()
             : typeof req.body?.relayAuthToken === 'string'
               ? req.body.relayAuthToken.trim()
               : '';
+        const hostToken = providedHostToken || savedHostToken;
+        if (providedHostToken) await persistHostToken(providedHostToken);
 
         const hostName =
           typeof req.body?.hostName === 'string' && req.body.hostName.trim()

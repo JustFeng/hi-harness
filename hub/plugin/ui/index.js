@@ -135,7 +135,7 @@ export function mount(container, context) {
               </div>
               <div class="hc-field">
                 <label>${t('Host 注册凭证', 'Host Auth Token (--host-token, prevents unauthorized Hosts)')}</label>
-                <input id="hc-host-tok" class="hc-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${t('粘贴 Hub 的 Host 注册凭证', 'Paste the Hub host token')}" value="${esc(hostToken)}" />
+                <input id="hc-host-tok" class="hc-secret" type="password" autocomplete="off" spellcheck="false" placeholder="${state.hasHostToken ? t('已本地安全保存（留空沿用，输入新值可覆盖）', 'Saved locally (leave blank to reuse, or enter new token)') : t('粘贴 Hub 的 Host 注册凭证', 'Paste the Hub host token')}" value="${esc(hostToken)}" />
                 <div class="hc-hint">${t('仅用于本机 Runtime 向 Hub 注册，绝不会写入手机配对二维码。', 'Used only by this Host to register with Hub. Never embedded in pairing QR.')}</div>
               </div>
               <div class="hc-field">

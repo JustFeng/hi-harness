@@ -1,6 +1,6 @@
 {
   "name": "@justfeng/hi-harness-hub-service-dev",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-knowledge WebSocket and HTTP relay for hi harness",
   "license": "Apache-2.0",
   "type": "module",
@@ -9,7 +9,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "bin": {
-    "hi-harness-hub-service": "./cli.mjs"
+    "hi-harness-hub-service": "./cli.mjs",
+    "hi-harness-hub-service-dev": "./cli.mjs"
   },
   "exports": {
     ".": "./server.mjs"
