@@ -6,8 +6,11 @@ import {
   deriveStreamingText,
   formatRuntimeApproval,
   mergeEarlierMessages,
+  sanitizeReferenceTitle,
+  selectHistoryPageCursor,
   visibleChatMessages,
 } from '../dist/features/chat/chat-projection.js';
+import { resolveComposerAction } from '../dist/features/chat/composer-action.js';
 
 test('derivePendingApprovals tracks unresolved approval_required events for active run only', () => {
   const snapshot = {
@@ -89,7 +92,214 @@ test('derivePendingApprovals tracks unresolved approval_required events for acti
   assert.equal(pending[0].id, 'a2');
   const formatted = formatRuntimeApproval(pending[0]);
   assert.equal(formatted.command, 'pnpm test');
+  assert.equal(formatted.primaryText, 'pnpm test');
+  assert.equal(formatted.isMonospace, true);
   assert.equal(formatted.canAllowAlways, false);
+});
+
+test('UI-05: formatRuntimeApproval prioritizes concrete command/files over rationale', () => {
+  const withReason = formatRuntimeApproval({
+    id: 'a-cmd',
+    source: 'native',
+    scope: 'session',
+    continuation: 'same-run',
+    kind: 'command',
+    details: {
+      command: 'git status --short',
+      reason: 'Check modified files before committing',
+      cwd: 'workspace',
+    },
+  });
+  assert.equal(withReason.primaryText, 'git status --short');
+  assert.equal(withReason.reason, 'Check modified files before committing');
+  assert.equal(withReason.isMonospace, true);
+  assert.equal(withReason.canAllowAlways, true);
+
+  const filesOnly = formatRuntimeApproval({
+    id: 'a-files',
+    source: 'host',
+    scope: 'once',
+    continuation: 'same-run',
+    kind: 'file-change',
+    details: {
+      files: ['src/App.tsx', 'src/ui/Screen.tsx'],
+      reason: 'Update layout',
+    },
+  });
+  assert.equal(filesOnly.primaryText, 'src/App.tsx, src/ui/Screen.tsx');
+  assert.equal(filesOnly.reason, 'Update layout');
+  assert.equal(filesOnly.canAllowAlways, false);
+});
+
+test('UI-02: resolveComposerAction enforces single source of truth across idle, running, attachment, and offline states', () => {
+  // 1. Idle + empty -> disabled send
+  const idleEmpty = resolveComposerAction({
+    text: '   ',
+    isRunning: false,
+    hasAttachments: false,
+    hasReferences: false,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(idleEmpty.kind, 'disabled');
+  assert.equal(idleEmpty.disabled, true);
+  assert.equal(idleEmpty.icon, 'arrow-up');
+
+  // 2. Idle + attachment only -> enabled send
+  const idleAtt = resolveComposerAction({
+    text: '',
+    isRunning: false,
+    hasAttachments: true,
+    hasReferences: false,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(idleAtt.kind, 'send');
+  assert.equal(idleAtt.disabled, false);
+  assert.equal(idleAtt.icon, 'arrow-up');
+
+  // 3. Running + empty -> enabled stop
+  const runningEmpty = resolveComposerAction({
+    text: '',
+    isRunning: true,
+    hasAttachments: false,
+    hasReferences: false,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(runningEmpty.kind, 'stop');
+  assert.equal(runningEmpty.disabled, false);
+  assert.equal(runningEmpty.icon, 'stop');
+
+  // 4. Running + plain text -> enabled steer
+  const runningText = resolveComposerAction({
+    text: 'Focus on Android',
+    isRunning: true,
+    hasAttachments: false,
+    hasReferences: false,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(runningText.kind, 'steer');
+  assert.equal(runningText.disabled, false);
+  assert.equal(runningText.icon, 'arrow-up');
+  assert.equal(runningText.blockedReasonKey, undefined);
+
+  // 5. Running + empty text + uploaded attachment -> MUST be stop with steerTextOnlyHint, NEVER send!
+  const runningAttachment = resolveComposerAction({
+    text: '',
+    isRunning: true,
+    hasAttachments: true,
+    hasReferences: false,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(runningAttachment.kind, 'stop');
+  assert.equal(runningAttachment.disabled, false);
+  assert.equal(runningAttachment.icon, 'stop');
+  assert.equal(runningAttachment.blockedReasonKey, 'chat.steerTextOnlyHint');
+
+  // 6. Running + text + reference -> MUST stay stop with hint
+  const runningRef = resolveComposerAction({
+    text: 'Compare with previous chat',
+    isRunning: true,
+    hasAttachments: false,
+    hasReferences: true,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(runningRef.kind, 'stop');
+  assert.equal(runningRef.blockedReasonKey, 'chat.steerTextOnlyHint');
+
+  // 7. Offline / uploading / submitting -> disabled
+  assert.equal(
+    resolveComposerAction({
+      text: 'Hi',
+      isRunning: false,
+      hasAttachments: false,
+      hasReferences: false,
+      uploading: false,
+      offline: true,
+    }).disabled,
+    true,
+  );
+  assert.equal(
+    resolveComposerAction({
+      text: 'Hi',
+      isRunning: false,
+      hasAttachments: true,
+      hasReferences: false,
+      uploading: true,
+      offline: false,
+    }).disabled,
+    true,
+  );
+});
+
+test('B2: selectHistoryPageCursor picks exactly one mutually exclusive cursor across product and native boundaries', () => {
+  // Product conversation page with firstSeq > 1 -> beforeSeq ONLY
+  assert.deepEqual(
+    selectHistoryPageCursor({
+      hasEarlier: true,
+      messageWindow: { firstSeq: 47, lastSeq: 86 },
+      messages: [{ id: 'm47', role: 'user', text: 'hi', createdAt: '2026-01-01T00:00:00Z' }],
+    }),
+    { paged: true, source: 'conversation', beforeSeq: 47 },
+  );
+
+  // Boundary at firstSeq === 1 with hasEarlier === true -> transition to native source
+  assert.deepEqual(
+    selectHistoryPageCursor({
+      hasEarlier: true,
+      messageWindow: { firstSeq: 1, lastSeq: 40 },
+      messages: [{ id: 'm1', role: 'user', text: 'hi', createdAt: '2026-01-01T00:00:00Z' }],
+    }),
+    { paged: true, source: 'native' },
+  );
+
+  // Inside native window -> nativeCursor ONLY
+  assert.deepEqual(
+    selectHistoryPageCursor({
+      hasEarlier: true,
+      messageWindow: { firstSeq: 1, lastSeq: 40 },
+      nativeWindow: { next: 'cursor-native-2' },
+      messages: [{ id: 'n1', role: 'user', text: 'hi', createdAt: '2026-01-01T00:00:00Z' }],
+    }),
+    { paged: true, source: 'native', nativeCursor: 'cursor-native-2' },
+  );
+
+  // Fallback without messageWindow -> beforeMessageId ONLY
+  assert.deepEqual(
+    selectHistoryPageCursor({
+      hasEarlier: true,
+      messages: [{ id: 'm-oldest', role: 'user', text: 'hi', createdAt: '2026-01-01T00:00:00Z' }],
+    }),
+    { paged: true, beforeMessageId: 'm-oldest' },
+  );
+
+  // hasEarlier === false -> null
+  assert.equal(
+    selectHistoryPageCursor({
+      hasEarlier: false,
+      messageWindow: { firstSeq: 1, lastSeq: 10 },
+      messages: [{ id: 'm1', role: 'user', text: 'hi', createdAt: '2026-01-01T00:00:00Z' }],
+    }),
+    null,
+  );
+});
+
+test('B10: sanitizeReferenceTitle strips <system-reminder> and internal XML tags cleanly', () => {
+  assert.equal(
+    sanitizeReferenceTitle(
+      '<system-reminder>\nUser language: en\n</system-reminder> Fix mobile paging',
+      'fallback',
+    ),
+    'Fix mobile paging',
+  );
+  assert.equal(
+    sanitizeReferenceTitle('<system-reminder>only internal</system-reminder>', 'Untitled'),
+    'Untitled',
+  );
 });
 
 test('deriveStreamingText handles append and replace modes in item order', () => {

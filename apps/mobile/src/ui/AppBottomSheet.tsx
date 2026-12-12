@@ -7,6 +7,7 @@ import {
   type BottomSheetBackdropProps,
 } from '@gorhom/bottom-sheet';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLocale } from '../i18n/locale';
 import { useTheme } from '../theme/theme';
 import { MobileIcon } from './Icon';
 
@@ -22,6 +23,7 @@ function PresentedBottomSheet({
   children: ReactNode;
 }) {
   const { theme } = useTheme();
+  const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const modalRef = useRef<BottomSheetModal>(null);
 
@@ -76,7 +78,7 @@ function PresentedBottomSheet({
             {onBack ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Back"
+                accessibilityLabel={t('common.back')}
                 onPress={onBack}
                 hitSlop={8}
                 style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.55 }]}
@@ -96,7 +98,7 @@ function PresentedBottomSheet({
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close"
+            accessibilityLabel={t('common.close')}
             onPress={() => modalRef.current?.dismiss()}
             hitSlop={8}
             style={({ pressed }) => [styles.headerIcon, pressed && { opacity: 0.55 }]}

@@ -628,7 +628,7 @@ export function ConnectionFlowScreen({
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brandBlock}>
-          <HaiAvatar size={64} />
+          <HaiAvatar size={132} unclipped />
           <Text style={[styles.brandWordmark, { color: theme.colors.inkStrong }]}>
             {t('brand')}
           </Text>

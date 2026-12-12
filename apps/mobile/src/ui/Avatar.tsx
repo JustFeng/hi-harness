@@ -2,14 +2,20 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import haiAvatarSource from '../assets/hai-avatar.png';
 import { useTheme } from '../theme/theme';
 
-export function HaiAvatar({ size = 24 }: { size?: number }) {
+export function HaiAvatar({
+  size = 24,
+  unclipped = false,
+}: {
+  size?: number;
+  unclipped?: boolean;
+}) {
   return (
     <Image
       source={haiAvatarSource}
       style={{
         width: size,
         height: size,
-        borderRadius: size / 2,
+        ...(unclipped ? {} : { borderRadius: size / 2 }),
       }}
       resizeMode="contain"
     />

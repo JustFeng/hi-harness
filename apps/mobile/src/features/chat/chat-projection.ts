@@ -5,6 +5,9 @@ import type {
   JsonValue,
   RuntimeApproval,
 } from '@hi-harness/contracts';
+import type { MobileMessageKey } from '../../i18n/locale';
+
+export type ChatTranslator = (key: MobileMessageKey, params?: Record<string, string>) => string;
 
 export interface DerivedRunStep {
   readonly id: string;
@@ -19,12 +22,26 @@ export interface FormattedApproval {
   readonly id: string;
   readonly kind: RuntimeApproval['kind'];
   readonly title: string;
+  /** Primary action object (command, file list, path, or tool name) shown prominently on card. */
+  readonly primaryText: string;
+  readonly isMonospace: boolean;
+  /** Optional rationale shown as secondary context below primaryText. */
+  readonly reason?: string | undefined;
+  /** Alias for primaryText for callers expecting a single summary string. */
   readonly summary: string;
   readonly targetPath?: string | undefined;
   readonly command?: string | undefined;
   readonly files?: readonly string[] | undefined;
   readonly rawDetails: string;
   readonly canAllowAlways: boolean;
+}
+
+export interface HistoryPageCursor {
+  readonly paged: true;
+  readonly source?: 'conversation' | 'native';
+  readonly beforeSeq?: number;
+  readonly beforeMessageId?: string;
+  readonly nativeCursor?: string;
 }
 
 /**
@@ -74,7 +91,9 @@ export function visibleChatMessages(chat: ChatSnapshot | null | undefined): Chat
   return chat.messages.filter((msg) => {
     if (msg.origin === 'event' || msg.origin === 'session') return false;
     if (msg.source?.kind === 'event' || msg.source?.kind === 'session') return false;
-    return Boolean(msg.text.trim() || msg.quote || msg.references?.length || msg.card);
+    return Boolean(
+      msg.text.trim() || msg.quote || msg.references?.length || msg.attachments?.length || msg.card,
+    );
   });
 }
 
@@ -93,6 +112,69 @@ export function mergeEarlierMessages(
     merged.push(msg);
   }
   return merged;
+}
+
+/**
+ * Select a single, mutually exclusive Gateway history cursor for loading earlier messages (B2).
+ * Gateway strictly rejects combining `beforeSeq`, `beforeMessageId`, and `nativeCursor`.
+ */
+export function selectHistoryPageCursor(
+  snapshot: Pick<ChatSnapshot, 'hasEarlier' | 'messageWindow' | 'nativeWindow' | 'messages'>,
+): HistoryPageCursor | null {
+  if (!snapshot.hasEarlier) return null;
+
+  // 1. Continue paging native history once we are inside a native window.
+  if (snapshot.nativeWindow?.next) {
+    return {
+      paged: true,
+      source: 'native',
+      nativeCursor: snapshot.nativeWindow.next,
+    };
+  }
+
+  // 2. Page earlier product conversation messages using beforeSeq alone.
+  if (snapshot.messageWindow && snapshot.messageWindow.firstSeq > 1) {
+    return {
+      paged: true,
+      source: 'conversation',
+      beforeSeq: snapshot.messageWindow.firstSeq,
+    };
+  }
+
+  // 3. Transition across the product -> native history boundary once seq 1 is reached.
+  if (snapshot.messageWindow && snapshot.messageWindow.firstSeq === 1) {
+    return {
+      paged: true,
+      source: 'native',
+    };
+  }
+
+  // 4. Fallback when messageWindow is absent: anchor strictly by beforeMessageId alone.
+  const oldestId = snapshot.messages[0]?.id;
+  if (oldestId) {
+    return {
+      paged: true,
+      beforeMessageId: oldestId,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Strip internal `<system-reminder>` blocks and XML wrapper tags from history reference titles (B10).
+ */
+export function sanitizeReferenceTitle(raw: string | null | undefined, fallback = ''): string {
+  if (!raw) return fallback;
+  const cleaned = raw
+    .replace(/<system-reminder[\s\S]*?<\/system-reminder>/gi, ' ')
+    .replace(
+      /<\/?(?:system-reminder|context|environment_context|instructions|user_instructions)[^>]*>/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
 }
 
 function asRecord(value: JsonValue): Record<string, JsonValue> | null {
@@ -114,12 +196,22 @@ function stringField(
   return undefined;
 }
 
-export function formatRuntimeApproval(approval: RuntimeApproval): FormattedApproval {
+/**
+ * Project a RuntimeApproval into a localized, hierarchy-correct view model shared by both
+ * production chat cards and UI Workbench (UI-01, UI-05, UI-08).
+ *
+ * Primary card text prioritizes the concrete command or target files/path so the user immediately
+ * sees what action is being requested; the explanation/reason is kept secondary.
+ */
+export function formatRuntimeApproval(
+  approval: RuntimeApproval,
+  t?: ChatTranslator,
+): FormattedApproval {
   const rec = asRecord(approval.details);
   const command = stringField(rec, ['command', 'cmd', 'script']);
   const targetPath = stringField(rec, ['cwd', 'directory', 'path', 'filePath', 'uri', 'url']);
   const toolName = stringField(rec, ['toolName', 'tool', 'name', 'action']);
-  const reason = stringField(rec, ['reason', 'description', 'summary', 'message']);
+  const rawReason = stringField(rec, ['reason', 'description', 'summary', 'message']);
 
   const files: string[] = [];
   if (rec && Array.isArray(rec.files)) {
@@ -136,19 +228,30 @@ export function formatRuntimeApproval(approval: RuntimeApproval): FormattedAppro
     }
   }
 
-  let title = 'Approval requested';
-  if (approval.kind === 'file-change') title = 'Allow file changes';
-  else if (approval.kind === 'command') title = 'Allow running command';
-  else if (approval.kind === 'tool')
-    title = toolName ? `Allow tool: ${toolName}` : 'Allow tool call';
-  else if (approval.kind === 'resource') title = 'Allow resource access';
+  let title = t ? t('chat.approval.titleGeneric') : 'Approval requested';
+  if (approval.kind === 'file-change') {
+    title = t ? t('chat.approval.titleFileChange') : 'Allow file changes';
+  } else if (approval.kind === 'command') {
+    title = t ? t('chat.approval.titleCommand') : 'Allow running command';
+  } else if (approval.kind === 'tool') {
+    title = toolName
+      ? t
+        ? t('chat.approval.titleTool', { tool: toolName })
+        : `Allow tool: ${toolName}`
+      : t
+        ? t('chat.approval.titleToolGeneric')
+        : 'Allow tool call';
+  } else if (approval.kind === 'resource') {
+    title = t ? t('chat.approval.titleResource') : 'Allow resource access';
+  }
 
-  const summary =
-    reason ??
-    command ??
-    (files.length > 0 ? files.join(', ') : targetPath) ??
-    toolName ??
-    'The Harness needs your approval to continue.';
+  const primaryObject = command ?? (files.length > 0 ? files.join(', ') : targetPath) ?? toolName;
+  const fallback = t
+    ? t('chat.approval.fallbackSummary')
+    : 'The Harness needs your approval to continue.';
+  const primaryText = primaryObject ?? rawReason ?? fallback;
+  const isMonospace = Boolean(command || files.length > 0 || targetPath);
+  const reason = rawReason && rawReason !== primaryText ? rawReason : undefined;
 
   let rawDetails = '';
   try {
@@ -161,7 +264,10 @@ export function formatRuntimeApproval(approval: RuntimeApproval): FormattedAppro
     id: approval.id,
     kind: approval.kind,
     title,
-    summary,
+    primaryText,
+    isMonospace,
+    ...(reason ? { reason } : {}),
+    summary: primaryText,
     ...(targetPath ? { targetPath } : {}),
     ...(command ? { command } : {}),
     ...(files.length > 0 ? { files } : {}),
@@ -193,13 +299,19 @@ export function deriveRunSteps(
   snapshot: ChatSnapshot | null | undefined,
   runDetail: ConversationRun | null | undefined,
   targetRunId?: string,
+  t?: ChatTranslator,
 ): DerivedRunStep[] {
+  const startedLabel = t ? t('chat.steps.started') : 'Started run';
+  const repliedLabel = t ? t('chat.steps.replied') : 'Replied';
+  const stoppedLabel = t ? t('chat.steps.stopped') : 'Stopped';
+  const failedLabel = t ? t('chat.steps.failed') : 'Ended with error';
+
   const steps: DerivedRunStep[] = [];
 
   if (runDetail) {
     steps.push({
       id: `${runDetail.runId}-start`,
-      title: 'Started run',
+      title: startedLabel,
       status: 'done',
       time: formatDetailedTime(runDetail.startedAt),
     });
@@ -249,10 +361,10 @@ export function deriveRunSteps(
         id: `${runDetail.runId}-end`,
         title:
           runDetail.status === 'succeeded'
-            ? 'Replied'
+            ? repliedLabel
             : runDetail.status === 'cancelled'
-              ? 'Stopped'
-              : 'Ended with error',
+              ? stoppedLabel
+              : failedLabel,
         status: runDetail.status === 'failed' ? 'failed' : 'done',
         time: formatDetailedTime(runDetail.endedAt),
       });
@@ -269,7 +381,7 @@ export function deriveRunSteps(
     if (entry.runId !== rid) continue;
     const ev = entry.event;
     if (ev.type === 'started') {
-      steps.push({ id: `ev-${ev.sequence}`, title: 'Started run', status: 'done' });
+      steps.push({ id: `ev-${ev.sequence}`, title: startedLabel, status: 'done' });
     } else if (ev.type === 'tool_started') {
       indexByCallId.set(ev.callId, steps.length);
       steps.push({
@@ -301,10 +413,10 @@ export function deriveRunSteps(
         id: `term-${ev.sequence}`,
         title:
           ev.state === 'succeeded'
-            ? 'Replied'
+            ? repliedLabel
             : ev.state === 'cancelled'
-              ? 'Stopped'
-              : 'Ended with error',
+              ? stoppedLabel
+              : failedLabel,
         status: ev.state === 'failed' ? 'failed' : 'done',
       });
     }

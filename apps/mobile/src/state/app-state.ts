@@ -8,6 +8,8 @@
  * and completely wiped on sign-out or device revocation.
  */
 
+import type { MessageQuoteInput, MessageReference } from '@hi-harness/contracts';
+
 export interface RuntimeScope {
   readonly runtimeId: string;
   readonly accountId: string;
@@ -31,7 +33,10 @@ export interface FailedSendItem {
   readonly clientMessageId: string;
   readonly conversationId: string;
   readonly text: string;
-  readonly quoteText?: string;
+  readonly quote?: MessageQuoteInput | undefined;
+  readonly quoteText?: string | undefined;
+  readonly references?: readonly MessageReference[] | undefined;
+  readonly attachmentIds?: readonly string[] | undefined;
   readonly failedAt: string;
   readonly errorMessage: string;
 }

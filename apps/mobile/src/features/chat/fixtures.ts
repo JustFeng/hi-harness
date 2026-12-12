@@ -1,295 +1,172 @@
+import type {
+  ChatMessage,
+  ConversationArtifact,
+  RuntimeApproval,
+  RuntimeUserInputRequest,
+} from '@hi-harness/contracts';
 import type { MobileLanguage } from '../../i18n/locale';
+import type { FailedSendItem } from '../../state/app-state';
+import type { DerivedRunStep } from './chat-projection';
+import type { PendingAttachmentChip } from './Composer';
 
-export type PermissionMode = 'ask' | 'auto' | 'full';
 export type ChatDemoMode = 'default' | 'running' | 'approval';
 
-export interface RunStepItem {
-  readonly id: string;
-  readonly label: string;
-  readonly time: string;
-  readonly completed?: boolean;
-  readonly details?: readonly { readonly key: string; readonly value: string }[];
+export interface WorkbenchFixtures {
+  readonly userMessage: ChatMessage;
+  readonly assistantMessage: ChatMessage;
+  readonly sampleArtifacts: readonly ConversationArtifact[];
+  readonly failedSend: FailedSendItem;
+  readonly commandApproval: RuntimeApproval;
+  readonly fileChangeApproval: RuntimeApproval;
+  readonly oneTimeApproval: RuntimeApproval;
+  readonly userInputRequest: RuntimeUserInputRequest & { runId: string };
+  readonly runSteps: readonly DerivedRunStep[];
+  readonly sampleAttachment: PendingAttachmentChip;
 }
 
-export interface AssistantBlock {
-  readonly kind: 'heading' | 'paragraph' | 'callout';
-  readonly text?: string;
-  readonly segments?: readonly { readonly text: string; readonly bold?: boolean }[];
-  readonly time?: string;
-  readonly cadence?: string;
-  readonly note?: string;
-}
-
-export interface ChatDisplayMessage {
-  readonly id: string;
-  readonly role: 'user' | 'assistant';
-  readonly timestamp: string;
-  readonly dateLabel?: string;
-  readonly text: string;
-  readonly collapsible?: boolean;
-  readonly blocks?: readonly AssistantBlock[];
-  readonly runTitle?: string;
-  readonly runDuration?: string;
-  readonly steps?: readonly RunStepItem[];
-}
-
-export interface PendingApprovalItem {
-  readonly id: string;
-  readonly title: string;
-  readonly summary: string;
-  readonly reason: string;
-  readonly filePath: string;
-  readonly directory: string;
-}
-
-export interface DrawerChatItem {
-  readonly id: string;
-  readonly title: string;
-  readonly isFolder?: boolean;
-}
-
-export interface LocalizedChatFixtures {
-  readonly earlierMessages: readonly ChatDisplayMessage[];
-  readonly initialMessages: readonly ChatDisplayMessage[];
-  readonly runningUserMessage: ChatDisplayMessage;
-  readonly runningActivity: string;
-  readonly approvalUserMessage: ChatDisplayMessage;
-  readonly pendingApproval: PendingApprovalItem;
-  readonly goalChats: readonly DrawerChatItem[];
-  readonly sideChats: readonly DrawerChatItem[];
-  readonly referenceableChats: readonly DrawerChatItem[];
-}
-
-export const AVAILABLE_HARNESSES = ['Codex', 'Pi'] as const;
-export const MODELS_BY_HARNESS: Readonly<Record<string, readonly string[]>> = {
-  Codex: ['gpt-6.1-sol', 'gpt-6-luna'],
-  Pi: ['claude-sonnet-4.5', 'gpt-6.1-sol'],
-};
-
-export function getChatFixtures(language: MobileLanguage): LocalizedChatFixtures {
-  if (language === 'zh-CN') {
-    return {
-      earlierMessages: [
-        {
-          id: 'earlier-u1',
-          role: 'user',
-          timestamp: '14:20',
-          dateLabel: '12 月 9 日  14:20',
-          text: '日常进展留在目标中，只有重要发布时再通知我。',
-        },
-        {
-          id: 'earlier-a1',
-          role: 'assistant',
-          timestamp: '14:20',
-          text: '已记下这个偏好。后续会把普通进展留在目标内。',
-          blocks: [
-            {
-              kind: 'paragraph',
-              segments: [{ text: '已记下这个偏好。后续会把普通进展留在目标内。' }],
-            },
-          ],
-        },
-      ],
-      initialMessages: [
-        {
-          id: 'm-u1',
-          role: 'user',
-          timestamp: '16:12',
-          dateLabel: '12 月 9 日  星期三',
-          collapsible: true,
-          text: '请基于你对我的了解，结合维果茨基的「最近发展区」理论，每天为我写一篇拓展认知边界的文章。每篇最好结合不同学科的真实案例、给出循序渐进的解释，并在末尾附两个能引发深度思考的问题。',
-        },
-        {
-          id: 'm-a1',
-          role: 'assistant',
-          timestamp: '16:12',
-          runTitle: '每日认知拓展文章',
-          runDuration: '8 秒',
-          text: '每日认知拓展文章\n已经为你创建长期目标。文章会跨学科选题，借助案例、循序渐进的解释和思考题，贴近你的最近发展区。09:00 每天早上，北京时间。首篇将在 12 月 10 日送达。',
-          blocks: [
-            { kind: 'heading', text: '每日认知拓展文章' },
-            {
-              kind: 'paragraph',
-              segments: [
-                { text: '已经为你创建长期目标。文章会' },
-                { text: '跨学科选题', bold: true },
-                { text: '，借助案例、循序渐进的解释和思考题，贴近你的最近发展区。' },
-              ],
-            },
-            {
-              kind: 'callout',
-              time: '09:00',
-              cadence: '每天早上，北京时间',
-              note: '首篇将在 12 月 10 日送达。',
-            },
-            {
-              kind: 'paragraph',
-              segments: [{ text: '我会根据你之后的反馈，调整难度与方向。' }],
-            },
-          ],
-          steps: [
-            { id: 's1', label: '收到消息', time: '16:11:56' },
-            {
-              id: 's2',
-              label: '创建长期目标',
-              time: '16:11:58',
-              details: [
-                { key: '目标名称', value: '每日认知拓展文章' },
-                { key: '结果', value: '已创建长期目标并关联每日触发规则。' },
-              ],
-            },
-            { id: 's3', label: '设置下次触发日程', time: '16:12:01' },
-            { id: 's4', label: '已回复', time: '16:12:04', completed: true },
-          ],
-        },
-      ],
-      runningUserMessage: {
-        id: 'm-run-u1',
-        role: 'user',
-        timestamp: '16:18',
-        text: '发布清单里还缺哪些项？',
-      },
-      runningActivity: '正在读取发布清单',
-      approvalUserMessage: {
-        id: 'm-app-u1',
-        role: 'user',
-        timestamp: '16:18',
-        text: '在发布清单里补充安装包校验和检查步骤。',
-      },
-      pendingApproval: {
-        id: 'apr-1',
-        title: '允许修改这些文件吗？',
-        summary: 'release/checklist.md',
-        reason: '在发布清单末尾增加安装包校验和验证步骤。',
-        filePath: 'release/checklist.md',
-        directory: '~/Projects/hi-harness',
-      },
-      goalChats: [
-        { id: 'g1', title: '每日认知拓展文章' },
-        { id: 'g2', title: 'Friday release' },
-        { id: 'g3', title: '周四团队周报' },
-      ],
-      sideChats: [
-        { id: 'sc1', title: '周五的试用安排' },
-        { id: 'sc2', title: '客户月报的两张新图' },
-        { id: 'sc3', title: '发布准备', isFolder: true },
-      ],
-      referenceableChats: [
-        { id: 'sc1', title: '周五的试用安排' },
-        { id: 'sc2', title: '客户月报的两张新图' },
-      ],
-    };
-  }
+export function getChatFixtures(language: MobileLanguage): WorkbenchFixtures {
+  const isZh = language === 'zh-CN';
+  const now = '2026-12-12T08:12:00.000Z';
 
   return {
-    earlierMessages: [
-      {
-        id: 'earlier-u1',
-        role: 'user',
-        timestamp: '14:20',
-        dateLabel: 'Dec 9 at 14:20',
-        text: 'Keep routine updates in the goal. Only notify me about major releases.',
-      },
-      {
-        id: 'earlier-a1',
-        role: 'assistant',
-        timestamp: '14:20',
-        text: "Got it. I'll keep routine updates in the goal.",
-        blocks: [
-          {
-            kind: 'paragraph',
-            segments: [{ text: "Got it. I'll keep routine updates in the goal." }],
-          },
-        ],
-      },
-    ],
-    initialMessages: [
-      {
-        id: 'm-u1',
-        role: 'user',
-        timestamp: '16:12',
-        dateLabel: 'Wednesday, Dec 9',
-        collapsible: true,
-        text: "Use Vygotsky's zone of proximal development to write me a daily essay that stretches what I know. Connect different fields with concrete examples, build step by step, and finish with two questions that push my thinking further.",
-      },
-      {
-        id: 'm-a1',
-        role: 'assistant',
-        timestamp: '16:12',
-        runTitle: 'A daily essay',
-        runDuration: '8 sec',
-        text: "A daily essay\nI've set up a long-term goal. Each essay will connect different fields, using examples and questions to build on what you know. 09:00 Every day, Beijing time. Your first essay arrives on Dec 10.",
-        blocks: [
-          { kind: 'heading', text: 'A daily essay' },
-          {
-            kind: 'paragraph',
-            segments: [
-              { text: "I've set up a long-term goal. Each essay will " },
-              { text: 'connect different fields', bold: true },
-              { text: ', using examples and questions to build on what you know.' },
-            ],
-          },
-          {
-            kind: 'callout',
-            time: '09:00',
-            cadence: 'Every day, Beijing time',
-            note: 'Your first essay arrives on Dec 10.',
-          },
-          {
-            kind: 'paragraph',
-            segments: [{ text: "I'll adjust the topics and difficulty as you go." }],
-          },
-        ],
-        steps: [
-          { id: 's1', label: 'Received message', time: '16:11:56' },
-          {
-            id: 's2',
-            label: 'Created goal',
-            time: '16:11:58',
-            details: [
-              { key: 'Goal name', value: 'A daily essay' },
-              { key: 'Result', value: 'Created a long-term goal.' },
-            ],
-          },
-          { id: 's3', label: 'Scheduled next run', time: '16:12:01' },
-          { id: 's4', label: 'Replied', time: '16:12:04', completed: true },
-        ],
-      },
-    ],
-    runningUserMessage: {
-      id: 'm-run-u1',
+    userMessage: {
+      id: 'wb-msg-user-1',
       role: 'user',
-      timestamp: '16:18',
-      text: "What's still missing from the release checklist?",
+      text: isZh
+        ? '帮我整理下周产品发版清单，并检查移动端安全直连的验收项，生成一份可直接分享的 Markdown 报告。顺便把需要我确认的高风险操作单独列出来，方便我在手机上快速核对和审批。'
+        : 'Prepare next week’s release checklist, verify mobile direct-access acceptance items, and generate a shareable Markdown report. Call out any high-risk operations separately so I can review and approve them from my phone.',
+      createdAt: now,
     },
-    runningActivity: 'Reading the release checklist',
-    approvalUserMessage: {
-      id: 'm-app-u1',
-      role: 'user',
-      timestamp: '16:18',
-      text: 'Add the installer checksum check to the release checklist.',
+    assistantMessage: {
+      id: 'wb-msg-assistant-1',
+      role: 'assistant',
+      runId: 'wb-run-1',
+      text: isZh
+        ? '### 本周发版与验收摘要\n\n已完成核对，关键结果如下：\n\n- **安全直连**：TLS 公钥指纹校验、设备授权与独立撤销均已通过。\n- **移动端核心**：主聊、旁聊、目标、通知与附件流转正常。\n\n```bash\npnpm check && pnpm mobile:check\n```'
+        : '### Release & Verification Summary\n\nChecklist completed with two highlights:\n\n- **Direct secure access**: Pinned TLS, device grants, and revocation passed.\n- **Mobile core**: Main chat, side chats, work, notifications, and attachments verified.\n\n```bash\npnpm check && pnpm mobile:check\n```',
+      createdAt: now,
     },
-    pendingApproval: {
-      id: 'apr-1',
-      title: 'Allow these file changes?',
-      summary: 'release/checklist.md',
-      reason: 'Add a final step to verify installer checksums before release.',
-      filePath: 'release/checklist.md',
-      directory: '~/Projects/hi-harness',
+    sampleArtifacts: [
+      {
+        id: 'wb-art-1',
+        runId: 'wb-run-1',
+        type: 'doc',
+        title: isZh ? '发版核对报告.md' : 'release-checklist.md',
+        summary: isZh ? '包含双端验证结论与遗留项' : 'Includes iOS/Android verification results',
+        createdAt: now,
+      },
+    ],
+    failedSend: {
+      clientMessageId: 'wb-failed-1',
+      conversationId: 'main',
+      text: isZh ? '把这份报告同步给桌面端' : 'Sync this report back to desktop',
+      attachmentIds: ['00000000-0000-4000-8000-000000000001'],
+      quoteText: isZh ? '本周发版与验收摘要' : 'Release & Verification Summary',
+      failedAt: now,
+      errorMessage: isZh ? '网络连接已断开' : 'Network unavailable',
     },
-    goalChats: [
-      { id: 'g1', title: 'A daily essay' },
-      { id: 'g2', title: 'Friday release' },
-      { id: 'g3', title: 'Thursday team update' },
+    commandApproval: {
+      id: 'wb-appr-cmd',
+      kind: 'command',
+      source: 'native',
+      scope: 'session',
+      continuation: 'same-run',
+      details: {
+        command: 'pnpm --filter @hi-harness/mobile test:unit',
+        cwd: 'workspace',
+        reason: isZh
+          ? '运行移动端单元测试以核对修复结果'
+          : 'Run mobile unit tests to verify the fix',
+      },
+    },
+    fileChangeApproval: {
+      id: 'wb-appr-file',
+      kind: 'file-change',
+      source: 'native',
+      scope: 'session',
+      continuation: 'same-run',
+      details: {
+        files: ['reports/release-checklist.md', 'docs/changelog.md'],
+        cwd: 'workspace',
+        reason: isZh
+          ? '写入本轮生成的发版核对报告'
+          : 'Write the generated release checklist report',
+      },
+    },
+    oneTimeApproval: {
+      id: 'wb-appr-once',
+      kind: 'resource',
+      source: 'tool',
+      scope: 'run',
+      continuation: 'same-run',
+      details: {
+        url: 'https://status.example.com/health',
+        reason: isZh
+          ? '检查外部服务状态（仅单次授权）'
+          : 'Check external service status (one-time only)',
+      },
+    },
+    userInputRequest: {
+      id: 'wb-ui-req-1',
+      callId: 'wb-call-1',
+      runId: 'wb-run-2',
+      questions: [
+        {
+          id: 'target-env',
+          header: isZh ? '部署目标' : 'Target environment',
+          question: isZh
+            ? '这份清单面向哪个发布渠道？'
+            : 'Which release track is this checklist for?',
+          options: [
+            {
+              label: isZh ? '内部灰度' : 'Internal beta',
+              description: isZh ? '仅团队成员可见' : 'Visible to team members only',
+            },
+            {
+              label: isZh ? '公开发布' : 'Public release',
+              description: isZh
+                ? '面向所有桌面与移动端用户'
+                : 'Ships to all desktop & mobile users',
+            },
+          ],
+        },
+      ],
+    },
+    runSteps: [
+      {
+        id: 'wb-step-1',
+        title: isZh ? '开始执行' : 'Started run',
+        status: 'done',
+        time: '16:10:02',
+      },
+      {
+        id: 'wb-step-2',
+        title: 'workspace_read',
+        status: 'done',
+        time: '16:10:04',
+        detail: '{"path": "reports/release-checklist.md"}',
+        output: 'Read 1,420 bytes from reports/release-checklist.md',
+      },
+      {
+        id: 'wb-step-3',
+        title: 'present_artifacts',
+        status: 'done',
+        time: '16:10:07',
+        detail: '{"title": "release-checklist.md", "type": "doc"}',
+        output: '{"status": "saved"}',
+      },
+      {
+        id: 'wb-step-4',
+        title: isZh ? '执行出错（示例）' : 'Tool failed (sample)',
+        status: 'failed',
+        time: '16:10:09',
+        output: 'Exit code 1: sample error output for timeline inspection',
+      },
     ],
-    sideChats: [
-      { id: 'sc1', title: "Friday's trial" },
-      { id: 'sc2', title: 'Two new charts for the client' },
-      { id: 'sc3', title: 'Release prep', isFolder: true },
-    ],
-    referenceableChats: [
-      { id: 'sc1', title: "Friday's trial" },
-      { id: 'sc2', title: 'Two new charts for the client' },
-    ],
+    sampleAttachment: {
+      attachmentId: '00000000-0000-4000-8000-000000000002',
+      name: isZh ? '验收截图.png' : 'verification.png',
+      kind: 'image',
+    },
   };
 }

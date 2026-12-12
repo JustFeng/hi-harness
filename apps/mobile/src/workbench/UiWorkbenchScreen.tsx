@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { RuntimePermission } from '@hi-harness/contracts';
 import { useLocale } from '../i18n/locale';
 import { useTheme } from '../theme/theme';
 import {
@@ -9,22 +9,40 @@ import {
   Button,
   DateSeparator,
   Divider,
+  EmptyState,
+  ErrorState,
   HaiAvatar,
   IconButton,
   InitialAvatar,
   ListRow,
+  LoadingState,
+  Screen,
   SearchField,
   SectionHeader,
   StatusLabel,
+  TextField,
+  UnderlineTabs,
 } from '../ui';
-import { ApprovalCard } from '../features/chat/ApprovalCard';
-import { Composer } from '../features/chat/Composer';
+import { ApprovalCard, UserInputCard } from '../features/chat/ApprovalCard';
+import { Composer, type PendingAttachmentChip } from '../features/chat/Composer';
 import { getChatFixtures, type ChatDemoMode } from '../features/chat/fixtures';
-import { AssistantMessage, UserMessageBubble } from '../features/chat/MessageItem';
+import {
+  AssistantMessage,
+  FailedSendBubble,
+  StreamingAssistantBlock,
+  UserMessageBubble,
+} from '../features/chat/MessageItem';
+import { PermissionPickerSheet } from '../features/chat/PermissionPickerSheet';
+import { RunStepsBottomSheet } from '../features/chat/RunStepsTimeline';
+
+type WorkbenchComposerPreset = 'idle' | 'running-text' | 'running-attachment' | 'offline';
+type WorkbenchTab = 'all' | 'unread';
 
 /**
- * Built-in development catalog for inspecting all extracted @hi-harness/mobile UI primitives
- * and chat domain components across Light/Dark and EN/ZH states.
+ * Built-in development UI Workbench (DEV-only, unreachable in Release builds).
+ *
+ * Directly imports and renders the EXACT SAME production UI primitives and chat domain components
+ * used by LiveChatScreen—differing ONLY in local fixture data and callback logging (UI-01, UI-09).
  */
 export function UiWorkbenchScreen({
   demoMode,
@@ -37,42 +55,54 @@ export function UiWorkbenchScreen({
 }) {
   const { theme, mode, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
-  const insets = useSafeAreaInsets();
   const fixtures = useMemo(() => getChatFixtures(language), [language]);
 
   const [searchValue, setSearchValue] = useState('');
+  const [textFieldValue, setTextFieldValue] = useState('');
+  const [sampleTab, setSampleTab] = useState<WorkbenchTab>('all');
   const [composerValue, setComposerValue] = useState('');
+  const [composerPreset, setComposerPreset] = useState<WorkbenchComposerPreset>('idle');
+  const [permission, setPermission] = useState<RuntimePermission>('auto');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [permissionOpen, setPermissionOpen] = useState(false);
+  const [actionLog, setActionLog] = useState<string[]>([]);
+
+  const recordAction = (entry: string) => {
+    setActionLog((prev) => [entry, ...prev].slice(0, 6));
+  };
+
+  const composerIsRunning =
+    composerPreset === 'running-text' || composerPreset === 'running-attachment';
+  const composerAttachments: readonly PendingAttachmentChip[] =
+    composerPreset === 'running-attachment' ? [fixtures.sampleAttachment] : [];
 
   return (
-    <View
-      style={[
-        styles.root,
-        {
-          backgroundColor: theme.colors.canvas,
-          paddingTop: insets.top,
-        },
-      ]}
+    <Screen
+      edges={['top', 'bottom']}
+      keyboardAvoiding
+      header={
+        <AppBar
+          title={t('workbench.title')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              accessibilityLabel={t('common.back')}
+              onPress={onBackToChat}
+            />
+          }
+        />
+      }
     >
-      <AppBar
-        title={t('workbench.title')}
-        left={
-          <IconButton
-            icon="chevron-left"
-            accessibilityLabel="Back to chat"
-            onPress={onBackToChat}
-          />
-        }
-      />
-
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom, 24) + 12 },
+          { paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.xxl },
         ]}
+        keyboardShouldPersistTaps="handled"
       >
         <SectionHeader label={t('workbench.theme')} />
-        <View style={styles.pillRow}>
+        <View style={[styles.pillRow, { gap: theme.spacing.xs }]}>
           <Button
             label={t('workbench.light')}
             size="pill-sm"
@@ -99,6 +129,31 @@ export function UiWorkbenchScreen({
           />
         </View>
 
+        <SectionHeader label={t('workbench.callbackLog')} />
+        <View
+          style={[
+            styles.logBox,
+            {
+              backgroundColor: theme.colors.surfaceSubtle,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radius.md,
+              padding: theme.spacing.sm,
+            },
+          ]}
+        >
+          {actionLog.length === 0 ? (
+            <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
+              {t('workbench.noActionsYet')}
+            </Text>
+          ) : (
+            actionLog.map((line, idx) => (
+              <Text key={idx} style={[theme.typography.mono, { color: theme.colors.inkStrong }]}>
+                {`• ${line}`}
+              </Text>
+            ))
+          )}
+        </View>
+
         <SectionHeader label={t('workbench.demoStates')} />
         <View style={styles.column}>
           <ListRow
@@ -107,7 +162,7 @@ export function UiWorkbenchScreen({
             showDivider
             onPress={() => {
               onChangeDemoMode('default');
-              onBackToChat();
+              recordAction('demoMode -> default');
             }}
           />
           <ListRow
@@ -116,7 +171,7 @@ export function UiWorkbenchScreen({
             showDivider
             onPress={() => {
               onChangeDemoMode('running');
-              onBackToChat();
+              recordAction('demoMode -> running');
             }}
           />
           <ListRow
@@ -124,7 +179,7 @@ export function UiWorkbenchScreen({
             selected={demoMode === 'approval'}
             onPress={() => {
               onChangeDemoMode('approval');
-              onBackToChat();
+              recordAction('demoMode -> approval');
             }}
           />
         </View>
@@ -132,19 +187,51 @@ export function UiWorkbenchScreen({
         <Divider />
 
         <SectionHeader label={t('workbench.primitives')} />
-        <View style={styles.pillRow}>
-          <Button label="Primary" variant="primary" size="pill-sm" onPress={() => undefined} />
-          <Button label="Outline" variant="outline" size="pill-sm" onPress={() => undefined} />
-          <Button label="Secondary" variant="secondary" size="pill-sm" onPress={() => undefined} />
-          <Button label="Danger" variant="destructive" size="pill-sm" onPress={() => undefined} />
+        <View style={[styles.pillRow, { gap: theme.spacing.xs }]}>
+          <Button
+            label="Primary"
+            variant="primary"
+            size="pill-sm"
+            onPress={() => recordAction('Button: primary')}
+          />
+          <Button
+            label="Outline"
+            variant="outline"
+            size="pill-sm"
+            onPress={() => recordAction('Button: outline')}
+          />
+          <Button
+            label="Secondary"
+            variant="secondary"
+            size="pill-sm"
+            onPress={() => recordAction('Button: secondary')}
+          />
+          <Button
+            label="Danger"
+            variant="destructive"
+            size="pill-sm"
+            onPress={() => recordAction('Button: destructive')}
+          />
         </View>
 
-        <View style={styles.block}>
+        <View style={[styles.block, { gap: theme.spacing.xs }]}>
           <Button
             label={t('workbench.openSheet')}
             variant="outline"
             fullWidth
             onPress={() => setSheetOpen(true)}
+          />
+          <Button
+            label={t('workbench.openRunSteps')}
+            variant="outline"
+            fullWidth
+            onPress={() => setStepsOpen(true)}
+          />
+          <Button
+            label={t('workbench.openPermission')}
+            variant="outline"
+            fullWidth
+            onPress={() => setPermissionOpen(true)}
           />
         </View>
 
@@ -153,6 +240,29 @@ export function UiWorkbenchScreen({
             value={searchValue}
             onChangeText={setSearchValue}
             placeholder={t('chat.sheet.searchChats')}
+          />
+        </View>
+
+        <View style={styles.block}>
+          <TextField
+            label={t('chat.sidechat.nameLabel')}
+            value={textFieldValue}
+            onChangeText={setTextFieldValue}
+            placeholder={t('chat.messagePlaceholder')}
+          />
+        </View>
+
+        <View style={styles.edgeToEdge}>
+          <UnderlineTabs
+            tabs={[
+              { id: 'all', label: t('notifications.all') },
+              { id: 'unread', label: t('notifications.unread') },
+            ]}
+            value={sampleTab}
+            onChange={(next) => {
+              setSampleTab(next);
+              recordAction(`UnderlineTabs -> ${next}`);
+            }}
           />
         </View>
 
@@ -171,45 +281,164 @@ export function UiWorkbenchScreen({
           </Text>
         </View>
 
-        <ListRow icon="chat" title={t('nav.mainChat')} active compact onPress={() => undefined} />
-        <ListRow
-          icon="model"
-          title={t('chat.sheet.model')}
-          subtitle="gpt-6.1-sol"
-          showChevron
-          showDivider
-          onPress={() => undefined}
-        />
-        <ListRow
-          icon="bell"
-          title={t('nav.notifications')}
-          trailingText="2"
-          showChevron
-          onPress={() => undefined}
-        />
+        <SectionHeader label={t('workbench.stateViews')} />
+        <View
+          style={[
+            styles.statePreviewCard,
+            {
+              backgroundColor: theme.colors.surfaceSubtle,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radius.md,
+            },
+          ]}
+        >
+          <LoadingState label={t('common.loading')} />
+          <Divider />
+          <EmptyState icon="bell" title={t('notifications.empty')} />
+          <Divider />
+          <ErrorState
+            message={t('connect.failedGeneric')}
+            onRetry={() => recordAction('ErrorState: retry')}
+          />
+        </View>
 
-        <DateSeparator label={fixtures.initialMessages[0]!.dateLabel ?? 'Wednesday, Dec 9'} />
+        <DateSeparator label="2026-12-12" />
 
         <SectionHeader label={t('workbench.domain')} />
-        <UserMessageBubble message={fixtures.initialMessages[0]!} />
-        <AssistantMessage message={fixtures.initialMessages[1]!} />
+        <UserMessageBubble
+          message={fixtures.userMessage}
+          onLongPress={() => recordAction('UserMessageBubble: longPress')}
+        />
+        <AssistantMessage
+          message={fixtures.assistantMessage}
+          assistantName={t('assistantName')}
+          artifacts={fixtures.sampleArtifacts}
+          onOpenArtifact={(art) => recordAction(`Artifact: ${art.title}`)}
+          onViewSteps={() => {
+            recordAction('AssistantMessage: viewSteps');
+            setStepsOpen(true);
+          }}
+          onCopy={() => recordAction('AssistantMessage: copy')}
+        />
+        <FailedSendBubble
+          item={fixtures.failedSend}
+          onRetry={() => recordAction(`FailedSend: retry(${fixtures.failedSend.clientMessageId})`)}
+          onDismiss={() =>
+            recordAction(`FailedSend: dismiss(${fixtures.failedSend.clientMessageId})`)
+          }
+        />
+
+        {demoMode === 'running' ? (
+          <StreamingAssistantBlock
+            assistantName={t('assistantName')}
+            status="running"
+            streamingText={
+              language === 'zh-CN'
+                ? '正在核对最新构建日志与双端测试结果…'
+                : 'Checking latest build logs and cross-platform test output…'
+            }
+            onViewSteps={() => setStepsOpen(true)}
+          />
+        ) : null}
+
+        {demoMode === 'approval' ? (
+          <StreamingAssistantBlock
+            assistantName={t('assistantName')}
+            status="awaiting_approval"
+            pendingApprovals={[
+              fixtures.commandApproval,
+              fixtures.fileChangeApproval,
+              fixtures.oneTimeApproval,
+            ]}
+            onApprovalDecision={(id, decision) => recordAction(`Approval(${id}) -> ${decision}`)}
+            userInputRequests={[fixtures.userInputRequest]}
+            onSubmitUserInput={(_runId, reqId, answers) =>
+              recordAction(`UserInput(${reqId}) -> ${JSON.stringify(answers)}`)
+            }
+            onViewSteps={() => setStepsOpen(true)}
+          />
+        ) : (
+          <>
+            <ApprovalCard
+              approval={fixtures.commandApproval}
+              onDecision={(decision) => recordAction(`Approval(command) -> ${decision}`)}
+            />
+            <ApprovalCard
+              approval={fixtures.oneTimeApproval}
+              onDecision={(decision) => recordAction(`Approval(one-time) -> ${decision}`)}
+            />
+            <UserInputCard
+              request={fixtures.userInputRequest}
+              onSubmit={(answers) => recordAction(`UserInput -> ${JSON.stringify(answers)}`)}
+            />
+          </>
+        )}
+
+        <SectionHeader label={t('workbench.composerState')} />
+        <View style={[styles.pillRow, { gap: theme.spacing.xs, marginBottom: theme.spacing.sm }]}>
+          {(
+            [
+              ['idle', t('workbench.stateIdle')],
+              ['running-text', t('workbench.stateRunningText')],
+              ['running-attachment', t('workbench.stateRunningAttachment')],
+              ['offline', t('workbench.stateOffline')],
+            ] as const
+          ).map(([id, label]) => (
+            <Button
+              key={id}
+              label={label}
+              size="pill-sm"
+              variant={composerPreset === id ? 'primary' : 'outline'}
+              onPress={() => {
+                setComposerPreset(id);
+                if (id === 'running-text' && !composerValue) {
+                  setComposerValue(language === 'zh-CN' ? '补充检查 Android' : 'Check Android too');
+                }
+                if (id === 'running-attachment') {
+                  setComposerValue('');
+                }
+                recordAction(`Composer preset -> ${id}`);
+              }}
+            />
+          ))}
+        </View>
 
         <View style={styles.edgeToEdge}>
-          <ApprovalCard
-            approval={fixtures.pendingApproval}
-            onDetails={() => setSheetOpen(true)}
-            onDeny={() => undefined}
-            onApproveOnce={() => undefined}
-          />
           <Composer
             value={composerValue}
             onChangeText={setComposerValue}
-            onSend={() => setComposerValue('')}
-            onOpenAdd={() => setSheetOpen(true)}
-            onOpenModel={() => setSheetOpen(true)}
-            onOpenPermission={() => setSheetOpen(true)}
-            modelLabel="gpt-6.1-sol"
-            permission="auto"
+            isRunning={composerIsRunning}
+            isOffline={composerPreset === 'offline'}
+            pendingAttachments={composerAttachments}
+            onRemovePendingAttachment={() => {
+              setComposerPreset('idle');
+              recordAction('Composer: removeAttachment');
+            }}
+            modelLabel="gpt-5.4"
+            permission={permission}
+            onOpenAdd={() => {
+              recordAction('Composer: openAdd');
+              setSheetOpen(true);
+            }}
+            onOpenModel={() => {
+              recordAction('Composer: openModel');
+              setSheetOpen(true);
+            }}
+            onOpenPermission={() => {
+              recordAction('Composer: openPermission');
+              setPermissionOpen(true);
+            }}
+            onSend={() => {
+              recordAction(`Composer: onSend("${composerValue}")`);
+              setComposerValue('');
+            }}
+            onSteer={() => {
+              recordAction(`Composer: onSteer("${composerValue}")`);
+              setComposerValue('');
+            }}
+            onStop={() => {
+              recordAction('Composer: onStop');
+            }}
           />
         </View>
       </ScrollView>
@@ -220,48 +449,75 @@ export function UiWorkbenchScreen({
         onClose={() => setSheetOpen(false)}
       >
         <Text
-          style={[theme.typography.body, { color: theme.colors.inkSecondary, marginBottom: 16 }]}
+          style={[
+            theme.typography.body,
+            { color: theme.colors.inkSecondary, marginBottom: theme.spacing.md },
+          ]}
         >
           {t('workbench.sheetSampleBody')}
         </Text>
-        <Button label="OK" fullWidth onPress={() => setSheetOpen(false)} />
+        <Button label={t('common.done')} fullWidth onPress={() => setSheetOpen(false)} />
       </AppBottomSheet>
-    </View>
+
+      <RunStepsBottomSheet
+        visible={stepsOpen}
+        heading={t('nav.mainChat')}
+        steps={fixtures.runSteps}
+        onClose={() => setStepsOpen(false)}
+      />
+
+      <PermissionPickerSheet
+        visible={permissionOpen}
+        activePermission={permission}
+        harnessLabel="codex"
+        scopeHint={t('chat.permission.scopeMain')}
+        onSelect={(next) => {
+          setPermission(next);
+          setPermissionOpen(false);
+          recordAction(`PermissionPicker -> ${next}`);
+        }}
+        onClose={() => setPermissionOpen(false)}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
   content: {
-    paddingHorizontal: 18,
     paddingTop: 6,
   },
   pillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginVertical: 8,
   },
   column: {
-    marginBottom: 12,
+    marginHorizontal: -18,
   },
   block: {
-    marginVertical: 8,
+    marginTop: 12,
+  },
+  logBox: {
+    borderWidth: StyleSheet.hairlineWidth,
+    gap: 4,
   },
   statusGrid: {
-    gap: 10,
-    marginVertical: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+    marginTop: 14,
   },
   avatarRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginVertical: 12,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  statePreviewCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
   edgeToEdge: {
     marginHorizontal: -18,
-    marginTop: 4,
   },
 });
