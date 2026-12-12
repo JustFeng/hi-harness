@@ -29,9 +29,13 @@ import { WorkScreen, type WorkTab } from './features/work/WorkScreen';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
-import { readPreference, writePreference } from './storage/profiles';
+import { deletePreference, readPreference, writePreference } from './storage/profiles';
+import { hashPairUrl } from './state/app-state';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
+
+const LEGACY_PAIR_URL_PREF_KEY = 'last_initial_pair_url';
+const HASHED_PAIR_URL_PREF_KEY = 'last_initial_pair_hash';
 
 export interface MobileAppProps {
   readonly initialLanguage?: MobileLanguage;
@@ -83,6 +87,7 @@ function AuthenticatedWorkspace({
   onOpenAddRuntime(): void;
 }) {
   const { session } = useConnection();
+  const { t } = useLocale();
   const {
     target,
     profiles: harnessProfiles,
@@ -98,7 +103,7 @@ function AuthenticatedWorkspace({
   } = useChatCoordinator();
 
   const [route, setRoute] = useState<ActiveRoute>(
-    initialScreen === 'workbench' ? { kind: 'workbench' } : { kind: 'main-chat' },
+    __DEV__ && initialScreen === 'workbench' ? { kind: 'workbench' } : { kind: 'main-chat' },
   );
   const [drawerOpen, setDrawerOpen] = useState(initialDrawerOpen);
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
@@ -108,14 +113,22 @@ function AuthenticatedWorkspace({
   // Pending chat attachments uploaded via Generic Runtime Attachment API
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentChip[]>([]);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Clear pending attachments when switching active scope/runtime
+  // Clear pending attachments and upload errors when switching active scope or target conversation
+  const targetKey =
+    target.kind === 'main'
+      ? 'main'
+      : target.kind === 'goal'
+        ? `goal:${target.goalId}`
+        : target.conversationId;
   useEffect(() => {
     setPendingAttachments([]);
-  }, [session?.epoch, session?.agentId]);
+    setUploadError(null);
+  }, [session?.epoch, session?.agentId, targetKey]);
 
   useEffect(() => {
-    if (!devRouteRequest) return;
+    if (!devRouteRequest || !__DEV__) return;
     if (devRouteRequest === 'main-chat') setRoute({ kind: 'main-chat' });
     else if (devRouteRequest === 'work') setRoute({ kind: 'work', tab: 'goals' });
     else if (devRouteRequest === 'work-tasks') setRoute({ kind: 'work', tab: 'tasks' });
@@ -136,8 +149,17 @@ function AuthenticatedWorkspace({
   const uploadLocalUri = useCallback(
     async (fileUri: string, filename: string, fileSize?: number | null) => {
       if (!session) return;
-      if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) return;
-      if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) return;
+      setUploadError(null);
+      if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) {
+        setUploadError(
+          t('chat.attachmentLimitReached', { count: String(CHAT_ATTACHMENT_MAX_PER_MESSAGE) }),
+        );
+        return;
+      }
+      if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) {
+        setUploadError(t('chat.attachmentTooLarge'));
+        return;
+      }
       setUploadingAttachment(true);
       try {
         const res = await session.transport.uploadFile(chatAttachmentUploadPath(filename), fileUri);
@@ -151,19 +173,27 @@ function AuthenticatedWorkspace({
               kind: uploaded.kind,
             },
           ]);
+        } else {
+          setUploadError(t('chat.attachmentFailed'));
         }
-      } catch {
-        // Upload errors are surfaced cleanly by UI/retry
+      } catch (error) {
+        setUploadError(
+          error instanceof Error && error.message ? error.message : t('chat.attachmentFailed'),
+        );
       } finally {
         setUploadingAttachment(false);
       }
     },
-    [pendingAttachments.length, session],
+    [pendingAttachments.length, session, t],
   );
 
   const handlePickPhoto = useCallback(async () => {
+    setUploadError(null);
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) return;
+    if (!permission.granted) {
+      setUploadError(t('chat.attachmentPermissionDenied'));
+      return;
+    }
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.9,
@@ -172,9 +202,10 @@ function AuthenticatedWorkspace({
     const asset = picked.assets[0]!;
     const name = asset.fileName || `photo-${Date.now()}.jpg`;
     await uploadLocalUri(asset.uri, name, asset.fileSize);
-  }, [uploadLocalUri]);
+  }, [t, uploadLocalUri]);
 
   const handlePickFile = useCallback(async () => {
+    setUploadError(null);
     const picked = await DocumentPicker.getDocumentAsync({
       copyToCacheDirectory: true,
       multiple: false,
@@ -202,7 +233,7 @@ function AuthenticatedWorkspace({
       setRoute({ kind: 'settings', subview: 'root' });
       return;
     }
-    if (destination === 'workbench') {
+    if (destination === 'workbench' && __DEV__) {
       setRoute({ kind: 'workbench' });
       return;
     }
@@ -226,7 +257,7 @@ function AuthenticatedWorkspace({
 
   return (
     <View style={styles.root}>
-      {route.kind === 'workbench' ? (
+      {__DEV__ && route.kind === 'workbench' ? (
         <UiWorkbenchScreen
           demoMode={demoMode}
           onChangeDemoMode={setDemoMode}
@@ -295,10 +326,16 @@ function AuthenticatedWorkspace({
           onPickPhoto={() => void handlePickPhoto()}
           onPickFile={() => void handlePickFile()}
           pendingAttachments={pendingAttachments}
-          onRemovePendingAttachment={(id) =>
-            setPendingAttachments((prev) => prev.filter((item) => item.attachmentId !== id))
-          }
+          onRemovePendingAttachment={(id) => {
+            setPendingAttachments((prev) => prev.filter((item) => item.attachmentId !== id));
+            setUploadError(null);
+          }}
+          onClearPendingAttachments={() => {
+            setPendingAttachments([]);
+            setUploadError(null);
+          }}
           uploadingAttachment={uploadingAttachment}
+          uploadError={uploadError}
         />
       )}
 
@@ -364,34 +401,38 @@ function MobileShell({
   const { setLanguage } = useLocale();
   const { phase, session, isOfflineBrowsing, pairWithUri } = useConnection();
 
-  const [workbenchFromAuth, setWorkbenchFromAuth] = useState(initialScreen === 'workbench');
+  const [workbenchFromAuth, setWorkbenchFromAuth] = useState(
+    __DEV__ && initialScreen === 'workbench',
+  );
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
   const [addingRuntime, setAddingRuntime] = useState(false);
   const [devRouteRequest, setDevRouteRequest] = useState<string | null>(null);
 
   useEffect(() => {
+    // Clean up any legacy plaintext pairing deep-link preference from earlier builds (B11)
+    deletePreference(LEGACY_PAIR_URL_PREF_KEY);
+
+    const recordAndPairIfFresh = (pairUri: string, isInitialLaunch: boolean) => {
+      const digest = hashPairUrl(pairUri);
+      if (isInitialLaunch && readPreference(HASHED_PAIR_URL_PREF_KEY) === digest) {
+        return;
+      }
+      writePreference(HASHED_PAIR_URL_PREF_KEY, digest);
+      setAddingRuntime(false);
+      setWorkbenchFromAuth(false);
+      void pairWithUri(pairUri);
+    };
+
     const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
       if (url.startsWith('hhpair://')) {
-        if (isInitialLaunch && readPreference('last_initial_pair_url') === url) {
-          return;
-        }
-        writePreference('last_initial_pair_url', url);
-        setAddingRuntime(false);
-        setWorkbenchFromAuth(false);
-        void pairWithUri(url);
+        recordAndPairIfFresh(url, isInitialLaunch);
         return;
       }
       if (!__DEV__) return;
       const params = parseQueryParams(url);
       if (params.pair) {
-        if (isInitialLaunch && readPreference('last_initial_pair_url') === params.pair) {
-          return;
-        }
-        writePreference('last_initial_pair_url', params.pair);
-        setAddingRuntime(false);
-        setWorkbenchFromAuth(false);
-        void pairWithUri(params.pair);
+        recordAndPairIfFresh(params.pair, isInitialLaunch);
         return;
       }
       if (params.lang === 'en' || params.lang === 'zh-CN') setLanguage(params.lang);
@@ -423,7 +464,7 @@ function MobileShell({
 
   const isAuthenticatedShell = (phase === 'connected' && session !== null) || isOfflineBrowsing;
 
-  if (workbenchFromAuth && !isAuthenticatedShell) {
+  if (__DEV__ && workbenchFromAuth && !isAuthenticatedShell) {
     return (
       <View style={styles.root}>
         <StatusBar
@@ -461,7 +502,7 @@ function MobileShell({
       ) : (
         <ConnectionFlowScreen
           onCancelAdding={addingRuntime ? () => setAddingRuntime(false) : undefined}
-          onOpenWorkbench={() => setWorkbenchFromAuth(true)}
+          onOpenWorkbench={__DEV__ ? () => setWorkbenchFromAuth(true) : undefined}
         />
       )}
     </View>

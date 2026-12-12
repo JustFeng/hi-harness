@@ -212,6 +212,15 @@ export function writePreference(key: string, value: string): void {
   }
 }
 
+export function deletePreference(key: string): void {
+  try {
+    const db = getMobileDatabase();
+    db.runSync('DELETE FROM app_preferences WHERE pref_key = ?', [key]);
+  } catch {
+    // Non-fatal preference cleanup
+  }
+}
+
 export function clearScopedStorageForAccount(runtimeId: string, accountId: string): void {
   try {
     const db = getMobileDatabase();

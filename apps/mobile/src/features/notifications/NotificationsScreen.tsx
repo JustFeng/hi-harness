@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AttentionItem, AttentionSnapshot } from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
-import { AppBar, Button, Divider, IconButton, ListRow, MobileIcon, SectionHeader } from '../../ui';
+import {
+  AppBar,
+  Button,
+  Divider,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+  UnderlineTabs,
+} from '../../ui';
 
 function formatNotifTime(iso: string, isZh: boolean): string {
   const date = new Date(iso);
@@ -55,12 +58,15 @@ export function NotificationsScreen({
   const { language, t } = useLocale();
   const isZh = language === 'zh-CN';
   const { session } = useConnection();
-  const { refreshWorkspaceLists } = useChatCoordinator();
+  const { client, refreshWorkspaceLists } = useChatCoordinator();
 
   const [tab, setTab] = useState<'all' | 'unread'>('all');
   const [items, setItems] = useState<AttentionItem[]>([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [markReadError, setMarkReadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AttentionItem | null>(null);
   const [locallySeen, setLocallySeen] = useState<Record<string, true>>({});
 
@@ -68,21 +74,27 @@ export function NotificationsScreen({
     async (isRefresh = false) => {
       if (!session) {
         setLoading(false);
+        setRefreshing(false);
+        setLoadError(t('common.loadError'));
         return;
       }
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setLoadError(null);
       try {
         const snap = (await session.transport.request('/v1/notifications')) as AttentionSnapshot;
         setItems([...(snap.items ?? [])]);
-      } catch {
-        // Keep current list on transient error
+        setHasLoaded(true);
+      } catch (error) {
+        setLoadError(
+          error instanceof Error && error.message ? error.message : t('common.loadError'),
+        );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [session],
+    [session, t],
   );
 
   useEffect(() => {
@@ -91,26 +103,57 @@ export function NotificationsScreen({
 
   const markItemSeen = useCallback(
     async (item: AttentionItem) => {
-      setLocallySeen((prev) => ({ ...prev, [item.key]: true }));
       if (!session) return;
+      setMarkReadError(null);
+      if (!item.messageId || !client) {
+        try {
+          await session.transport.request('/v1/outputs/presence', 'POST', {
+            deviceId: session.profile.deviceId,
+            observedAt: Date.now(),
+            foreground: true,
+            active: true,
+            conversationId: item.conversationId,
+          });
+        } catch {
+          // Non-blocking presence update for items without a persisted messageId
+        }
+        return;
+      }
+
+      setLocallySeen((prev) => ({ ...prev, [item.key]: true }));
       try {
-        await session.transport.request('/v1/outputs/presence', 'POST', {
-          deviceId: session.profile.deviceId,
-          observedAt: Date.now(),
-          foreground: true,
-          active: true,
-          conversationId: item.conversationId,
-        });
+        await client.markNotificationsRead(item.conversationId, [item.messageId]);
+        setItems((prev) =>
+          prev.map((entry) => (entry.key === item.key ? { ...entry, seen: true } : entry)),
+        );
+        setSelected((prev) => (prev && prev.key === item.key ? { ...prev, seen: true } : prev));
         void refreshWorkspaceLists();
+        void session.transport
+          .request('/v1/outputs/presence', 'POST', {
+            deviceId: session.profile.deviceId,
+            observedAt: Date.now(),
+            foreground: true,
+            active: true,
+            conversationId: item.conversationId,
+          })
+          .catch(() => {
+            // Presence is supplementary; authoritative read receipt already persisted above.
+          });
       } catch {
-        // Non-blocking read receipt
+        setLocallySeen((prev) => {
+          const next = { ...prev };
+          delete next[item.key];
+          return next;
+        });
+        setMarkReadError(t('notifications.markReadFailed'));
       }
     },
-    [refreshWorkspaceLists, session],
+    [client, refreshWorkspaceLists, session, t],
   );
 
   const openDetail = (item: AttentionItem) => {
     setSelected(item);
+    setMarkReadError(null);
     if (!item.seen && !locallySeen[item.key]) {
       void markItemSeen(item);
     }
@@ -140,10 +183,7 @@ export function NotificationsScreen({
         : t('nav.mainChat');
 
     return (
-      <SafeAreaView
-        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
-        edges={['top', 'bottom']}
-      >
+      <Screen edges={['top', 'bottom']}>
         <AppBar
           title={t('notifications.details')}
           left={
@@ -151,12 +191,37 @@ export function NotificationsScreen({
               icon="chevron-left"
               onPress={() => {
                 setSelected(null);
+                setMarkReadError(null);
                 void loadNotifications(true);
               }}
               accessibilityLabel={t('common.back')}
             />
           }
         />
+        {markReadError ? (
+          <View
+            style={[
+              styles.inlineBanner,
+              {
+                backgroundColor: theme.colors.dangerSoft,
+                borderBottomColor: theme.colors.border,
+                paddingHorizontal: theme.spacing.lg,
+                paddingVertical: theme.spacing.sm,
+                gap: theme.spacing.sm,
+              },
+            ]}
+          >
+            <Text style={[theme.typography.meta, { color: theme.colors.danger, flex: 1 }]}>
+              {markReadError}
+            </Text>
+            <Button
+              label={t('common.retry')}
+              size="pill-sm"
+              variant="secondary"
+              onPress={() => void markItemSeen(selected)}
+            />
+          </View>
+        ) : null}
         <ScrollView contentContainerStyle={styles.detailScroll}>
           <Text style={[styles.detailHeading, { color: theme.colors.inkStrong }]}>
             {displayTitle(selected)}
@@ -201,7 +266,7 @@ export function NotificationsScreen({
             }}
           />
         </View>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
@@ -209,59 +274,57 @@ export function NotificationsScreen({
     tab === 'unread' ? items.filter((item) => !item.seen && !locallySeen[item.key]) : items;
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
+    <Screen edges={['top', 'bottom']}>
       <AppBar
         title={t('notifications.title')}
-        left={<IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel="Menu" />}
+        left={
+          <IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel={t('common.menu')} />
+        }
       />
 
-      <View style={[styles.tabBar, { borderBottomColor: theme.colors.border }]}>
-        {(['all', 'unread'] as const).map((item) => {
-          const active = tab === item;
-          return (
-            <Pressable
-              key={item}
-              onPress={() => setTab(item)}
-              style={styles.tabItem}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  { color: active ? theme.colors.inkStrong : theme.colors.inkMuted },
-                  active && styles.tabTextActive,
-                ]}
-              >
-                {item === 'all' ? t('notifications.all') : t('notifications.unread')}
-              </Text>
-              {active ? (
-                <View style={[styles.tabUnderline, { backgroundColor: theme.colors.inkStrong }]} />
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </View>
+      <UnderlineTabs<'all' | 'unread'>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'all', label: t('notifications.all') },
+          { id: 'unread', label: t('notifications.unread') },
+        ]}
+      />
 
-      {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.colors.calloutBar} />
-        </View>
-      ) : visible.length === 0 ? (
-        <ScrollView
-          contentContainerStyle={styles.emptyBox}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void loadNotifications(true)}
-            />
-          }
+      {loadError && hasLoaded && items.length > 0 ? (
+        <View
+          style={[
+            styles.inlineBanner,
+            {
+              backgroundColor: theme.colors.dangerSoft,
+              borderBottomColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+            },
+          ]}
         >
-          <MobileIcon name="bell" size={28} color={theme.colors.inkFaint} />
-          <Text style={[styles.emptyText, { color: theme.colors.inkMuted }]}>
-            {tab === 'unread' ? t('notifications.emptyUnread') : t('notifications.empty')}
+          <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
+            {t('common.refreshError')}
           </Text>
-        </ScrollView>
+        </View>
+      ) : null}
+
+      {loading && !hasLoaded ? (
+        <LoadingState />
+      ) : loadError && !hasLoaded ? (
+        <ErrorState
+          message={loadError}
+          onRetry={() => void loadNotifications(false)}
+          refreshing={refreshing}
+          onRefresh={() => void loadNotifications(true)}
+        />
+      ) : visible.length === 0 ? (
+        <EmptyState
+          icon="bell"
+          title={tab === 'unread' ? t('notifications.emptyUnread') : t('notifications.empty')}
+          refreshing={refreshing}
+          onRefresh={() => void loadNotifications(true)}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.listScroll}
@@ -314,28 +377,15 @@ export function NotificationsScreen({
           })}
         </ScrollView>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  tabBar: {
+  inlineBanner: {
     flexDirection: 'row',
-    paddingHorizontal: 20,
-    gap: 24,
+    alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tabItem: { paddingVertical: 12, position: 'relative' },
-  tabText: { fontSize: 15, fontWeight: '500' },
-  tabTextActive: { fontWeight: '600' },
-  tabUnderline: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 2,
-    borderRadius: 1,
   },
   listScroll: { paddingBottom: 32 },
   notifRow: { paddingHorizontal: 20, paddingVertical: 16, gap: 4 },

@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Schedule } from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
-import { AppBar, IconButton, ListRow, MobileIcon, SectionHeader } from '../../ui';
+import {
+  AppBar,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  ListRow,
+  LoadingState,
+  Screen,
+  SectionHeader,
+} from '../../ui';
 
 function formatScheduleRule(schedule: Schedule, isZh: boolean): string {
   const { rule } = schedule;
@@ -72,8 +73,10 @@ export function SchedulesScreen({
   const { client, goals } = useChatCoordinator();
 
   const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [loading, setLoading] = useState(!initialSchedule);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Schedule | null>(initialSchedule ?? null);
 
   const goalTitles = useMemo(() => {
@@ -86,21 +89,27 @@ export function SchedulesScreen({
     async (isRefresh = false) => {
       if (!client) {
         setLoading(false);
+        setRefreshing(false);
+        setLoadError(t('common.loadError'));
         return;
       }
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setLoadError(null);
       try {
         const page = await client.schedules();
         setSchedules([...page.items]);
-      } catch {
-        // Keep current list
+        setHasLoaded(true);
+      } catch (error) {
+        setLoadError(
+          error instanceof Error && error.message ? error.message : t('common.loadError'),
+        );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [client],
+    [client, t],
   );
 
   useEffect(() => {
@@ -121,10 +130,7 @@ export function SchedulesScreen({
           : t('work.active');
 
     return (
-      <SafeAreaView
-        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
-        edges={['top', 'bottom']}
-      >
+      <Screen edges={['top', 'bottom']}>
         <AppBar
           title={t('schedules.details')}
           left={
@@ -191,7 +197,7 @@ export function SchedulesScreen({
             </Text>
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
@@ -199,7 +205,7 @@ export function SchedulesScreen({
   const paused = schedules.filter((s) => s.state === 'paused');
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
+    <Screen edges={['top', 'bottom']}>
       <AppBar
         title={t('schedules.title')}
         left={
@@ -207,17 +213,40 @@ export function SchedulesScreen({
         }
       />
 
-      {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.colors.calloutBar} />
-        </View>
-      ) : schedules.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <MobileIcon name="calendar" size={28} color={theme.colors.inkFaint} />
-          <Text style={[styles.emptyText, { color: theme.colors.inkMuted }]}>
-            {t('schedules.empty')}
+      {loadError && hasLoaded && schedules.length > 0 ? (
+        <View
+          style={[
+            styles.inlineBanner,
+            {
+              backgroundColor: theme.colors.dangerSoft,
+              borderBottomColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+            },
+          ]}
+        >
+          <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
+            {t('common.refreshError')}
           </Text>
         </View>
+      ) : null}
+
+      {loading && !hasLoaded ? (
+        <LoadingState />
+      ) : loadError && !hasLoaded ? (
+        <ErrorState
+          message={loadError}
+          onRetry={() => void loadSchedules(false)}
+          refreshing={refreshing}
+          onRefresh={() => void loadSchedules(true)}
+        />
+      ) : schedules.length === 0 ? (
+        <EmptyState
+          icon="calendar"
+          title={t('schedules.empty')}
+          refreshing={refreshing}
+          onRefresh={() => void loadSchedules(true)}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.listScroll}
@@ -266,12 +295,14 @@ export function SchedulesScreen({
           ) : null}
         </ScrollView>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
+  inlineBanner: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   listScroll: { paddingHorizontal: 16, paddingBottom: 32 },
   detailScroll: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 40 },
   detailHeading: { fontSize: 22, fontWeight: '700', lineHeight: 28, letterSpacing: -0.3 },

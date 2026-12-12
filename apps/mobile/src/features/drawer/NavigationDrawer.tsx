@@ -102,7 +102,7 @@ export function NavigationDrawer({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Close navigation drawer"
+          accessibilityLabel={t('nav.closeDrawer')}
           style={StyleSheet.absoluteFill}
           onPress={onClose}
         />
@@ -129,7 +129,7 @@ export function NavigationDrawer({
           </View>
           <IconButton
             icon="sidebar-close"
-            accessibilityLabel="Close drawer"
+            accessibilityLabel={t('nav.closeDrawer')}
             size={19}
             color={theme.colors.inkSecondary}
             onPress={onClose}
@@ -235,7 +235,7 @@ export function NavigationDrawer({
                         icon="more"
                         size={16}
                         color={theme.colors.inkMuted}
-                        accessibilityLabel="Side chat actions"
+                        accessibilityLabel={t('chat.sidechat.actions')}
                         onPress={() => onOpenSidechatActions(item)}
                       />
                     ) : undefined
@@ -278,7 +278,7 @@ export function NavigationDrawer({
                                     icon="more"
                                     size={16}
                                     color={theme.colors.inkMuted}
-                                    accessibilityLabel="Side chat actions"
+                                    accessibilityLabel={t('chat.sidechat.actions')}
                                     onPress={() => onOpenSidechatActions(item)}
                                   />
                                 ) : undefined
@@ -325,7 +325,7 @@ export function NavigationDrawer({
                                 icon="more"
                                 size={16}
                                 color={theme.colors.inkMuted}
-                                accessibilityLabel="Archived chat actions"
+                                accessibilityLabel={t('chat.sidechat.archivedActions')}
                                 onPress={() => onOpenSidechatActions(item)}
                               />
                             ) : undefined

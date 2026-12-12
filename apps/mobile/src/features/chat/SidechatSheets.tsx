@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
   ChatProfile,
   MessageReference,
@@ -10,7 +10,17 @@ import type {
 } from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
-import { AppBottomSheet, Button, ListRow, SearchField } from '../../ui';
+import {
+  AppBottomSheet,
+  Button,
+  EmptyState,
+  ErrorState,
+  ListRow,
+  LoadingState,
+  SearchField,
+  TextField,
+} from '../../ui';
+import { sanitizeReferenceTitle } from './chat-projection';
 
 export function NewSidechatSheet({
   visible,
@@ -27,20 +37,27 @@ export function NewSidechatSheet({
   const { t } = useLocale();
   const [selectedId, setSelectedId] = useState<string>('');
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   useEffect(() => {
     if (visible) {
       const ready = profiles.find((p) => p.availability === 'ready') ?? profiles[0];
       setSelectedId(ready?.profileId ?? '');
+      setCreateError(null);
     }
   }, [profiles, visible]);
 
   const handleCreate = async () => {
     if (!selectedId || creating) return;
     setCreating(true);
+    setCreateError(null);
     try {
       await onCreate(selectedId);
       onClose();
+    } catch (error) {
+      setCreateError(
+        error instanceof Error && error.message ? error.message : t('chat.sidechat.createFailed'),
+      );
     } finally {
       setCreating(false);
     }
@@ -49,7 +66,7 @@ export function NewSidechatSheet({
   return (
     <AppBottomSheet visible={visible} title={t('chat.sidechat.new')} onClose={onClose}>
       <View style={styles.content}>
-        <Text style={[styles.hint, { color: theme.colors.inkMuted }]}>
+        <Text style={[theme.typography.subtext, { color: theme.colors.inkMuted }]}>
           {t('chat.sidechat.chooseHarness')}
         </Text>
         <View style={styles.listBox}>
@@ -63,10 +80,29 @@ export function NewSidechatSheet({
               icon="harness"
               selected={selectedId === profile.profileId}
               showDivider={idx < profiles.length - 1}
-              onPress={() => setSelectedId(profile.profileId)}
+              onPress={() => {
+                setSelectedId(profile.profileId);
+                setCreateError(null);
+              }}
             />
           ))}
         </View>
+        {createError ? (
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: theme.colors.dangerSoft,
+                borderRadius: theme.radius.md,
+                padding: theme.spacing.sm,
+              },
+            ]}
+          >
+            <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
+              {createError}
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.footer}>
           <Button
             label={t('chat.sidechat.create')}
@@ -96,7 +132,6 @@ export function SidechatActionsSheet({
   onMoveToFolder(conversationId: string, folderId: string | null): Promise<void>;
   onToggleArchive(conversationId: string, archived: boolean): Promise<void>;
 }) {
-  const { theme } = useTheme();
   const { t } = useLocale();
   const [mode, setMode] = useState<'menu' | 'rename' | 'move'>('menu');
   const [nameInput, setNameInput] = useState('');
@@ -154,21 +189,11 @@ export function SidechatActionsSheet({
         </View>
       ) : mode === 'rename' ? (
         <View style={styles.content}>
-          <Text style={[styles.fieldLabel, { color: theme.colors.inkMuted }]}>
-            {t('chat.sidechat.nameLabel')}
-          </Text>
-          <TextInput
+          <TextField
+            label={t('chat.sidechat.nameLabel')}
             value={nameInput}
             onChangeText={setNameInput}
             autoFocus
-            style={[
-              styles.input,
-              {
-                color: theme.colors.ink,
-                backgroundColor: theme.colors.surfaceSubtle,
-                borderColor: theme.colors.border,
-              },
-            ]}
           />
           <View style={styles.footer}>
             <Button
@@ -237,43 +262,84 @@ export function ReferenceChatSheet({
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<SessionReferenceItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [preparingId, setPreparingId] = useState<string | null>(null);
+  const [prepareError, setPrepareError] = useState<{
+    item: SessionReferenceItem;
+    message: string;
+  } | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     if (!visible) return;
+    let active = true;
     setLoading(true);
+    setLoadError(null);
+    setPrepareError(null);
     void loadSources()
       .then((list) => {
+        if (!active) return null;
         setSources(list);
         const first = list[0]?.id ?? '';
         setActiveSourceId(first);
         if (first) return listSessions(first);
         return [];
       })
-      .then((sessions) => setItems(sessions))
-      .finally(() => setLoading(false));
-  }, [listSessions, loadSources, visible]);
+      .then((sessions) => {
+        if (active && sessions) setItems(sessions);
+      })
+      .catch((error) => {
+        if (active) {
+          setLoadError(error instanceof Error ? error.message : t('common.loadError'));
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listSessions, loadSources, reloadNonce, t, visible]);
 
   useEffect(() => {
     if (!visible || !activeSourceId) return;
+    let active = true;
     const timer = setTimeout(() => {
       setLoading(true);
+      setLoadError(null);
       void listSessions(activeSourceId, query)
-        .then(setItems)
-        .finally(() => setLoading(false));
+        .then((nextItems) => {
+          if (active) setItems(nextItems);
+        })
+        .catch((error) => {
+          if (active) {
+            setLoadError(error instanceof Error ? error.message : t('common.loadError'));
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     }, 220);
-    return () => clearTimeout(timer);
-  }, [activeSourceId, listSessions, query, visible]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [activeSourceId, listSessions, query, t, visible]);
 
   const handleSelect = async (item: SessionReferenceItem) => {
     if (!activeSourceId || preparingId) return;
     setPreparingId(item.id);
+    setPrepareError(null);
     try {
       const prepared = await prepareReference(activeSourceId, item.id);
       if (prepared) {
         onPickReference(prepared);
         onClose();
+      } else {
+        setPrepareError({ item, message: t('chat.reference.prepareFailed') });
       }
+    } catch {
+      setPrepareError({ item, message: t('chat.reference.prepareFailed') });
     } finally {
       setPreparingId(null);
     }
@@ -295,25 +361,50 @@ export function ReferenceChatSheet({
                 label={src.label}
                 size="pill-sm"
                 variant={activeSourceId === src.id ? 'primary' : 'secondary'}
-                onPress={() => setActiveSourceId(src.id)}
+                onPress={() => {
+                  setActiveSourceId(src.id);
+                  setPrepareError(null);
+                }}
               />
             ))}
           </View>
         ) : null}
+        {prepareError ? (
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: theme.colors.dangerSoft,
+                borderRadius: theme.radius.md,
+                padding: theme.spacing.sm,
+                gap: theme.spacing.xs,
+              },
+            ]}
+          >
+            <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
+              {prepareError.message}
+            </Text>
+            <Button
+              label={t('common.retry')}
+              size="pill-sm"
+              variant="secondary"
+              disabled={preparingId !== null}
+              onPress={() => void handleSelect(prepareError.item)}
+            />
+          </View>
+        ) : null}
         <ScrollView style={styles.refScroll}>
           {loading ? (
-            <View style={styles.loadingWrap}>
-              <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-            </View>
+            <LoadingState />
+          ) : loadError && items.length === 0 ? (
+            <ErrorState message={loadError} onRetry={() => setReloadNonce((n) => n + 1)} />
           ) : items.length === 0 ? (
-            <Text style={[styles.emptyText, { color: theme.colors.inkMuted }]}>
-              {t('common.empty')}
-            </Text>
+            <EmptyState icon="reference-chat" title={t('common.empty')} />
           ) : (
             items.map((item, idx) => (
               <ListRow
                 key={item.id}
-                title={item.title || item.id}
+                title={sanitizeReferenceTitle(item.title, item.id)}
                 subtitle={item.project?.name}
                 icon="reference-chat"
                 showDivider={idx < items.length - 1}
@@ -370,13 +461,7 @@ const styles = StyleSheet.create({
     maxHeight: 300,
     marginHorizontal: -20,
   },
-  loadingWrap: {
-    paddingVertical: 28,
-    alignItems: 'center',
-  },
-  emptyText: {
-    textAlign: 'center',
-    paddingVertical: 24,
-    fontSize: 14,
+  errorBanner: {
+    alignItems: 'flex-start',
   },
 });

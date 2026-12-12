@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { EventRecord, Page } from '@hi-harness/contracts';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
-import { AppBar, Divider, IconButton, ListRow, MobileIcon, SectionHeader } from '../../ui';
+import {
+  AppBar,
+  Divider,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  ListRow,
+  LoadingState,
+  MobileIcon,
+  Screen,
+  SectionHeader,
+} from '../../ui';
 
 function eventTitleAndBody(record: EventRecord): { source: string; title: string; body: string } {
   const source = record.received.event.client?.app || 'Event';
@@ -129,8 +131,10 @@ export function ActivityScreen({
   const { goals } = useChatCoordinator();
 
   const [events, setEvents] = useState<EventRecord[]>([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<EventRecord | null>(null);
 
   const goalTitles = useMemo(() => {
@@ -151,21 +155,27 @@ export function ActivityScreen({
     async (isRefresh = false) => {
       if (!session) {
         setLoading(false);
+        setRefreshing(false);
+        setLoadError(t('common.loadError'));
         return;
       }
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setLoadError(null);
       try {
         const page = (await session.transport.request('/v1/events?limit=50')) as Page<EventRecord>;
         setEvents([...(page.items ?? [])]);
-      } catch {
-        // Keep current items
+        setHasLoaded(true);
+      } catch (error) {
+        setLoadError(
+          error instanceof Error && error.message ? error.message : t('common.loadError'),
+        );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [session],
+    [session, t],
   );
 
   useEffect(() => {
@@ -176,10 +186,7 @@ export function ActivityScreen({
     const parsed = eventTitleAndBody(selected);
     const decision = decisionSummary(selected, goalTitles, isZh);
     return (
-      <SafeAreaView
-        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
-        edges={['top', 'bottom']}
-      >
+      <Screen edges={['top', 'bottom']}>
         <AppBar
           title={t('activity.details')}
           left={
@@ -234,7 +241,7 @@ export function ActivityScreen({
             </>
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
@@ -298,7 +305,7 @@ export function ActivityScreen({
   };
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
+    <Screen edges={['top', 'bottom']}>
       <AppBar
         title={t('activity.title')}
         left={
@@ -306,17 +313,40 @@ export function ActivityScreen({
         }
       />
 
-      {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.colors.calloutBar} />
-        </View>
-      ) : events.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <MobileIcon name="activity" size={28} color={theme.colors.inkFaint} />
-          <Text style={[styles.emptyText, { color: theme.colors.inkMuted }]}>
-            {t('activity.empty')}
+      {loadError && hasLoaded && events.length > 0 ? (
+        <View
+          style={[
+            styles.inlineBanner,
+            {
+              backgroundColor: theme.colors.dangerSoft,
+              borderBottomColor: theme.colors.border,
+              paddingHorizontal: theme.spacing.lg,
+              paddingVertical: theme.spacing.sm,
+            },
+          ]}
+        >
+          <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
+            {t('common.refreshError')}
           </Text>
         </View>
+      ) : null}
+
+      {loading && !hasLoaded ? (
+        <LoadingState />
+      ) : loadError && !hasLoaded ? (
+        <ErrorState
+          message={loadError}
+          onRetry={() => void loadEvents(false)}
+          refreshing={refreshing}
+          onRefresh={() => void loadEvents(true)}
+        />
+      ) : events.length === 0 ? (
+        <EmptyState
+          icon="activity"
+          title={t('activity.empty')}
+          refreshing={refreshing}
+          onRefresh={() => void loadEvents(true)}
+        />
       ) : (
         <ScrollView
           contentContainerStyle={styles.listScroll}
@@ -329,12 +359,14 @@ export function ActivityScreen({
           {renderGroup(t('activity.earlier'), grouped.earlier)}
         </ScrollView>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
+  inlineBanner: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   listScroll: { paddingBottom: 32 },
   sectionPad: { paddingHorizontal: 16 },
   eventRow: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },

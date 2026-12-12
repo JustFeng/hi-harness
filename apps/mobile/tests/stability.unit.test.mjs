@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { MobileAppStateStore } from '../dist/state/app-state.js';
+import { AsyncScopeGuard, MobileAppStateStore, hashPairUrl } from '../dist/state/app-state.js';
 
 function makeProfile(runtimeId, accountId, agentId = 'agent-1') {
   return {
@@ -74,4 +75,117 @@ test('MobileAppStateStore enforces multi-runtime and multi-account isolation acr
   // Runtime B remains untouched
   store.activateScope(makeProfile('rt-b', 'alice', 'agent-1'), 'agent-1');
   assert.equal(store.getDraft('main'), 'Runtime B preserved draft');
+});
+
+test('B4: MobileAppStateStore preserves attachmentIds, quote, and references across failed-send retry', () => {
+  const store = new MobileAppStateStore();
+  const { epoch } = store.activateScope(makeProfile('rt-a', 'alice', 'agent-1'), 'agent-1');
+
+  const quote = { messageId: 'msg-0' };
+  const references = [
+    { id: 'ref-1', sourceId: 'codex', sourceLabel: 'Codex', title: 'Prior review thread' },
+  ];
+  const attachmentIds = ['00000000-0000-4000-8000-0000000000aa'];
+
+  assert.equal(
+    store.recordFailedSend(epoch, {
+      clientMessageId: 'mob-retry-1',
+      conversationId: 'conv-side-1',
+      text: 'Please analyze attached spec',
+      quote,
+      quoteText: 'Previous summary snippet',
+      references,
+      attachmentIds,
+      failedAt: '2026-12-12T00:00:00.000Z',
+      errorMessage: 'Network offline',
+    }),
+    true,
+  );
+
+  // Also ensure legacy text-only failed sends remain supported
+  assert.equal(
+    store.recordFailedSend(epoch, {
+      clientMessageId: 'mob-legacy-1',
+      conversationId: 'conv-side-1',
+      text: 'Text only message',
+      failedAt: '2026-12-12T00:00:01.000Z',
+      errorMessage: 'Timeout',
+    }),
+    true,
+  );
+
+  const retried = store.consumeRetryItem('conv-side-1', 'mob-retry-1');
+  assert.ok(retried);
+  assert.equal(retried.clientMessageId, 'mob-retry-1');
+  assert.deepEqual(retried.quote, quote);
+  assert.equal(retried.quoteText, 'Previous summary snippet');
+  assert.deepEqual(retried.references, references);
+  assert.deepEqual(retried.attachmentIds, attachmentIds);
+
+  const legacy = store.consumeRetryItem('conv-side-1', 'mob-legacy-1');
+  assert.ok(legacy);
+  assert.equal(legacy.text, 'Text only message');
+  assert.equal(legacy.attachmentIds, undefined);
+});
+
+test('B5: AsyncScopeGuard rejects delayed out-of-order responses across epoch and conversation switches', async () => {
+  const guard = new AsyncScopeGuard();
+  const applied = [];
+
+  // Scope epoch 1, conversation A starts slow request
+  guard.setEpoch(1);
+  const seqA = guard.beginTargetRequest();
+  let resolveA;
+  const pendingA = new Promise((r) => {
+    resolveA = r;
+  }).then((payload) => {
+    if (guard.isTargetRequestCurrent(1, seqA)) applied.push(payload);
+  });
+
+  // Same epoch 1, user switches rapidly to conversation B
+  const seqB = guard.beginTargetRequest();
+  let resolveB;
+  const pendingB = new Promise((r) => {
+    resolveB = r;
+  }).then((payload) => {
+    if (guard.isTargetRequestCurrent(1, seqB)) applied.push(payload);
+  });
+
+  // Conversation B resolves first, then stale conversation A resolves later
+  resolveB('epoch1:convB');
+  resolveA('epoch1:convA-stale');
+  await Promise.all([pendingA, pendingB]);
+  assert.deepEqual(applied, ['epoch1:convB']);
+
+  // Now start an epoch 1 background workspace refresh, then switch to epoch 2 (agent/runtime switch)
+  let resolveStaleEpoch;
+  const pendingStaleEpoch = new Promise((r) => {
+    resolveStaleEpoch = r;
+  }).then((payload) => {
+    if (guard.isEpochActive(1)) applied.push(payload);
+  });
+
+  guard.setEpoch(2);
+  const seqC = guard.beginTargetRequest();
+  assert.equal(guard.isTargetRequestCurrent(1, seqB), false);
+  assert.equal(guard.isEpochActive(1), false);
+  assert.equal(guard.isTargetRequestCurrent(2, seqC), true);
+
+  resolveStaleEpoch('epoch1:workspace-stale');
+  await pendingStaleEpoch;
+  assert.deepEqual(applied, ['epoch1:convB']);
+});
+
+test('B11: hashPairUrl matches FIPS SHA-256 and never contains raw pairing secrets', () => {
+  const pairUri =
+    'hhpair://v1?d=eyJ0aWNrZXQiOiJzZWNyZXQtcGFpcmluZy10b2tlbi0xMjMiLCJob3N0IjoiMTkyLjE2OC4xLjEwIn0';
+  const digest = hashPairUrl(pairUri);
+  const expected = createHash('sha256').update(pairUri, 'utf8').digest('hex');
+
+  assert.equal(digest, expected);
+  assert.equal(digest.length, 64);
+  assert.equal(digest.includes('hhpair'), false);
+  assert.equal(digest.includes('secret'), false);
+  assert.equal(hashPairUrl(pairUri), digest);
+  assert.notEqual(hashPairUrl(pairUri + 'x'), digest);
 });
