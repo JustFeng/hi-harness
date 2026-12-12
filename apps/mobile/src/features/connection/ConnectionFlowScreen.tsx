@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
+import { parseHubPairingUri, type HubPairingInvite } from '@hi-harness/secure-transport/client';
 import { parsePairingUri, type ParsedPairingTicket } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
@@ -25,6 +26,7 @@ import {
   ListRow,
   MobileIcon,
   SectionHeader,
+  StatusLabel,
   TextField,
 } from '../../ui';
 import type { SavedRuntimeProfile } from '../../storage/profiles';
@@ -59,13 +61,15 @@ export function ConnectionFlowScreen({
   } = useConnection();
 
   const [step, setStep] = useState<ConnectStep>(
-    initialMode ?? (reloginProfile ? 'manual' : 'welcome'),
+    initialMode ??
+      (reloginProfile && reloginProfile.transportKind !== 'hub' ? 'manual' : 'welcome'),
   );
   const [pasteSheetOpen, setPasteSheetOpen] = useState(false);
   const [pasteValue, setPasteValue] = useState('');
   const [reconnectSheetOpen, setReconnectSheetOpen] = useState(false);
 
-  const targetRelogin = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
+  const candidate = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
+  const targetRelogin = candidate?.transportKind === 'hub' ? null : candidate;
   const [runtimeUrl, setRuntimeUrl] = useState(targetRelogin?.endpoint ?? '');
   const [account, setAccount] = useState(targetRelogin?.accountEmail ?? '');
   const [password, setPassword] = useState('');
@@ -82,13 +86,25 @@ export function ConnectionFlowScreen({
     }
   }, [targetRelogin]);
 
-  const parsedPaste = useMemo<{ ticket?: ParsedPairingTicket; error?: string }>(() => {
+  const parsedPaste = useMemo<{
+    ticket?: ParsedPairingTicket | HubPairingInvite;
+    error?: string;
+  }>(() => {
     const trimmed = pasteValue.trim();
     if (!trimmed) return {};
     try {
-      return { ticket: parsePairingUri(trimmed) };
+      return {
+        ticket: trimmed.startsWith('hhhub://')
+          ? parseHubPairingUri(trimmed)
+          : parsePairingUri(trimmed),
+      };
     } catch (error) {
-      return { error: error instanceof Error ? error.message : t('connect.pasteInvalid') };
+      return {
+        error:
+          trimmed.startsWith('hhhub://') || !(error instanceof Error)
+            ? t('connect.pasteInvalid')
+            : error.message,
+      };
     }
   }, [pasteValue, t]);
 
@@ -121,17 +137,21 @@ export function ConnectionFlowScreen({
     if (!trimmed || !parsedPaste.ticket) return;
     setPasteSheetOpen(false);
     setPasteValue('');
-    await pairWithUri(trimmed);
+    if ((await pairWithUri(trimmed)) && trimmed.startsWith('hhhub://')) onCancelAdding?.();
   };
 
   const handleBarcodeScanned = ({ data }: { data: string }) => {
     if (scanLockedRef.current) return;
-    if (!data.trim().startsWith('hhpair://')) return;
+    if (!data.trim().startsWith('hhpair://') && !data.trim().startsWith('hhhub://')) return;
     scanLockedRef.current = true;
     setStep('welcome');
-    void pairWithUri(data.trim()).finally(() => {
-      scanLockedRef.current = false;
-    });
+    void pairWithUri(data.trim())
+      .then((paired) => {
+        if (paired && data.trim().startsWith('hhhub://')) onCancelAdding?.();
+      })
+      .finally(() => {
+        scanLockedRef.current = false;
+      });
   };
 
   // Screen 109 · Connecting
@@ -233,20 +253,22 @@ export function ConnectionFlowScreen({
               setPasteSheetOpen(true);
             }}
           />
-          <ListRow
-            title={t('connect.reloginTitle')}
-            subtitle={activeProfile?.endpoint}
-            icon="server"
-            showChevron
-            onPress={() => {
-              setReconnectSheetOpen(false);
-              if (activeProfile) {
-                setRuntimeUrl(activeProfile.endpoint);
-                setAccount(activeProfile.accountEmail);
-              }
-              setStep('manual');
-            }}
-          />
+          {activeProfile?.transportKind !== 'hub' && (
+            <ListRow
+              title={t('connect.reloginTitle')}
+              subtitle={activeProfile?.endpoint}
+              icon="server"
+              showChevron
+              onPress={() => {
+                setReconnectSheetOpen(false);
+                if (activeProfile) {
+                  setRuntimeUrl(activeProfile.endpoint);
+                  setAccount(activeProfile.accountEmail);
+                }
+                setStep('manual');
+              }}
+            />
+          )}
         </AppBottomSheet>
 
         {renderPasteSheet()}
@@ -546,13 +568,19 @@ export function ConnectionFlowScreen({
                 {t('connect.pasteValidHost', { host: parsedPaste.ticket.hostName })}
               </Text>
               <Text style={[styles.ticketMeta, { color: theme.colors.inkSecondary }]}>
-                {parsedPaste.ticket.endpoints[0]}
+                {'relayUrl' in parsedPaste.ticket
+                  ? parsedPaste.ticket.relayUrl
+                  : parsedPaste.ticket.endpoints[0]}
               </Text>
-              <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
-                {parsedPaste.ticket.trustMode === 'pin'
-                  ? t('connect.pasteTrustPin')
-                  : t('connect.pasteTrustCa')}
-              </Text>
+              {'relayUrl' in parsedPaste.ticket ? (
+                <StatusLabel tone="neutral" icon="shield" label={t('connect.hubE2ee')} />
+              ) : (
+                <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
+                  {parsedPaste.ticket.trustMode === 'pin'
+                    ? t('connect.pasteTrustPin')
+                    : t('connect.pasteTrustCa')}
+                </Text>
+              )}
             </View>
           ) : parsedPaste.error ? (
             <Text style={[styles.formError, { color: theme.colors.danger }]}>
@@ -620,7 +648,7 @@ export function ConnectionFlowScreen({
               <ListRow
                 key={profile.profileId}
                 title={profile.hostName}
-                subtitle={`${profile.accountEmail} · ${profile.endpoint}`}
+                subtitle={`${profile.transportKind === 'hub' ? t('connect.hubE2ee') + ' · ' : ''}${profile.accountEmail} · ${profile.endpoint}`}
                 icon="server"
                 showChevron
                 showDivider={idx < profiles.length - 1}

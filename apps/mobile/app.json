@@ -4,7 +4,7 @@
     "slug": "hi-harness",
     "version": "1.0.0",
     "icon": "../desktop/branding/hi-harness-logo-source.png",
-    "scheme": ["hiharness", "hhpair"],
+    "scheme": ["hiharness", "hhpair", "hhhub"],
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,

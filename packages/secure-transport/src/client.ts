@@ -97,7 +97,9 @@ export async function createSecureTransport({
   deviceIdentity,
   channel,
   rekeyEvery = 10000,
-}: ClientOptions & { rekeyEvery?: number }) {
+  agentId,
+  syncMode,
+}: ClientOptions & { rekeyEvery?: number; agentId?: string; syncMode?: 'invalidate' }) {
   type RpcSession = Session & { seq: number; replay: ReplayWindow };
   let session: RpcSession | undefined;
   let handshaking: Promise<RpcSession> | undefined;
@@ -126,6 +128,7 @@ export async function createSecureTransport({
   await handshake();
   async function rpc(
     input: RawRequest & { body?: unknown; raw?: boolean },
+    signal = controller.signal,
     retry = true,
   ): Promise<unknown> {
     if (closed) throw new Error('transport_closed');
@@ -144,11 +147,11 @@ export async function createSecureTransport({
     });
     let response: Frame;
     try {
-      response = await channel.exchange(envelope, controller.signal);
+      response = await channel.exchange(envelope, signal);
     } catch (error) {
       if (retry && input.method === 'GET' && (error as { status?: number })?.status === 401) {
         if (session === current) await handshake();
-        return rpc(input, false);
+        return rpc(input, signal, false);
       }
       throw error;
     }
@@ -224,13 +227,18 @@ export async function createSecureTransport({
           clientState = undefined;
           streamSessionId = established.sessionId;
           streamKeys = established.keys;
-          await sendEncrypted({ type: 'auth', ...(cursor ? { cursor } : {}) });
+          await sendEncrypted({
+            type: 'auth',
+            ...(agentId ? { agentId } : {}),
+            ...(syncMode ? { mode: syncMode } : {}),
+            ...(cursor ? { cursor } : {}),
+          });
           return;
         }
         if (!streamKeys && frame.type === 'error') {
           receiver.message({
             type: 'error',
-            code: 'unauthenticated',
+            code: frame.code === 'untrusted_device' ? 'device_revoked' : 'unauthenticated',
             message: 'Sync authentication failed',
             requestId: deviceIdentity.id,
           });
@@ -299,7 +307,8 @@ export async function createSecureTransport({
 
   const connections = new Set<ReturnType<typeof createSyncConnection>>();
   const chat: ChatTransport = {
-    request: (path, method = 'GET', body) => rpc({ path, method, body }),
+    request: (path, method = 'GET', body) =>
+      rpc({ path, method, body, ...(agentId ? { headers: { 'X-Agent-Id': agentId } } : {}) }),
     connect(options) {
       if (closed) throw new Error('transport_closed');
       const connection = createSyncConnection(sync, {
@@ -316,7 +325,20 @@ export async function createSecureTransport({
   return {
     hostId,
     deviceId: deviceIdentity.id,
-    requestRaw: (input: RawRequest) => rpc({ ...input, raw: true }) as Promise<RawResponse>,
+    async requestRaw(input: RawRequest, signal?: AbortSignal): Promise<RawResponse> {
+      if (!signal) return rpc({ ...input, raw: true }) as Promise<RawResponse>;
+      const request = new AbortController();
+      const abort = () => request.abort();
+      if (signal.aborted) abort();
+      signal.addEventListener('abort', abort);
+      controller.signal.addEventListener('abort', abort);
+      try {
+        return (await rpc({ ...input, raw: true }, request.signal)) as RawResponse;
+      } finally {
+        signal.removeEventListener('abort', abort);
+        controller.signal.removeEventListener('abort', abort);
+      }
+    },
     get sessionId() {
       return session?.sessionId ?? null;
     },

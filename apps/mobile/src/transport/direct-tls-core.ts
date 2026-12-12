@@ -491,7 +491,9 @@ export function createDirectTlsSyncTransportWithNative(
 
 export interface MobileAuthenticatedTransport extends ChatTransport {
   readonly baseUrl: string;
-  readonly trust: DirectTlsTrust;
+  readonly transportKind: 'direct' | 'hub';
+  readonly trust?: DirectTlsTrust;
+  close?(): void;
   readonly gateway: GatewayClient;
   readonly fetch: typeof fetch;
   uploadFile(
@@ -610,6 +612,7 @@ export function createAuthenticatedTransportWithNative(
 
   return {
     baseUrl: origin,
+    transportKind: 'direct',
     trust: config.trust,
     gateway,
     fetch: pinnedFetch,

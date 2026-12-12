@@ -435,7 +435,7 @@ function MobileShell({
 
     const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
-      if (url.startsWith('hhpair://')) {
+      if (url.startsWith('hhpair://') || url.startsWith('hhhub://')) {
         recordAndPairIfFresh(url, isInitialLaunch);
         return;
       }

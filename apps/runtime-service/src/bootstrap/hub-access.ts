@@ -82,9 +82,10 @@ function bridge(
       if (!response.ok) throw Object.assign(new Error('gateway_http_' + status), { status });
       return text ? JSON.parse(text) : null;
     },
-    openUpstreamSync({ cursor, onEvent, onClose }) {
+    openUpstreamSync({ cursor, agentId, mode, onEvent, onClose }) {
       const socket = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/sync');
-      socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token, cursor }));
+      socket.onopen = () =>
+        socket.send(JSON.stringify({ type: 'auth', token, cursor, agentId, mode }));
       socket.onmessage = (event) => {
         try {
           onEvent(redactDevicePayload(JSON.parse(String(event.data))));

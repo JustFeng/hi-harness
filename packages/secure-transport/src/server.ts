@@ -39,6 +39,8 @@ export interface HostOptions {
   ): Promise<unknown>;
   openUpstreamSync(options: {
     cursor?: string;
+    agentId?: string;
+    mode?: 'invalidate';
     deviceId: string;
     onEvent(event: unknown): void;
     onClose(): void;
@@ -440,11 +442,13 @@ export async function createSecureHost({
           expectedDeviceId: streamSession.deviceId,
           expectedDirection: 'c2s',
           replayWindow: replay,
-        })) as { type: string; cursor?: string };
+        })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
         if (closed) return;
         if (msg.type === 'auth' && !upstream) {
           upstream = openUpstreamSync({
             ...(msg.cursor ? { cursor: msg.cursor } : {}),
+            ...(typeof msg.agentId === 'string' ? { agentId: msg.agentId } : {}),
+            ...(msg.mode === 'invalidate' ? { mode: msg.mode } : {}),
             deviceId: streamSession.deviceId,
             onEvent: (event) => {
               void sendSealed(event);
