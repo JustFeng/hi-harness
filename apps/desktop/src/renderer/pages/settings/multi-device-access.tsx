@@ -376,6 +376,8 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
 
   async function handleGeneratePairing() {
     if (pairingBusy) return;
+    // Issuing a new code retires the old one even if the reply never reaches us.
+    setTicket(undefined);
     setPairingBusy(true);
     try {
       const issued = await deviceClient.createPairing();
