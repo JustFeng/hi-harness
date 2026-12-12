@@ -189,7 +189,7 @@ export const directLanExtension = {
       },
     },
     kind: 'extension',
-    version: '0.1.0',
+    version: '0.1.1',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],
@@ -200,9 +200,26 @@ export const directLanExtension = {
 
     const settingsId = 'direct-lan-settings';
     let active = null;
-    const saved = await api.storage?.get(settingsId);
-    let revision = saved?.revision ?? null;
-    let settings = normalizeSettings(saved?.value);
+    let revision = null;
+    let settings = normalizeSettings(undefined);
+    let loaded = false;
+    let loadPromise = null;
+
+    async function loadSettings() {
+      const saved = await api.storage?.get(settingsId);
+      settings = normalizeSettings(saved?.value);
+      revision = saved?.revision ?? null;
+      loaded = true;
+    }
+
+    async function ensureLoaded() {
+      if (loaded) return;
+      loadPromise ??= loadSettings().finally(() => {
+        loadPromise = null;
+      });
+      await loadPromise;
+    }
+
     async function readRuntimeClient() {
       const raw = JSON.parse(await readFile(options.connectionFile, 'utf8'));
       return createLoopbackRuntimeClient(raw);
@@ -225,6 +242,7 @@ export const directLanExtension = {
       method: 'GET',
       path: '/status',
       async handle() {
+        await ensureLoaded();
         return ok({ status: statusPayload() });
       },
     });
@@ -233,6 +251,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/connect',
       async handle(req) {
+        await ensureLoaded();
         if (active || starting) return fail('already_running', 'Already running.');
         starting = true;
         try {
@@ -259,6 +278,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/disconnect',
       async handle() {
+        await ensureLoaded();
         await active?.close();
         active = null;
         return ok({ status: statusPayload() });
@@ -269,6 +289,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/pair-invite',
       async handle() {
+        await ensureLoaded();
         if (!active) return fail('not_connected', 'Start Direct LAN first.');
         const result = await active.createDirectPairInvite();
         return ok({ ...result, status: statusPayload() });
@@ -279,6 +300,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/pair-clear',
       async handle() {
+        await ensureLoaded();
         if (!active) return ok({ cleared: 0, status: statusPayload() });
         const cleared = active.host.clearPairInvites();
         return ok({ cleared, status: statusPayload() });
@@ -289,6 +311,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/rename-device',
       async handle({ body }) {
+        await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         if (typeof body?.alias !== 'string') return fail('invalid_alias', 'Invalid alias.');
         const device = await active.host.renameDevice(body.deviceId, body.alias);
@@ -302,6 +325,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/revoke',
       async handle(req) {
+        await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
         return ok({ revoked: await active.host.revokeDevice(deviceId), status: statusPayload() });
@@ -312,6 +336,7 @@ export const directLanExtension = {
       method: 'POST',
       path: '/unblock',
       async handle(req) {
+        await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
         return ok({ unblocked: active.host.unblockIp(ip), status: statusPayload() });

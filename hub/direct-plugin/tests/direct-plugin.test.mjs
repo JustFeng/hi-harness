@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -34,6 +34,59 @@ test('Direct LAN manifest, desktop integrity and installable package', async () 
     'ui/style.css',
   ])
     assert.ok(pack.files.some((f) => f.path === name));
+});
+
+test('Direct LAN waits for enablement before loading and updating saved settings', async (t) => {
+  const root = await mkdtemp(tmpdir() + '/hh-direct-');
+  const env = {
+    HH_DEV_DATA_ROOT: process.env.HH_DEV_DATA_ROOT,
+    HH_DEV_CONNECTION_FILE: process.env.HH_DEV_CONNECTION_FILE,
+  };
+  let instance;
+  t.after(async () => {
+    for (const [key, value] of Object.entries(env))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    await instance?.stop();
+    await rm(root, { recursive: true, force: true });
+  });
+  process.env.HH_DEV_DATA_ROOT = root;
+  process.env.HH_DEV_CONNECTION_FILE = root + '/descriptor.json';
+  await writeFile(process.env.HH_DEV_CONNECTION_FILE, '{}');
+
+  const routes = new Map();
+  const saved = { bindHost: '127.0.0.1', port: 0, hostName: 'Studio', clientAppUrl: '' };
+  let enabled = false;
+  const reads = [];
+  const writes = [];
+  instance = await directLanExtension.create({
+    http: { register: ({ method, path, handle }) => routes.set(method + ' ' + path, handle) },
+    storage: {
+      get(id) {
+        reads.push(id);
+        if (!enabled) throw new Error('Plugin is not enabled');
+        return Promise.resolve({ revision: 7, value: saved });
+      },
+      put(input) {
+        writes.push(input);
+        if (!enabled) throw new Error('Plugin is not enabled');
+        return Promise.resolve({ revision: 8, value: input.value });
+      },
+    },
+  });
+  assert.deepEqual(reads, []);
+  assert.deepEqual(writes, []);
+  enabled = true;
+
+  const status = routes.get('GET /status');
+  const results = await Promise.all([status(), status()]);
+  for (const result of results) assert.deepEqual(result.body.status.settings, saved);
+  const next = { ...saved, hostName: 'Office' };
+  const connected = await routes.get('POST /connect')({ body: next });
+  assert.equal(connected.body.ok, true, connected.body.message);
+  assert.deepEqual(writes, [{ id: 'direct-lan-settings', expectedRevision: 7, value: next }]);
+  assert.deepEqual((await status()).body.status.settings, next);
+  assert.deepEqual(reads, ['direct-lan-settings']);
 });
 
 test(

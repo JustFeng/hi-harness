@@ -1,6 +1,6 @@
 {
   "name": "@justfeng/hi-harness-direct-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Direct LAN E2EE connector and pairing UI for hi harness",
   "license": "Apache-2.0",
   "type": "module",
