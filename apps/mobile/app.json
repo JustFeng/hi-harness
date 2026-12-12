@@ -36,7 +36,8 @@
         }
       ],
       "expo-secure-store",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/with-ios-scene.cjs"
     ]
   }
 }
