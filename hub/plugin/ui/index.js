@@ -30,6 +30,7 @@ export function mount(container, context) {
   let hostToken = '';
   let clientAppUrl = '';
   let hostName = '';
+  let editing = null;
   let pair = null;
   let qrVisible = false;
   let errorMsg = '';
@@ -57,11 +58,11 @@ export function mount(container, context) {
 
   function syncPolling() {
     if (pollTimer) {
-      clearInterval(pollTimer);
+      clearTimeout(pollTimer);
       pollTimer = null;
     }
-    if (!disposed && state.connected && state.hubState !== 'connected') {
-      pollTimer = setInterval(() => {
+    if (!disposed && state.connected) {
+      pollTimer = setTimeout(() => {
         if (!disposed) void refresh({ quiet: true });
       }, 2000);
     }
@@ -71,6 +72,12 @@ export function mount(container, context) {
     try {
       const res = await req('GET', '/status');
       if (!disposed && res?.ok) {
+        if (
+          quiet &&
+          (JSON.stringify(state) === JSON.stringify(res.status) ||
+            root.querySelector('[data-edit]'))
+        )
+          return syncPolling();
         state = res.status;
         if (!initializedForm && state.settings) {
           relayUrl = state.settings.relayUrl || '';
@@ -191,7 +198,8 @@ export function mount(container, context) {
           : state.devices
               .map(
                 (d) => `<div class="hc-row">
-                  <div><strong>${esc(d.deviceName)}</strong> <span class="hc-sub"><code>${esc(d.deviceId)}</code> · ${d.online ? t('在线', 'Online') : t('离线', 'Offline')}</span></div>
+                  <div class="hc-device"><strong>${esc(d.alias || d.deviceName)}</strong> ${d.deviceModel ? `<span class="hc-pill">${esc(d.deviceModel)}</span>` : ''}<br><span class="hc-sub"><code>${esc(d.deviceId)}</code> · ${d.online ? t('在线', 'Online') : t('离线', 'Offline')}</span></div>
+                  ${editing === d.deviceId ? `<form data-edit="${esc(d.deviceId)}"><input maxlength="64" value="${esc(d.alias)}" placeholder="${esc(d.deviceName)}" aria-label="${t('设备别名', 'Device alias')}" /><button class="hc-btn">${t('保存', 'Save')}</button><button type="button" data-cancel class="hc-btn">${t('取消', 'Cancel')}</button></form>` : `<button class="hc-btn" data-rename="${esc(d.deviceId)}">${t('改名', 'Rename')}</button>`}
                   <button class="hc-btn danger" data-revoke="${esc(d.deviceId)}">${t('撤销', 'Revoke')}</button>
                 </div>`,
               )
@@ -244,6 +252,7 @@ export function mount(container, context) {
     root.querySelector('#hc-toggle')?.addEventListener('click', async () => {
       try {
         errorMsg = '';
+        editing = null;
         const res = state.connected
           ? await req('POST', '/disconnect', {})
           : await req('POST', '/connect', { relayUrl, hostToken, clientAppUrl, hostName });
@@ -327,6 +336,34 @@ export function mount(container, context) {
       }
       render();
     });
+    root.querySelectorAll('[data-rename]').forEach((b) =>
+      b.addEventListener('click', () => {
+        editing = b.dataset.rename;
+        render();
+        root.querySelector('[data-edit] input')?.focus();
+      }),
+    );
+    root.querySelector('[data-cancel]')?.addEventListener('click', () => {
+      editing = null;
+      render();
+    });
+    root.querySelector('[data-edit]')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      try {
+        const res = await req('POST', '/rename-device', {
+          deviceId: form.dataset.edit,
+          alias: form.querySelector('input').value,
+        });
+        if (!res?.ok) throw new Error(res?.message || 'Rename failed');
+        state = res.status;
+        errorMsg = '';
+      } catch (error) {
+        errorMsg = error.message;
+      }
+      editing = null;
+      render();
+    });
     root.querySelectorAll('[data-revoke]').forEach((b) =>
       b.addEventListener('click', async () => {
         const res = await req('POST', '/revoke', { deviceId: b.getAttribute('data-revoke') });
@@ -349,7 +386,7 @@ export function mount(container, context) {
   return {
     unmount() {
       disposed = true;
-      if (pollTimer) clearInterval(pollTimer);
+      if (pollTimer) clearTimeout(pollTimer);
       root.remove();
       link.remove();
     },

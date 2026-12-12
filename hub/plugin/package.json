@@ -1,6 +1,6 @@
 {
-  "name": "@justfeng/hi-harness-hub-plugin-dev",
-  "version": "0.1.1",
+  "name": "@justfeng/hi-harness-hub-plugin",
+  "version": "0.1.0",
   "description": "Outbound E2EE Hub connector and pairing UI for hi harness",
   "license": "Apache-2.0",
   "type": "module",
@@ -52,11 +52,11 @@
       "files": [
         {
           "path": "index.js",
-          "sha256": "0524bac27c0072c479436301605da3933202ae6b10b124f56fa22651282bf938"
+          "sha256": "b5805cca1279a42c995a4cc09905f6c6a47c5e0b94b708a5bdbb69dd2c898c66"
         },
         {
           "path": "style.css",
-          "sha256": "651caac126fcee7f8a8d6649b72b389ced34e97c408456593a4d41e7cf14d443"
+          "sha256": "cf9fbe33c9be1e74e6a662f423bef19c72e0037bf2aeb3f5092f71917de649dd"
         }
       ]
     }

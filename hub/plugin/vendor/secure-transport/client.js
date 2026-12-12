@@ -4,7 +4,7 @@ import { createSyncConnection, } from './sync.js';
  * Pair a new device with a Runtime Host over any WireChannel (Direct or Zero-Knowledge Hub).
  * The pairCode and device identity are sealed under the host's pinned X25519 public key.
  */
-export async function pairDevice({ hostId, hostSignPublic, hostDhPublic, pairCode, deviceIdentity, deviceName = 'Mobile Device', channel, signal, }) {
+export async function pairDevice({ hostId, hostSignPublic, hostDhPublic, pairCode, deviceIdentity, deviceName = 'Unknown Device', deviceModel, channel, signal, }) {
     if ((await computeIdentityId(hostSignPublic)) !== hostId)
         throw new Error('host_id_mismatch');
     const { envelope, ephPrivateKey } = await sealPairingRequest({
@@ -13,6 +13,7 @@ export async function pairDevice({ hostId, hostSignPublic, hostDhPublic, pairCod
         pairCode,
         deviceIdentity,
         deviceName,
+        ...(deviceModel ? { deviceModel } : {}),
     });
     const response = await channel.exchange(envelope, signal);
     if (response.type !== 'pair_ack')

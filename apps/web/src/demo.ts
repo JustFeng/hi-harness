@@ -46,6 +46,7 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
   const save = (id: string, patch: Partial<Snapshot>) =>
     chats.set(id, { ...chats.get(id)!, ...patch });
   return {
+    attachments: undefined,
     async conversations() {
       return conversations;
     },

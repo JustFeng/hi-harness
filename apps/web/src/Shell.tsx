@@ -15,11 +15,15 @@ import type { Preferences, Session } from './main';
 import {
   runtime,
   runDetails,
+  extractMedia,
   type Agent,
   type Conversation,
   type Permission,
   type Runtime,
 } from './runtime';
+import { DeviceField, StatusPill } from './Connection';
+import { deviceProfile, syncProfile } from './device-info';
+import { AttachmentView } from './AttachmentView';
 import { demo } from './demo';
 
 export function Brand() {
@@ -248,13 +252,21 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
             {(page === 'chat' && current?.title) || pages.find((p) => p[0] === page)?.[2]}
           </strong>
           <small className="signal">
-            {session === 'demo'
-              ? t('离线演示', 'Demo Mode')
-              : session.host.hostName + ' · Hub E2EE'}
+            {session === 'demo' ? (
+              t('离线演示', 'Demo Mode')
+            ) : (
+              <>
+                <b>{session.host.hostName}</b>
+                <StatusPill host={session.host} sync={state} />
+              </>
+            )}
           </small>
         </header>
         {session !== 'demo' && state !== 'connected' && (
-          <ConnectionStatusBanner state={state} transport="Hub E2EE" />
+          <ConnectionStatusBanner
+            state={state}
+            transport={session.host.directUrl ? 'Direct LAN' : 'Hub E2EE'}
+          />
         )}
         {page === 'chat' ? (
           chatId ? (
@@ -284,6 +296,22 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
 }
 function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) {
   const t = useCopy();
+  const [name, setName] = useState(() => deviceProfile().deviceName);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  async function save() {
+    if (session === 'demo') return;
+    setSaving(true);
+    setMessage('');
+    try {
+      setName(await syncProfile(session.hub, name));
+      setMessage(t('已同步', 'Synced'));
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <>
       <h2>{t('偏好设置', 'Preferences')}</h2>
@@ -298,16 +326,25 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
         {t('语言', 'Language')}
         <button onClick={toggleLanguage}>{t('English', '简体中文')}</button>
       </div>
-      <h2>{session === 'demo' ? t('离线演示', 'Demo Mode') : 'Hub E2EE'}</h2>
+      <h2>{session === 'demo' ? t('离线演示', 'Demo Mode') : session.host.hostName}</h2>
       {session !== 'demo' && (
-        <dl>
-          <dt>hostId</dt>
-          <dd>{session.host.hostId}</dd>
-          <dt>deviceId</dt>
-          <dd>{session.host.identity.id}</dd>
-          <dt>relayUrl</dt>
-          <dd>{session.host.relayUrl}</dd>
-        </dl>
+        <>
+          <fieldset disabled={saving} className="profile">
+            <DeviceField name={name} setName={setName} />
+            <button className="primary" disabled={!name.trim()} onClick={save}>
+              {t('保存并同步到电脑', 'Save & Sync')}
+            </button>
+            <span role="status">{message}</span>
+          </fieldset>
+          <dl>
+            <dt>hostId</dt>
+            <dd>{session.host.hostId}</dd>
+            <dt>deviceId</dt>
+            <dd>{session.host.identity.id}</dd>
+            <dt>{session.host.directUrl ? 'Direct LAN' : 'Hub E2EE'}</dt>
+            <dd>{session.host.directUrl ?? session.host.relayUrl}</dd>
+          </dl>
+        </>
       )}
       <div className="actions">
         <button onClick={() => leave()}>{t('断开连接', 'Disconnect')}</button>
@@ -416,6 +453,8 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
   const [text, setText] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const pending = useRef<{ text: string; key: string } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const chat = result.data;
@@ -439,11 +478,17 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
     }
   }
   function send() {
-    if (!text.trim() || busy || running || chat?.canSend === false) return;
+    if ((!text.trim() && !files.length) || busy || running || chat?.canSend === false) return;
     if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() };
     const key = pending.current.key;
     void act(async () => {
-      await api.send(id, text, key);
+      await api.send(
+        id,
+        text,
+        key,
+        files.map((f) => f.id),
+      );
+      setFiles([]);
       pending.current = null;
       setText('');
     });
@@ -454,21 +499,30 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
         <div className="content messages">
           <Feedback {...result} />
           {!chat.messages.length && <p>{t('开始对话', 'Start a conversation')}</p>}
-          {chat.messages.map((m) => (
-            <MessageBubble
-              key={m.id}
-              role={m.role}
-              text={m.text}
-              timestamp={
-                m.createdAt
-                  ? new Date(m.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
-                  : undefined
-              }
-            />
-          ))}
+          {chat.messages.map((m) => {
+            const media = extractMedia(m);
+            return (
+              <MessageBubble
+                key={m.id}
+                role={m.role}
+                text={media.text}
+                attachments={
+                  api.attachments &&
+                  media.items.map((item) => (
+                    <AttachmentView key={item.path} item={item} read={api.attachments!.read} />
+                  ))
+                }
+                timestamp={
+                  m.createdAt
+                    ? new Date(m.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : undefined
+                }
+              />
+            );
+          })}
           {!!steps.length && <RunStepsTimeline steps={steps} />}
           {approvals.map((a) => (
             <fieldset key={a.id} disabled={busy} inert={busy}>
@@ -493,6 +547,18 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
       </div>
       <div className="content compose">
         {error && <p role="alert">{error}</p>}
+        {files.map((file) => (
+          <button
+            key={file.id}
+            disabled={busy}
+            onClick={() => {
+              pending.current = null;
+              setFiles(files.filter((f) => f !== file));
+            }}
+          >
+            {file.name} ×
+          </button>
+        ))}
         <textarea
           value={text}
           disabled={busy}
@@ -507,6 +573,32 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
           }}
         />
         <div className="row">
+          {api.attachments && (
+            <>
+              <input
+                hidden
+                type="file"
+                ref={picker}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file)
+                    void act(async () => {
+                      const uploaded = await api.attachments!.upload(file);
+                      pending.current = null;
+                      setFiles((prev) => [...prev, uploaded]);
+                    });
+                }}
+              />
+              <button
+                disabled={busy || running}
+                aria-label={t('添加附件', 'Add attachment')}
+                onClick={() => picker.current?.click()}
+              >
+                ＋
+              </button>
+            </>
+          )}
           <select
             aria-label={t('权限', 'Permissions')}
             value={chat.permission ?? 'ask'}
@@ -528,7 +620,7 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
           ) : (
             <button
               className="primary"
-              disabled={busy || !text.trim() || chat.canSend === false}
+              disabled={busy || (!text.trim() && !files.length) || chat.canSend === false}
               onClick={send}
             >
               {t('发送', 'Send')} ↑

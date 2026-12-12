@@ -9,6 +9,13 @@ function flag(name, fallback = '') {
   return fallback;
 }
 
+if (args.includes('--help')) {
+  console.log(
+    'npx -y @justfeng/hi-harness-hub-service [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
+  );
+  process.exit(0);
+}
+
 const host = flag('host', process.env.HUB_HOST ?? '0.0.0.0');
 const port = Number(flag('port', process.env.HUB_PORT ?? '8787'));
 const hostToken = flag('host-token', process.env.HUB_HOST_TOKEN ?? '');
@@ -26,10 +33,15 @@ const tls =
     ? { cert: await readFile(certPath), key: await readFile(keyPath) }
     : undefined;
 
+const dataDir = flag('data-dir', process.env.HUB_DATA_DIR);
 const relay = await startHubRelayServer({
   host,
   port,
   tls,
+  dataDir,
+  logRetention: flag('log-retention', process.env.HUB_LOG_RETENTION) || undefined,
+  logHours: Number(flag('log-hours', process.env.HUB_LOG_HOURS ?? '24')),
+  statsFile: flag('stats-file', process.env.HUB_STATS_FILE),
   hostToken: hostToken || undefined,
   adminToken: adminToken || undefined,
 });
@@ -37,6 +49,7 @@ const relay = await startHubRelayServer({
 console.info(
   `Zero-Knowledge Hub Relay listening on ${host}:${relay.port} (${relay.tls ? 'HTTPS/WSS' : 'HTTP/WS'})`,
 );
+console.info(`  dataDir: ${dataDir || 'none'} · logRetention: ${relay.logHours}h`);
 console.info(`  Admin UI:    ${relay.adminUrl}`);
 console.info(`  Health:      GET  ${relay.url}/healthz`);
 console.info(

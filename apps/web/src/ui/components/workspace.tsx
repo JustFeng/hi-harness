@@ -134,7 +134,7 @@ export type ConnectionState =
   | 'unauthorized';
 export interface ConnectionStatusBannerProps {
   state: ConnectionState;
-  transport: 'Hub E2EE' | 'Direct TLS' | 'Mock';
+  transport: 'Hub E2EE' | 'Direct TLS' | 'Direct LAN' | 'Hub E2EE / Direct LAN' | 'Mock';
   onRetry?: () => void;
 }
 export function ConnectionStatusBanner({ state, transport, onRetry }: ConnectionStatusBannerProps) {

@@ -197,7 +197,7 @@ export const hubConnectorExtension = {
       },
     },
     kind: 'extension',
-    version: '0.1.1',
+    version: '0.1.0',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],
@@ -372,6 +372,19 @@ export const hubConnectorExtension = {
         if (!active) return ok({ cleared: 0, status: statusPayload() });
         const cleared = active.host.clearPairInvites();
         return ok({ cleared, status: statusPayload() });
+      },
+    });
+
+    api.http.register({
+      method: 'POST',
+      path: '/rename-device',
+      async handle({ body }) {
+        if (!active) return fail('not_connected', 'Not connected.');
+        if (typeof body?.alias !== 'string') return fail('invalid_alias', 'Invalid alias.');
+        const device = await active.host.renameDevice(body.deviceId, body.alias);
+        return device
+          ? ok({ device, status: statusPayload() })
+          : fail('not_found', 'Device not found.');
       },
     });
 

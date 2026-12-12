@@ -82,6 +82,7 @@ test(
     const opened = once(host, 'message');
     const stream = new WebSocket(
       url.replace('http:', 'ws:') + '/v1/relay/stream?hostId=' + hostId + '&deviceId=' + deviceId,
+      { headers: { 'user-agent': 'Android Chrome/100' } },
     );
     await once(stream, 'open');
     const { streamId } = JSON.parse((await opened)[0]);
@@ -94,6 +95,9 @@ test(
     host.send(JSON.stringify(forwarded));
     assert.deepEqual(JSON.parse((await inbound)[0]), frame);
     const metadata = await (await fetch(stats, { headers: auth(adminToken) })).json();
+    assert.equal(metadata.devices[0].uaHint, 'Android · Chrome');
+    for (const key of ['deviceName', 'deviceModel', 'alias', 'hostName'])
+      assert.ok(!JSON.stringify(metadata).includes(key));
     assert.equal(metadata.summary.activeStreams, 1);
     assert.equal(metadata.summary.rpcCount, 1);
     for (const value of [hostToken, adminToken, 'ciphertext', 'opaque'])
@@ -107,3 +111,124 @@ test(
     await closed;
   },
 );
+
+test('recent activity is bounded and expires independently from hourly rollups', async (t) => {
+  const { createAnalytics } = await import('../analytics.mjs');
+  let time = Date.UTC(2026, 1, 1);
+  const a = await createAnalytics({ logRetention: '2h', seenDevices: new Map(), now: () => time });
+  const query = (type, q = '') => a.query(type, new URLSearchParams(q));
+  for (let i = 0; i < 5001; i++) a.record('rpc', hostId, deviceId, 10);
+  assert.equal(query('recent', 'limit=5000').events.length, 5000);
+  time += 3 * 3600000;
+  assert.deepEqual(query('recent').events, []);
+  assert.equal(query('hourly').hourly[0].bytesRelayed, 50010);
+  time += 720 * 3600000;
+  assert.equal(query('hourly', 'hours=800').hourly[0].rpcCount, 5001);
+  await a.close();
+});
+
+test('CORS host probe and admin-only metadata survive the configured restart boundary', async (t) => {
+  const { mkdtemp, rm, readFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dir = await mkdtemp(tmpdir() + '/relay-');
+  const options = { host: '127.0.0.1', port: 0, statsFile: dir + '/stats.json' };
+  let server = await startHubRelayServer(options);
+  t.after(async () => {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const get = async (path) =>
+    (await fetch(server.url + '/api/' + path, { headers: auth(server.adminToken) })).json();
+  const probe = async (online) => {
+    const res = await fetch(server.url + '/v1/relay/host-status?hostId=' + hostId);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(await res.json(), { ok: true, hostId, online });
+  };
+  await probe(false);
+  const host = new WebSocket(server.url.replace('http', 'ws') + '/v1/relay/host?hostId=' + hostId, {
+    headers: auth(server.hostToken),
+  });
+  await once(host, 'open');
+  await probe(true);
+  host.on('message', (raw) => {
+    const { reqId } = JSON.parse(raw);
+    host.send(JSON.stringify({ kind: 'rpc_res', reqId, envelope: { ciphertext: 'opaque' } }));
+  });
+  for (const id of [deviceId, 'c'.repeat(24)]) {
+    await fetch(server.url + '/v1/relay/rpc', {
+      method: 'POST',
+      headers: { 'user-agent': 'private iPhone Safari/1' },
+      body: JSON.stringify({
+        deviceId: id,
+        targetHostId: hostId,
+        envelope: { ciphertext: 'opaque' },
+      }),
+    });
+  }
+  for (const type of ['recent', 'hourly']) {
+    assert.equal((await fetch(server.url + '/api/analytics/' + type)).status, 401);
+  }
+  const filter = '?deviceId=' + deviceId;
+  const rows = (await get('analytics/hourly' + filter)).hourly;
+  assert.equal(rows[0].uaHint, 'iPhone · Safari');
+  assert.equal(rows[0].rpcCount, 1);
+  const overall = (await get('analytics/hourly')).hourly[0];
+  assert.equal(overall.uniqueDevices, 2);
+  assert.equal(overall.bytesRelayed, server.stats().summary.bytesRelayed);
+  assert.deepEqual(
+    (await get('analytics/recent' + filter)).events.map((d) => d.deviceId),
+    [deviceId],
+  );
+  await server.close();
+  const saved = await readFile(options.statsFile, 'utf8');
+  for (const text of ['opaque', '127.0.0.1', 'private', server.hostToken, server.adminToken])
+    assert.ok(!saved.includes(text));
+  server = await startHubRelayServer(options);
+  assert.deepEqual((await get('analytics/hourly' + filter)).hourly, rows);
+  assert.equal(
+    (await get('stats')).devices.find((d) => d.deviceId === deviceId).lastSeenAt,
+    rows[0].lastSeenAt,
+  );
+});
+test('data directory restores recent events, UTC cohorts and single-device heatmaps', async (t) => {
+  const { createAnalytics } = await import('../analytics.mjs');
+  const { mkdtemp, rm, stat } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dataDir = await mkdtemp(tmpdir() + '/analytics-');
+  const day = 86400000,
+    firstSeenAt = Date.now() - day;
+  const seenDevices = new Map([
+    [deviceId, { deviceId, hostId, firstSeenAt, lastSeenAt: firstSeenAt }],
+  ]);
+  let time = firstSeenAt;
+  const a = await createAnalytics({ dataDir, logRetention: '7d', seenDevices, now: () => time });
+  a.record('rpc', hostId, deviceId, 12);
+  time += day;
+  a.record('stream_open', hostId, deviceId, 30);
+  a.record('rpc', hostId, 'd'.repeat(24), 50);
+  await a.close();
+  for (const file of ['hourly-analytics.json', 'recent-events.json'])
+    assert.equal((await stat(dataDir + '/' + file)).mode & 0o777, 0o600);
+  const server = await startHubRelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    dataDir,
+    logRetention: '7d',
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const api = server.url + '/api/analytics/';
+  assert.equal((await fetch(api + 'summary')).status, 401);
+  const get = async (p) => (await fetch(api + p, { headers: auth(server.adminToken) })).json();
+  const s = await get('summary?days=7&deviceId=' + deviceId);
+  assert.equal(s.heatmap.length, 7);
+  assert.equal(s.heatmap[6].hours.length, 24);
+  assert.equal(s.heatmap[6].hours[new Date(time).getUTCHours()].bytesRelayed, 30);
+  assert.equal(s.d1Retention, 1);
+  assert.equal(s.d7Retention, null);
+  assert.equal(s.todayActiveDevices, 1);
+  assert.equal((await get('summary')).todayActiveDevices, 2);
+  assert.equal((await get('recent')).events.length, 3);
+});

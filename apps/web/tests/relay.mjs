@@ -40,7 +40,7 @@ function crypt(key, iv, aad, body) {
     Buffer.concat([cipher.update(JSON.stringify(body)), cipher.final(), cipher.getAuthTag()]),
   );
 }
-export async function relay(t) {
+export async function relay(t, { onPing, onRequest } = {}) {
   const signer = generateKeyPairSync('ed25519'),
     dh = generateKeyPairSync('x25519');
   const hostId = id(pub(signer)),
@@ -153,12 +153,16 @@ export async function relay(t) {
       );
     };
     const req = transform(f.type, 'c2s', f.ciphertext);
+    if (stream && req.type === 'ping') {
+      onPing();
+      return null;
+    }
     if (stream) assert.equal(req.type, 'auth');
     if (req.path === '/replay') return previous;
     const type = stream ? 'sync_frame' : 'rpc_res';
     const payload = stream
       ? { type: 'ready', agentId: req.agentId }
-      : { ok: true, requestSeq: f.seq, status: 200, body: req };
+      : { ok: true, requestSeq: f.seq, status: 200, body: onRequest ? onRequest(req) : req };
     const res = { ...f, type, direction: 's2c', ciphertext: transform(type, 's2c', payload) };
     if (!stream) previous = res;
     return res;
@@ -177,8 +181,9 @@ export async function relay(t) {
     assert.equal(params.get('hostId'), hostId);
     socket.on('message', (data) => {
       const envelope = handle(JSON.parse(data), socket);
+      if (!envelope) return;
       socket.send(JSON.stringify({ envelope }));
-      if (envelope.type === 'sync_frame') socket.close();
+      if (!onPing && envelope.type === 'sync_frame') socket.close();
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

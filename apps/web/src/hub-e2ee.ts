@@ -10,6 +10,7 @@ import {
   sealPairingRequest,
 } from './crypto.ts';
 
+import { deviceProfile, rememberName } from './device-info.ts';
 import { createHubRelayChannel } from './channel.ts';
 import { parseHubPairingUri, type HubPairingInvite } from './pairing.ts';
 export { parseHubPairingUri };
@@ -18,7 +19,16 @@ type SyncSocket = { ping(): void; close(): void };
 type Receiver = { message(event: SyncEvent): void; error(err: Error): void; close(): void };
 import type { Frame, Identity, Session } from './crypto.ts';
 import type { WireChannel } from './channel.ts';
+export type RawResponse = {
+  status: number;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+  bodyText?: string;
+};
 type Request = {
+  raw?: boolean;
+  bodyBase64?: string;
+  responseType?: 'base64' | 'text';
   method: 'GET' | 'POST';
   path: string;
   headers?: Record<string, string>;
@@ -41,13 +51,15 @@ export async function pairDevice({
   hostDhPublic,
   pairCode,
   deviceIdentity,
-  deviceName = 'Web Client',
+  deviceName = 'Unknown Device',
+  deviceModel,
   channel,
   signal,
 }: ClientOptions & {
   hostDhPublic: string;
   pairCode: string;
   deviceName?: string;
+  deviceModel?: string;
   signal?: AbortSignal;
 }) {
   if ((await computeIdentityId(hostSignPublic)) !== hostId) throw new Error('host_id_mismatch');
@@ -57,6 +69,7 @@ export async function pairDevice({
     pairCode,
     deviceIdentity,
     deviceName,
+    ...(deviceModel ? { deviceModel } : {}),
   });
   const response = await channel.exchange(
     envelope,
@@ -311,7 +324,17 @@ export async function createSecureTransport({
       cursor: string | undefined,
       socket: SyncSocket | undefined;
     let retryTimer: ReturnType<typeof setTimeout>, heartbeat: ReturnType<typeof setInterval>;
+    function resume() {
+      if (stopped || closed || globalThis.document?.hidden) return;
+      if (!socket) {
+        clearTimeout(retryTimer);
+        start();
+      } else checkHeartbeat();
+    }
+    let checkHeartbeat = () => {};
     function stop() {
+      globalThis.window?.removeEventListener('online', resume);
+      globalThis.document?.removeEventListener('visibilitychange', resume);
       stopped = true;
       clearTimeout(retryTimer);
       clearInterval(heartbeat);
@@ -321,6 +344,8 @@ export async function createSecureTransport({
     function retry() {
       clearInterval(heartbeat);
       if (stopped || closed) return;
+      socket = undefined;
+      clearTimeout(retryTimer);
       state('reconnecting');
       retryTimer = setTimeout(start, Math.min(30000, 500 * 2 ** attempts++));
     }
@@ -359,22 +384,31 @@ export async function createSecureTransport({
           },
           close: retry,
         });
-        heartbeat = setInterval(() => {
-          if (Date.now() - last > (ready ? 45000 : 15000)) {
+        checkHeartbeat = () => {
+          if (Date.now() - last >= (ready ? 30000 : 15000)) {
             socket?.close();
             retry();
           } else socket?.ping();
-        }, 10000);
+        };
+        heartbeat = setInterval(checkHeartbeat, 15000);
       } catch {
         retry();
       }
     }
+    globalThis.window?.addEventListener('online', resume);
+    globalThis.document?.addEventListener('visibilitychange', resume);
     subscriptions.add(stop);
     state('connecting');
     start();
     return stop;
   }
   return {
+    requestRaw(input: Request, signal?: AbortSignal) {
+      return rpc(
+        { ...input, raw: true },
+        signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+      ) as Promise<RawResponse>;
+    },
     request<T>(path: string, body?: unknown, agentId?: string) {
       return rpc({
         path,
@@ -394,7 +428,10 @@ export async function createSecureTransport({
   };
 }
 
-export type Host = Pick<HubPairingInvite, 'hostName' | 'hostId' | 'relayUrl' | 'hostSignPublic'> & {
+export type Host = Pick<
+  HubPairingInvite,
+  'hostName' | 'hostId' | 'relayUrl' | 'directUrl' | 'hostSignPublic'
+> & {
   identity: Identity;
 };
 function options(host: Host) {
@@ -407,20 +444,31 @@ function options(host: Host) {
       hostId,
       deviceId: identity.id,
       relayUrl,
+      directUrl: host.directUrl,
       allowInsecureLoopbackHttp: true,
     }),
   };
 }
 
-export async function pair(uri: string): Promise<Host> {
+export async function pair(uri: string, name?: string): Promise<Host> {
   const invite = parseHubPairingUri(uri);
   const { hostName, hostId, relayUrl, hostSignPublic } = invite;
-  const host = { hostName, hostId, relayUrl, hostSignPublic, identity: await generateIdentity() };
+  const profile = deviceProfile(name);
+  const host = {
+    hostName,
+    hostId,
+    relayUrl,
+    directUrl: invite.directUrl,
+    hostSignPublic,
+    identity: await generateIdentity(),
+  };
   await pairDevice({
     ...options(host),
+    ...profile,
     hostDhPublic: invite.hostDhPublic,
     pairCode: invite.pairCode,
   });
+  rememberName(profile.deviceName);
   return host;
 }
 

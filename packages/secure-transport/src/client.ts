@@ -48,13 +48,15 @@ export async function pairDevice({
   hostDhPublic,
   pairCode,
   deviceIdentity,
-  deviceName = 'Mobile Device',
+  deviceName = 'Unknown Device',
+  deviceModel,
   channel,
   signal,
 }: ClientOptions & {
   hostDhPublic: string;
   pairCode: string;
   deviceName?: string;
+  deviceModel?: string;
   signal?: AbortSignal;
 }) {
   if ((await computeIdentityId(hostSignPublic)) !== hostId) throw new Error('host_id_mismatch');
@@ -64,6 +66,7 @@ export async function pairDevice({
     pairCode,
     deviceIdentity,
     deviceName,
+    ...(deviceModel ? { deviceModel } : {}),
   });
   const response = await channel.exchange(envelope, signal);
   if (response.type !== 'pair_ack') throw new Error('invalid_pairing_ack');

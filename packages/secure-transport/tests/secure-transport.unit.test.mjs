@@ -316,3 +316,30 @@ test('connector handles connect timeout, bounded backoff, heartbeat and a sleep 
   tick(30000);
   assert.equal(sockets.length, 3);
 });
+
+test('device profile is private, session scoped and independent of the host alias', async (t) => {
+  const { options, host, frames } = await setup();
+  await pairDevice({ ...options, deviceName: ' Phone\n ', deviceModel: 'iPhone Safari' });
+  const client = await createSecureTransport(options);
+  t.after(() => client.close());
+  const id = client.deviceId;
+  assert.equal(host.listDevices()[0].deviceName, 'Phone');
+  assert.equal(host.listDevices()[0].deviceModel, 'iPhone Safari');
+  assert.equal(await host.renameDevice('missing', 'no'), false);
+  assert.equal((await host.renameDevice(id, ' Guest ')).alias, 'Guest');
+  assert.deepEqual(
+    await client.chat.request('/v1/client/device-profile', 'POST', {
+      deviceId: 'missing',
+      deviceName: 'Tablet'.repeat(30),
+      deviceModel: 'iPad',
+      alias: 'bad',
+    }),
+    { ok: true },
+  );
+  const d = host.listDevices()[0];
+  assert.equal(d.alias, 'Guest');
+  assert.equal(d.deviceModel, 'iPad');
+  assert.equal(d.deviceName.length, 64);
+  for (const value of ['Guest', 'Tablet', 'Phone', 'iPad', options.pairCode, options.hostName])
+    assert.ok(!JSON.stringify(frames).includes(value));
+});

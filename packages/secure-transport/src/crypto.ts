@@ -372,22 +372,36 @@ export async function deriveSessionKeys({
   return { c2sKey, s2cKey };
 }
 
+export function cleanLabel(value: unknown) {
+  return typeof value === 'string'
+    ? value
+        .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
+        .trim()
+        .slice(0, 64)
+        .replace(/[\ud800-\udbff]$/, '')
+    : '';
+}
+
 /** Seal a pairing request so even an untrusted Hub cannot read pairCode or device info. */
 export async function sealPairingRequest({
   hostId,
   hostDhPublic,
   pairCode,
   deviceIdentity,
-  deviceName = 'Mobile Device',
+  deviceName = 'Unknown Device',
+  deviceModel,
 }: {
   hostId: string;
   hostDhPublic: string;
   pairCode: string;
   deviceIdentity: Identity;
   deviceName?: string;
+  deviceModel?: string;
 }): Promise<{ envelope: PairRequest; ephPrivateKey: Key }> {
   const eph = await ephemeralKeyPair();
   const ephPub = eph.publicKey;
+  deviceName = cleanLabel(deviceName) || 'Unknown Device';
+  deviceModel = cleanLabel(deviceModel);
   const canonical = `pair-v1|${hostId}|${pairCode}|${deviceIdentity.id}|${deviceIdentity.signPublic}|${deviceIdentity.dhPublic}|${deviceName}`;
   const sig = await sign(deviceIdentity.signPrivateJwk, canonical);
 
@@ -402,6 +416,7 @@ export async function sealPairingRequest({
       deviceSignPublic: deviceIdentity.signPublic,
       deviceDhPublic: deviceIdentity.dhPublic,
       deviceName,
+      ...(deviceModel ? { deviceModel } : {}),
       sig,
     }),
   );
@@ -442,6 +457,7 @@ export async function openPairingRequest({
     deviceSignPublic: string;
     deviceDhPublic: string;
     deviceName: string;
+    deviceModel?: string;
     deviceId: string;
     pairCode: string;
     sig: string;
@@ -457,7 +473,12 @@ export async function openPairingRequest({
   const canonical = `pair-v1|${hostIdentity.id}|${data.pairCode}|${data.deviceId}|${data.deviceSignPublic}|${data.deviceDhPublic}|${data.deviceName}`;
   const valid = await verify(data.deviceSignPublic, data.sig, canonical);
   if (!valid) throw new Error('invalid_device_signature');
-  return { ...data, clientEphPub: envelope.ephPub };
+  return {
+    ...data,
+    deviceName: cleanLabel(data.deviceName) || 'Unknown Device',
+    deviceModel: cleanLabel(data.deviceModel),
+    clientEphPub: envelope.ephPub,
+  };
 }
 
 export async function sealPairingAck({

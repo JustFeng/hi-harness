@@ -4,6 +4,7 @@ import { createServer as createHttpsServer } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAnalytics, uaHint } from './analytics.mjs';
 import { WebSocketServer } from 'ws';
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
@@ -27,7 +28,7 @@ function extractToken(req, reqUrl) {
 }
 
 /**
- * Stateless Zero-Knowledge Hub Relay Server with 2-role credential isolation:
+ * Zero-Knowledge Hub Relay Server with 2-role credential isolation:
  * - hostToken  (required by default): authorizes Runtime Host outbound registration (/v1/relay/host).
  * - adminToken (required by default): authorizes Admin dashboard & management APIs (/api/stats, /api/hosts/:id/disconnect).
  * Client authentication is handled end-to-end by the Runtime Host (one-time QR pairCode + Ed25519 device keys).
@@ -44,6 +45,10 @@ export async function startHubRelayServer({
   maxRequestsPerMinute = 300,
   heartbeatMs = 20_000,
   onWireFrame,
+  logHours,
+  logRetention,
+  dataDir,
+  statsFile,
 } = {}) {
   const effectiveHostToken = hostToken || randomBytes(24).toString('base64url');
   const effectiveAdminToken = adminToken || randomBytes(24).toString('base64url');
@@ -60,6 +65,13 @@ export async function startHubRelayServer({
   const startedAt = Date.now();
   const hostEntries = new Map(); // hostId -> { ws, ip, connectedAt, lastSeenAt, rpcCount, frameCount, bytesRelayed, devices: Map<deviceId, lastSeenAt> }
   const seenDevices = new Map(); // deviceId -> { hostId, firstSeenAt, lastSeenAt, rpcCount, onlineStreams }
+  const analytics = await createAnalytics({
+    seenDevices,
+    logHours,
+    logRetention,
+    dataDir,
+    statsFile,
+  });
   const pendingRpcs = new Map(); // reqId -> { resolve, reject, timer, hostId }
   const clientStreams = new Map(); // streamId -> { ws, hostId, deviceId, ip, openedAt }
   const rateBuckets = new Map(); // ip -> { count, resetAt }
@@ -101,6 +113,7 @@ export async function startHubRelayServer({
   }
 
   function touchDevice(deviceId, hostId, { rpc = false, streamDelta = 0 } = {}) {
+    if (streamDelta === -1) analytics.record('stream_close', hostId, deviceId);
     if (typeof deviceId !== 'string' || !/^[a-f0-9]{16,64}$/i.test(deviceId)) return;
     const now = Date.now();
     const entry = seenDevices.get(deviceId) ?? {
@@ -140,6 +153,7 @@ export async function startHubRelayServer({
       .slice(0, 100)
       .map((d) => ({
         deviceId: d.deviceId,
+        uaHint: d.uaHint,
         hostId: d.hostId,
         online: d.onlineStreams > 0,
         onlineStreams: d.onlineStreams,
@@ -224,15 +238,20 @@ export async function startHubRelayServer({
     }
 
     // Admin routes strictly require adminToken
-    if (req.method === 'GET' && reqUrl.pathname === '/api/stats') {
+    const report = /^\/api\/analytics\/(hourly|recent|summary)$/.exec(reqUrl.pathname);
+    if (req.method === 'GET' && (reqUrl.pathname === '/api/stats' || report)) {
       if (!checkRole(req, reqUrl, 'admin')) {
         totals.authRejectedCount++;
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'admin_unauthorized' }));
         return;
       }
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(statsSnapshot()));
+      const data = report ? analytics.query(report[1], reqUrl.searchParams) : statsSnapshot();
+      res.writeHead(data.error ? 400 : 200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+      });
+      res.end(JSON.stringify(data));
       return;
     }
 
@@ -307,7 +326,15 @@ export async function startHubRelayServer({
       hostEntry.rpcCount++;
       hostEntry.bytesRelayed += total;
       hostEntry.lastSeenAt = Date.now();
-      touchDevice(body.deviceId ?? body.envelope?.deviceId, body.targetHostId, { rpc: true });
+      const deviceId = body.deviceId ?? body.envelope?.deviceId;
+      touchDevice(deviceId, body.targetHostId, { rpc: true });
+      analytics.record(
+        'rpc',
+        body.targetHostId,
+        deviceId,
+        total,
+        uaHint(req.headers['user-agent']),
+      );
 
       const reqId = randomUUID();
       try {
@@ -330,6 +357,7 @@ export async function startHubRelayServer({
         const outBytes = Buffer.byteLength(outText);
         totals.bytesRelayed += outBytes;
         hostEntry.bytesRelayed += outBytes;
+        analytics.record(null, body.targetHostId, deviceId, outBytes);
         onWireFrame?.('h2c_rpc', outText);
         res.writeHead(result.status ?? 200, { 'content-type': 'application/json' });
         res.end(outText);
@@ -392,6 +420,7 @@ export async function startHubRelayServer({
           devices: prev?.devices ?? new Map(),
         };
         hostEntries.set(hostId, entry);
+        analytics.record('host_online', hostId);
 
         ws.on('error', () => ws.terminate());
         ws.on('pong', () => {
@@ -442,6 +471,7 @@ export async function startHubRelayServer({
               totals.bytesRelayed += outBytes;
               entry.frameCount++;
               entry.bytesRelayed += outBytes;
+              analytics.record(null, hostId, client.deviceId, outBytes);
               onWireFrame?.('h2c_stream', outText);
               client.ws.send(outText);
             }
@@ -460,6 +490,7 @@ export async function startHubRelayServer({
         });
         ws.on('close', () => {
           if (hostEntries.get(hostId)?.ws === ws) hostEntries.delete(hostId);
+          analytics.record('host_offline', hostId);
           for (const [id, pending] of pendingRpcs) {
             if (pending.host !== ws) continue;
             pendingRpcs.delete(id);
@@ -495,6 +526,7 @@ export async function startHubRelayServer({
         ws.on('error', () => ws.terminate());
         clientStreams.set(streamId, { ws, hostId, deviceId, host: hostEntry.ws });
         touchDevice(deviceId, hostId, { streamDelta: 1 });
+        analytics.record('stream_open', hostId, deviceId, 0, uaHint(req.headers['user-agent']));
         hostEntry.ws.send(JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip }));
 
         ws.on('message', (raw) => {
@@ -504,6 +536,7 @@ export async function startHubRelayServer({
           totals.bytesRelayed += bytes;
           hostEntry.frameCount++;
           hostEntry.bytesRelayed += bytes;
+          analytics.record(null, hostId, deviceId, bytes);
           hostEntry.lastSeenAt = Date.now();
           onWireFrame?.('c2h_stream', text);
           try {
@@ -572,6 +605,7 @@ export async function startHubRelayServer({
     port: addr.port,
     hostToken: effectiveHostToken || null,
     adminToken: effectiveAdminToken || null,
+    logHours: analytics.logHours,
     stats: statsSnapshot,
     async close() {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -581,8 +615,8 @@ export async function startHubRelayServer({
       }
       pendingRpcs.clear();
       for (const ws of wss.clients) ws.terminate();
-      wss.close();
-      await new Promise((r) => server.close(r));
+      await Promise.all([new Promise((r) => wss.close(r)), new Promise((r) => server.close(r))]);
+      await analytics.close();
     },
   };
 }

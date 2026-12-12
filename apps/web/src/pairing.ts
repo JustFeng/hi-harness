@@ -6,7 +6,8 @@ export interface HubPairingInvite {
   hostSignPublic: string;
   hostDhPublic: string;
   pairCode: string;
-  relayUrl: string;
+  relayUrl?: string;
+  directUrl?: string;
   expiresAt?: string;
 }
 export interface RelayPolicy {
@@ -54,7 +55,11 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
       Date.parse(input.expiresAt) <= Date.now())
   )
     throw new Error('invalid_or_expired_invite');
-  relayOrigin(input.relayUrl, policy);
+  if (input.directUrl !== undefined) {
+    if (!relayOrigin(input.directUrl).startsWith('https://'))
+      throw new Error('invalid_direct_origin');
+  }
+  if (input.relayUrl !== undefined || !input.directUrl) relayOrigin(input.relayUrl ?? '', policy);
   const { v, hostId, hostName, hostSignPublic, hostDhPublic, pairCode, relayUrl, expiresAt } =
     input;
   const invite = {
@@ -64,7 +69,8 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
     hostSignPublic,
     hostDhPublic,
     pairCode,
-    relayUrl,
+    ...(relayUrl ? { relayUrl } : {}),
+    ...(input.directUrl ? { directUrl: input.directUrl } : {}),
     ...(expiresAt ? { expiresAt } : {}),
   };
   if (Object.keys(input).length !== Object.keys(invite).length)
@@ -74,9 +80,10 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
 export function parseHubPairingUri(value: string): HubPairingInvite {
   const uri = value.trim();
   const hash = /^https?:\/\//i.test(uri) ? new URL(uri).hash : uri;
-  const data = /^(?:hhhub:\/\/v1\?d=|#\/pair\?d=|#pair=|#d=)([a-zA-Z0-9_-]{1,8192})$/.exec(
-    hash,
-  )?.[1];
+  const data =
+    /^(?:(?:hhhub|hhdirect):\/\/v1\?d=|#\/pair\?d=|#pair=|#d=)([a-zA-Z0-9_-]{1,8192})$/.exec(
+      hash,
+    )?.[1];
   if (!data) throw new Error('invalid_pairing_uri');
   const bytes = fromBase64Url(data);
   if (toBase64Url(bytes) !== data) throw new Error('invalid_pairing_uri');

@@ -1,0 +1,73 @@
+{
+  "name": "@justfeng/hi-harness-direct-plugin",
+  "version": "0.1.0",
+  "description": "Direct LAN E2EE connector and pairing UI for hi harness",
+  "license": "Apache-2.0",
+  "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "exports": {
+    ".": "./extension.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "configuration.mjs",
+    "extension.mjs",
+    "routes.mjs",
+    "tls.mjs",
+    "x509.mjs",
+    "vendor/",
+    "ui/index.js",
+    "ui/style.css"
+  ],
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "ws": "8.22.0"
+  },
+  "hhPlugin": {
+    "kind": "extension",
+    "entry": "extension.mjs",
+    "export": "directLanExtension",
+    "exclusive": true,
+    "ui": {
+      "contractVersion": 1,
+      "defaultLocale": "zh-CN",
+      "entries": {
+        "desktop": "index.js"
+      },
+      "contributions": [
+        {
+          "id": "configure",
+          "label": "局域网直连",
+          "labels": {
+            "en": "Direct LAN Access"
+          },
+          "kind": "page",
+          "target": "app.navigation",
+          "mode": "append",
+          "icon": "link"
+        }
+      ],
+      "files": [
+        {
+          "path": "index.js",
+          "sha256": "22bb7353de9700dae18d91252ec9923ae4983862307871bbd80d11abd9c4e576"
+        },
+        {
+          "path": "style.css",
+          "sha256": "f331f41c42e0db3fbbff11e855c935f0189fbcb437e31d19ad20daa2735db8da"
+        }
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "sync-vendor": "node sync-vendor.mjs"
+  }
+}

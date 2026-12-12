@@ -13,6 +13,8 @@ import { connect, pair, type Host, type Hub } from './hub-e2ee';
 import { profiles } from './storage';
 import { Brand, Shell } from './Shell';
 import './style.css';
+import { deviceProfile } from './device-info';
+import { DeviceField, StatusPill } from './Connection';
 
 let invite = /^#(?:\/pair\?d=|pair=|d=)/.test(location.hash) ? location.hash : '';
 if (invite) history.replaceState(history.state, '', location.pathname + location.search);
@@ -41,14 +43,14 @@ function App() {
         .then(setHosts)
         .catch((e) => setError(e.message));
   }, []);
-  async function open(value: string | Host) {
+  async function open(value: string | Host, name?: string) {
     setBusy(true);
     setError('');
     try {
       let host: Host;
       if (typeof value === 'string') {
         setHosts(await profiles());
-        host = await pair(value);
+        host = await pair(value, name);
         setHosts(await profiles(host));
       } else host = value;
       const hub = await connect(host);
@@ -128,11 +130,12 @@ function Connect({
   hosts: Host[];
   busy: boolean;
   error: string;
-  open: (v: string | Host) => void;
+  open: (v: string | Host, name?: string) => void;
   remove: (id: string) => void;
   demo: () => void;
 }) {
   const t = useCopy();
+  const [name, setName] = useState(() => deviceProfile().deviceName);
   const [uri, setUri] = useState('');
   return (
     <div className="entry">
@@ -156,7 +159,10 @@ function Connect({
             'Create a pairing link in Runtime and paste it below, or scan its QR code on your phone.',
           )}
         </p>
-        <ConnectionStatusBanner state={busy ? 'connecting' : 'offline'} transport="Hub E2EE" />
+        <ConnectionStatusBanner
+          state={busy ? 'connecting' : 'offline'}
+          transport="Hub E2EE / Direct LAN"
+        />
         {error && (
           <p role="alert">
             {t(
@@ -169,16 +175,17 @@ function Connect({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            open(uri);
+            open(uri, name);
             setUri('');
           }}
         >
+          <DeviceField name={name} setName={setName} />
           <label htmlFor="uri">{t('配对链接', 'Pairing link')}</label>
           <input
             id="uri"
             autoComplete="off"
             type="password"
-            placeholder="hhhub://v1?d=…   /   https://…/#/pair?d=…"
+            placeholder="hhhub://… / hhdirect://… / https://…"
             value={uri}
             onChange={(e) => setUri(e.target.value)}
           />
@@ -194,6 +201,7 @@ function Connect({
                 <button disabled={busy} onClick={() => open(host)}>
                   {host.hostName}
                   <small>{host.hostId}</small>
+                  <StatusPill host={host} />
                 </button>
                 <button
                   className="danger"

@@ -186,23 +186,37 @@ export async function deriveSessionKeys({
   return { c2sKey, s2cKey };
 }
 
+export function cleanLabel(value: unknown) {
+  return typeof value === 'string'
+    ? value
+        .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
+        .trim()
+        .slice(0, 64)
+        .replace(/[\ud800-\udbff]$/, '')
+    : '';
+}
+
 /** Seal a pairing request so even an untrusted Hub cannot read pairCode or device info. */
 export async function sealPairingRequest({
   hostId,
   hostDhPublic,
   pairCode,
   deviceIdentity,
-  deviceName = 'Web Client',
+  deviceName = 'Unknown Device',
+  deviceModel,
 }: {
   hostId: string;
   hostDhPublic: string;
   pairCode: string;
   deviceIdentity: Identity;
   deviceName?: string;
+  deviceModel?: string;
 }): Promise<{ envelope: PairRequest; ephPrivateKey: CryptoKey }> {
   const eph = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
   const ephPub = toBase64Url(await subtle().exportKey('raw', eph.publicKey));
   const signKey = deviceIdentity.signingKey;
+  deviceName = cleanLabel(deviceName) || 'Unknown Device';
+  deviceModel = cleanLabel(deviceModel);
   const canonical = `pair-v1|${hostId}|${pairCode}|${deviceIdentity.id}|${deviceIdentity.signPublic}|${deviceIdentity.dhPublic}|${deviceName}`;
   const sig = toBase64Url(await subtle().sign('Ed25519', signKey, encode(canonical)));
 
@@ -222,6 +236,7 @@ export async function sealPairingRequest({
       deviceSignPublic: deviceIdentity.signPublic,
       deviceDhPublic: deviceIdentity.dhPublic,
       deviceName,
+      ...(deviceModel ? { deviceModel } : {}),
       sig,
     }),
   );

@@ -1,4 +1,4 @@
-# @justfeng/hi-harness-hub-service-dev
+# @justfeng/hi-harness-hub-service
 
 A standalone Node.js 22+ HTTP and WebSocket relay for hi harness. Hosts dial out to the relay. Paired clients exchange encrypted requests and sync frames with those hosts. The relay retains routing and usage metadata in memory. It cannot decrypt client content or issue pairing invitations.
 
@@ -19,7 +19,7 @@ Use a trusted HTTPS reverse proxy with WebSocket upgrades, or pass --cert and --
 ## Library
 
 ```js
-import { startHubRelayServer } from '@justfeng/hi-harness-hub-service-dev';
+import { startHubRelayServer } from '@justfeng/hi-harness-hub-service';
 
 const relay = await startHubRelayServer({
   host: '127.0.0.1',
@@ -33,3 +33,9 @@ const relay = await startHubRelayServer({
 The library generates independent ephemeral secrets for omitted credentials and returns them on the relay handle. The CLI requires explicit credentials so operators can configure both roles without reading logs.
 
 Run `npm ci` and `npm test` from this directory in a source checkout.
+
+Run with `npx -y @justfeng/hi-harness-hub-service --port 8787`. The public CORS probe at GET /v1/relay/host-status?hostId=... returns only host availability and the queried ID. Client User-Agent hints are unverified categories. Host and device names are never shared.
+
+Use the admin bearer token for GET /api/analytics/hourly?hours=24 or GET /api/analytics/recent?hours=24&limit=200. Both accept an optional deviceId. Recent events retain at most 5000 entries for --log-retention (HUB_LOG_RETENTION, default 1d, e.g. 6h or 7d), with numeric --log-hours / HUB_LOG_HOURS as a fallback. RPC events count incoming bytes. Hourly UTC totals include both directions of RPC and streams and are retained indefinitely. Set --stats-file (HUB_STATS_FILE) to a private file to persist hourly counts and device activity across restarts. Recent events remain in memory.
+
+Use --data-dir (HUB_DATA_DIR) for a dedicated private directory containing hourly-analytics.json and recent-events.json. An explicit stats file overrides the hourly path. No raw IP or User-Agent is written. GET /api/analytics/summary?days=7 accepts an optional deviceId and reports a UTC heatmap, current day and trailing seven calendar day activity, and fractions of eligible first-seen devices active on day 1 or 7. The current UTC day counts once it starts. Empty cohorts return null.

@@ -1,4 +1,5 @@
 import {
+  cleanLabel,
   acceptClientHello,
   generateIdentity,
   openEnvelope,
@@ -17,7 +18,9 @@ export interface HostStorage {
   read(name: string): Promise<string | null>;
   writePrivate(name: string, text: string): Promise<void>;
 }
-interface Device {
+export interface TrustedDevice {
+  deviceModel?: string;
+  alias?: string;
   deviceId: string;
   deviceName: string;
   signPublic: string;
@@ -64,9 +67,15 @@ export async function createSecureHost({
   const saved = await storage?.read(identityFile);
   const identity: Identity = hostIdentity ?? (saved ? JSON.parse(saved) : await generateIdentity());
   if (storage && !saved) await storage.writePrivate(identityFile, JSON.stringify(identity));
-  const trustedDevices = new Map<string, Device>();
-  const devices: Device[] = JSON.parse((await storage?.read(devicesFile)) ?? '[]');
-  for (const device of devices) trustedDevices.set(device.deviceId, device);
+  const trustedDevices = new Map<string, TrustedDevice>();
+  const devices: TrustedDevice[] = JSON.parse((await storage?.read(devicesFile)) ?? '[]');
+  for (const device of devices)
+    trustedDevices.set(device.deviceId, {
+      ...device,
+      deviceName: cleanLabel(device.deviceName) || 'Unknown Device',
+      deviceModel: cleanLabel(device.deviceModel),
+      alias: cleanLabel(device.alias),
+    });
   let writing = Promise.resolve();
   function persistDevices() {
     const snapshot = JSON.stringify([...trustedDevices.values()]);
@@ -162,10 +171,49 @@ export async function createSecureHost({
     return [...trustedDevices.values()].map((dev) => ({
       deviceId: dev.deviceId,
       deviceName: dev.deviceName,
+      deviceModel: dev.deviceModel,
+      alias: dev.alias,
       pairedAt: dev.pairedAt,
       lastSeenAt: dev.lastSeenAt ?? dev.pairedAt,
       online: (activeStreamsByDevice.get(dev.deviceId)?.size ?? 0) > 0,
     }));
+  }
+
+  async function updateDevice(
+    deviceId: string,
+    changes: Partial<Pick<TrustedDevice, 'alias' | 'deviceName' | 'deviceModel'>>,
+  ) {
+    const device = trustedDevices.get(deviceId);
+    if (!device) return false;
+    const previous = {
+      alias: device.alias,
+      deviceName: device.deviceName,
+      deviceModel: device.deviceModel,
+    };
+    Object.assign(device, changes);
+    try {
+      await persistDevices();
+    } catch (error) {
+      Object.assign(device, previous);
+      throw error;
+    }
+    return listDevices().find((d) => d.deviceId === deviceId) ?? false;
+  }
+
+  async function updateProfile(deviceId: string, body: unknown) {
+    const profile = body as { deviceName?: unknown; deviceModel?: unknown };
+    if (
+      typeof profile?.deviceName !== 'string' ||
+      (profile.deviceModel !== undefined && typeof profile.deviceModel !== 'string')
+    )
+      throw Object.assign(new Error('invalid_device_profile'), { status: 400 });
+    await updateDevice(deviceId, {
+      deviceName: cleanLabel(profile.deviceName) || 'Unknown Device',
+      ...(profile.deviceModel !== undefined
+        ? { deviceModel: cleanLabel(profile.deviceModel) }
+        : {}),
+    });
+    return { ok: true };
   }
 
   async function revokeDevice(deviceId: string) {
@@ -179,7 +227,9 @@ export async function createSecureHost({
       for (const close of [...closers]) close();
       activeStreamsByDevice.delete(deviceId);
     }
-    if (existed) await persistDevices();
+    if (existed) {
+      await persistDevices();
+    }
     return existed;
   }
 
@@ -213,7 +263,9 @@ export async function createSecureHost({
           deviceId: req.deviceId,
           signPublic: req.deviceSignPublic,
           dhPublic: req.deviceDhPublic,
-          deviceName: String(req.deviceName ?? 'Mobile Device').slice(0, 80),
+          deviceName: req.deviceName,
+          deviceModel: req.deviceModel,
+          alias: trustedDevices.get(req.deviceId)?.alias ?? '',
           pairedAt: ts,
           lastSeenAt: ts,
         });
@@ -298,7 +350,10 @@ export async function createSecureHost({
       let resPayload;
       try {
         if (sessions.get(session.sessionId) !== session) throw new Error('revoked');
-        const result = await dispatchRpc({ ...reqPayload, deviceId: session.deviceId });
+        const result =
+          reqPayload.method === 'POST' && reqPayload.path === '/v1/client/device-profile'
+            ? await updateProfile(session.deviceId, reqPayload.body)
+            : await dispatchRpc({ ...reqPayload, deviceId: session.deviceId });
         resPayload = { ok: true, status: 200, body: result };
       } catch (err) {
         resPayload = {
@@ -477,6 +532,9 @@ export async function createSecureHost({
     createPairInvite,
     clearPairInvites,
     listDevices,
+    renameDevice(deviceId: string, alias: string) {
+      return updateDevice(deviceId, { alias: cleanLabel(alias) });
+    },
     revokeDevice,
     blockedList,
     unblockIp,

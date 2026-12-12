@@ -181,3 +181,27 @@
 .hc-link .hc-btn {
   flex-shrink: 0;
 }
+.hc-row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hc-device {
+  flex: 1;
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
+.hc-device .hc-pill {
+  white-space: normal;
+}
+.hc-row form {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hc-row input {
+  color: inherit;
+  background: transparent;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  padding: 6px;
+}

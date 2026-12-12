@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View, Pressable } from '../rn.js';
 import { useTheme, useCopy } from '../theme/index.js';
 import {
@@ -16,6 +16,7 @@ import {
 export interface MessageBubbleProps {
   role: 'user' | 'assistant';
   text: string;
+  attachments?: ReactNode;
   quote?: string;
   timestamp?: string;
   actions?: readonly IconButtonProps[];
@@ -25,6 +26,7 @@ export function MessageBubble({
   role,
   text,
   quote,
+  attachments,
   timestamp,
   actions,
   author,
@@ -72,7 +74,8 @@ export function MessageBubble({
             {quote}
           </Label>
         )}
-        {user ? <Label selectable>{text}</Label> : <MarkdownView source={text} />}
+        {text && (user ? <Label selectable>{text}</Label> : <MarkdownView source={text} />)}
+        {attachments}
       </View>
       {(actions || (user && timestamp)) && (
         <Row style={{ alignSelf: user ? 'flex-end' : 'flex-start', gap: 4 }}>

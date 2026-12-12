@@ -18,3 +18,7 @@ Paste a fresh `hhhub://v1?d=…` link from your Runtime, or open the deployed UR
 Each saved host has its own non-exportable signing key in IndexedDB. Disconnect keeps saved hosts. Unpair removes the selected local profile and key. Sign out removes all local profiles and keys for this origin. To revoke a device on the host, use Runtime device management.
 
 Run `pnpm test` for the local HTTP/WebSocket peer tests and runtime request tests. They require no existing host, credentials or external network.
+
+For Direct LAN Access, trust the Desktop plugin's verified local CA and use its hhdirect:// link or web QR. The browser connects to HTTPS /v1/e2ee/rpc and WSS /v1/e2ee/stream. Direct URLs take priority when both transports are present. Online indicators use /healthz for direct hosts and /v1/relay/host-status for relay hosts.
+
+Edit This Device Name before pairing or use Save & Sync in Settings. The local nickname is saved under hh_web_device_name. Device names and detected models are sent over the encrypted channel. A Desktop alias takes precedence on that host. Chat images, file downloads and uploads use the same channel. Allow blob: in img-src when supplying additional content security headers.

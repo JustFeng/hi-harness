@@ -206,10 +206,21 @@ export async function deriveSessionKeys({ myEphPrivateKey, peerEphPublicBase64Ur
     ]);
     return { c2sKey, s2cKey };
 }
+export function cleanLabel(value) {
+    return typeof value === 'string'
+        ? value
+            .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
+            .trim()
+            .slice(0, 64)
+            .replace(/[\ud800-\udbff]$/, '')
+        : '';
+}
 /** Seal a pairing request so even an untrusted Hub cannot read pairCode or device info. */
-export async function sealPairingRequest({ hostId, hostDhPublic, pairCode, deviceIdentity, deviceName = 'Mobile Device', }) {
+export async function sealPairingRequest({ hostId, hostDhPublic, pairCode, deviceIdentity, deviceName = 'Unknown Device', deviceModel, }) {
     const eph = await ephemeralKeyPair();
     const ephPub = eph.publicKey;
+    deviceName = cleanLabel(deviceName) || 'Unknown Device';
+    deviceModel = cleanLabel(deviceModel);
     const canonical = `pair-v1|${hostId}|${pairCode}|${deviceIdentity.id}|${deviceIdentity.signPublic}|${deviceIdentity.dhPublic}|${deviceName}`;
     const sig = await sign(deviceIdentity.signPrivateJwk, canonical);
     const shared = await sharedSecret(eph.privateKey, hostDhPublic);
@@ -222,6 +233,7 @@ export async function sealPairingRequest({ hostId, hostDhPublic, pairCode, devic
         deviceSignPublic: deviceIdentity.signPublic,
         deviceDhPublic: deviceIdentity.dhPublic,
         deviceName,
+        ...(deviceModel ? { deviceModel } : {}),
         sig,
     }));
     const ciphertext = await encrypt(key, iv, aad, payload);
@@ -258,7 +270,12 @@ export async function openPairingRequest({ hostIdentity, envelope, }) {
     const valid = await verify(data.deviceSignPublic, data.sig, canonical);
     if (!valid)
         throw new Error('invalid_device_signature');
-    return { ...data, clientEphPub: envelope.ephPub };
+    return {
+        ...data,
+        deviceName: cleanLabel(data.deviceName) || 'Unknown Device',
+        deviceModel: cleanLabel(data.deviceModel),
+        clientEphPub: envelope.ephPub,
+    };
 }
 export async function sealPairingAck({ hostIdentity, clientEphPub, deviceId, ok, error, }) {
     const hostDhPriv = await importDhPrivate(hostIdentity.dhPrivateJwk);

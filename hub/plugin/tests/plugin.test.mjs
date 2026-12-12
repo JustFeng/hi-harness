@@ -172,3 +172,51 @@ test('loopback JSON, binary and sync use the selected agent and local credential
   assert.deepEqual(await event.promise, { type: 'ready' });
   sync.close();
 });
+
+test('private registration credential survives restart and 401 has a useful diagnostic', async (t) => {
+  const { writeFile } = await import('node:fs/promises');
+  const { setTimeout: delay } = await import('node:timers/promises');
+  const root = await mkdtemp(join(tmpdir(), 'hub-credential-'));
+  const descriptor = join(root, 'descriptor.json');
+  await writeFile(descriptor, '{}');
+  const env = {
+    HH_DEV_DATA_ROOT: process.env.HH_DEV_DATA_ROOT,
+    HH_DEV_CONNECTION_FILE: process.env.HH_DEV_CONNECTION_FILE,
+  };
+  process.env.HH_DEV_DATA_ROOT = root;
+  process.env.HH_DEV_CONNECTION_FILE = descriptor;
+  const server = createServer((req, res) => res.writeHead(401).end());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const routes = new Map();
+  const api = { http: { register: ({ path, handle }) => routes.set(path, handle) } };
+  let instance;
+  t.after(async () => {
+    await instance?.stop();
+    server.close();
+    server.closeAllConnections();
+    for (const [key, value] of Object.entries(env))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    await rm(root, { recursive: true, force: true });
+  });
+  instance = await hubConnectorExtension.create(api);
+  const hostToken = randomBytes(24).toString('hex');
+  const relayUrl = 'http://127.0.0.1:' + server.address().port;
+  const connect = await routes.get('/connect')({ body: { relayUrl, hostToken } });
+  assert.equal(connect.body.ok, true);
+  const tokenFile = join(root, 'secure-transport', 'host-token.json');
+  assert.equal((await stat(tokenFile)).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(await readFile(tokenFile)).hostToken, hostToken);
+  let status;
+  for (let i = 0; i < 100; i++) {
+    status = (await routes.get('/status')()).body.status;
+    if (status.lastError) break;
+    await delay(10);
+  }
+  assert.match(status.lastError, /HTTP 401/);
+  assert.ok(!JSON.stringify(status).includes(hostToken));
+  await instance.stop();
+  instance = await hubConnectorExtension.create(api);
+  assert.equal((await routes.get('/status')()).body.status.hasHostToken, true);
+});

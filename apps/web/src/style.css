@@ -273,14 +273,66 @@ nav button,
   max-width: 50%;
   font-size: 12px;
 }
-.signal:before {
+
+.signal {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.signal b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.status-pill,
+.device-field small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  width: fit-content;
+}
+.status-pill:before {
   content: '';
-  display: inline-block;
   width: 7px;
   height: 7px;
-  background: var(--accent);
   border-radius: 50%;
-  margin-right: 6px;
+  background: #d99227;
+}
+.status-pill.online:before {
+  background: #19a573;
+}
+.status-pill.offline:before {
+  background: #da5345;
+}
+.status-pill.disconnected:before {
+  background: #9297a2;
+}
+.device-field,
+.profile {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.profile {
+  border: 0;
+  padding: 0;
+}
+.device-field input {
+  border-radius: 12px;
+  border: 1px solid var(--borderStrong);
+  padding: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.saved button:first-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .scroll {
   overflow: auto;
@@ -382,4 +434,51 @@ dd {
   .compose textarea {
     height: 48px;
   }
+}
+.attachment,
+.file-chip {
+  align-self: flex-start;
+  height: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.attachment {
+  padding: 0;
+  cursor: zoom-in;
+}
+.attachment img {
+  max-width: min(100%, 360px);
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.preview {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  max-width: 96vw;
+  max-height: 96vh;
+}
+.preview::backdrop {
+  background: #070912df;
+}
+.preview img {
+  display: block;
+  max-width: 95vw;
+  max-height: 94vh;
+  object-fit: contain;
+}
+.preview button {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  background: #111c;
+  color: white;
+  border-radius: 100%;
+  font-size: 22px;
+}
+.file-chip {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px 12px;
 }

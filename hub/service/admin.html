@@ -192,6 +192,49 @@
         color: var(--muted);
         font-size: 13px;
       }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --app: #111315;
+          --nav: #17191c;
+          --surface: #1d2025;
+          --ink: #edf1f5;
+          --ink-strong: #fff;
+          --muted: #b2bdcb;
+          --line: #343942;
+          --line-strong: #434955;
+          --subtle: #30343a;
+        }
+      }
+      #heatmap {
+        display: grid;
+        grid-template-columns: 58px repeat(24, minmax(20px, 1fr));
+        gap: 4px;
+        font: 12px monospace;
+        text-align: center;
+        margin: 16px 0;
+        align-items: center;
+      }
+      #heatmap i {
+        height: 21px;
+        border-radius: 4px;
+        background: var(--subtle);
+      }
+      #heatmap i:hover {
+        outline: 2px solid var(--ink);
+      }
+      select {
+        max-width: 100%;
+        padding: 7px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: inherit;
+        border-radius: 8px;
+      }
+      summary {
+        cursor: pointer;
+        margin-top: 16px;
+      }
     </style>
   </head>
   <body>
@@ -270,11 +313,38 @@
       </div>
 
       <div class="card">
-        <h2>客户端设备（仅路由元数据）</h2>
+        <h2>使用分析 · Analytics</h2>
+        <div class="grid" id="metrics"></div>
+        <label
+          >近 7 日活跃度 · UTC
+          <select id="filter">
+            <option value="">全部设备</option>
+          </select></label
+        >
+        <div id="heatmap"></div>
+        <details id="activity">
+          <summary>近期活动 · Recent Activity</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>类型</th>
+                <th>主机</th>
+                <th>设备</th>
+                <th>字节</th>
+              </tr>
+            </thead>
+            <tbody id="events"></tbody>
+          </table>
+        </details>
+      </div>
+      <div class="card">
+        <h2>客户端设备 · UA 推测（不保真） / UA Hint (unverified)</h2>
         <table>
           <thead>
             <tr>
               <th>Device ID</th>
+              <th>UA Hint</th>
               <th>目标 Host</th>
               <th>状态</th>
               <th>RPC 次数</th>
@@ -284,7 +354,7 @@
           </thead>
           <tbody id="devices-body">
             <tr>
-              <td colspan="6" class="muted">暂无设备记录。</td>
+              <td colspan="7" class="muted">暂无设备记录。</td>
             </tr>
           </tbody>
         </table>
@@ -315,6 +385,106 @@
         refresh();
       }
 
+      const filter = document.getElementById('filter'),
+        activity = document.getElementById('activity');
+      filter.onchange = refresh;
+      activity.ontoggle = refresh;
+      let revision = 0;
+      async function renderAnalytics(devices) {
+        const version = ++revision;
+        if (document.activeElement !== filter) {
+          const previous = filter.value;
+          filter.replaceChildren(
+            new Option('全部设备', ''),
+            ...devices.map(
+              (d) =>
+                new Option(
+                  [
+                    d.deviceId,
+                    d.uaHint ? 'UA 推测（不保真） ' + d.uaHint : '',
+                    new Date(d.lastSeenAt).toLocaleString(),
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                  d.deviceId,
+                ),
+            ),
+          );
+          if (devices.some((d) => d.deviceId === previous)) filter.value = previous;
+        }
+        const query = filter.value ? '&deviceId=' + encodeURIComponent(filter.value) : '';
+        const get = async (path) =>
+          (
+            await fetch('/api/analytics/' + path + query, {
+              headers: { authorization: 'Bearer ' + token },
+            })
+          ).json();
+        const [summary, recent] = await Promise.all([
+          get('summary?days=7'),
+          activity.open ? get('recent?limit=200') : null,
+        ]);
+        if (version !== revision || !summary.ok) return;
+        const rate = (n) => (n === null ? '—' : (100 * n).toFixed(1) + '%');
+        document.getElementById('metrics').innerHTML = [
+          ['今日设备 DAU', summary.todayActiveDevices],
+          ['七日设备 WAU', summary.active7dDevices],
+          ['今日主机', summary.activeHostsToday],
+          ['D1 留存', rate(summary.d1Retention)],
+          ['D7 留存', rate(summary.d7Retention)],
+        ]
+          .map(
+            ([k, v]) =>
+              `<div class="kpi"><div class="kpi-label">${k}</div><div class="kpi-value">${v}</div></div>`,
+          )
+          .join('');
+        const grid = document.getElementById('heatmap');
+        const cells = summary.heatmap.flatMap((day) => day.hours);
+        const weight = (c) => Math.log1p(c.rpcCount + c.streamOpens + c.bytesRelayed / 1024);
+        const max = Math.max(1, ...cells.map(weight));
+        const label = (text) => {
+          const el = document.createElement('span');
+          el.textContent = text;
+          return el;
+        };
+        grid.replaceChildren(label('UTC'), ...Array.from({ length: 24 }, (_, i) => label(i)));
+        for (const day of summary.heatmap) {
+          grid.append(label(day.day.slice(5)));
+          for (const h of day.hours) {
+            const cell = document.createElement('i');
+            cell.title =
+              day.day +
+              ' ' +
+              h.hour +
+              ':00 UTC · ' +
+              h.rpcCount +
+              ' RPC · ' +
+              h.streamOpens +
+              ' 流 · ' +
+              h.bytesRelayed +
+              ' B · ' +
+              h.activeDevices +
+              ' 设备';
+            if (weight(h))
+              cell.style.background = 'rgba(18,164,128,' + (0.22 + (0.78 * weight(h)) / max) + ')';
+            grid.append(cell);
+          }
+        }
+        if (recent?.ok)
+          document.getElementById('events').replaceChildren(
+            ...recent.events.map((e) => {
+              const tr = document.createElement('tr');
+              for (const value of [
+                new Date(e.ts).toLocaleString(),
+                e.kind,
+                e.hostId,
+                e.deviceId || '—',
+                e.bytes,
+              ])
+                tr.insertCell().textContent = value;
+              return tr;
+            }),
+          );
+      }
       async function refresh() {
         const res = await fetch('/api/stats', {
           headers: token ? { authorization: 'Bearer ' + token } : {},
@@ -337,6 +507,7 @@
         document.getElementById('k-bytes').textContent = fmtBytes(data.summary.bytesRelayed);
         document.getElementById('k-rejected').textContent = data.summary.authRejectedCount ?? 0;
 
+        void renderAnalytics(data.devices);
         const hb = document.getElementById('hosts-body');
         hb.innerHTML = data.hosts.length
           ? data.hosts
@@ -348,7 +519,7 @@
                 <td>${h.activeStreams}</td>
                 <td>${h.rpcCount} / ${h.frameCount}</td>
                 <td>${fmtBytes(h.bytesRelayed)}</td>
-                <td>${new Date(h.connectedAt).toLocaleTimeString()}</td>
+                <td>${new Date(h.connectedAt).toLocaleTimeString()}<br>最近活跃 ${new Date(h.lastSeenAt).toLocaleString()}</td>
                 <td><button onclick="kickHost('${h.hostId}')">断开 Host</button></td>
               </tr>`,
               )
@@ -360,7 +531,7 @@
           ? data.devices
               .map(
                 (d) => `<tr>
-                <td><code>${d.deviceId}</code></td>
+                <td><code>${d.deviceId}</code></td><td>${d.uaHint || '—'}</td>
                 <td><code>${d.hostId}</code></td>
                 <td><span class="dot ${d.online ? 'on' : 'off'}"></span>${d.online ? '在线' : '空闲'}</td>
                 <td>${d.rpcCount}</td>
@@ -369,7 +540,7 @@
               </tr>`,
               )
               .join('')
-          : '<tr><td colspan="6" class="muted">暂无设备记录。</td></tr>';
+          : '<tr><td colspan="7" class="muted">暂无设备记录。</td></tr>';
       }
 
       refresh();
