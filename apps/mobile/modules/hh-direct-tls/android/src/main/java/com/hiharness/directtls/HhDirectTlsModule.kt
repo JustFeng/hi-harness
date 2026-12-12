@@ -200,8 +200,7 @@ class HhDirectTlsModule : Module() {
       activeCalls[requestId] = call
 
       call.enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-          activeCalls.remove(requestId)
+        private fun rejectFailure(call: Call, e: IOException) {
           if (call.isCanceled()) {
             promise.reject("aborted", "Request aborted", e)
           } else {
@@ -209,8 +208,23 @@ class HhDirectTlsModule : Module() {
           }
         }
 
+        override fun onFailure(call: Call, e: IOException) {
+          activeCalls.remove(requestId, call)
+          rejectFailure(call, e)
+        }
+
         override fun onResponse(call: Call, response: Response) {
-          activeCalls.remove(requestId)
+          try {
+            readResponse(response)
+          } catch (e: IOException) {
+            // Once headers arrive OkHttp no longer invokes onFailure for a broken body.
+            rejectFailure(call, e)
+          } finally {
+            activeCalls.remove(requestId, call)
+          }
+        }
+
+        private fun readResponse(response: Response) {
           response.use { res ->
             if (res.code in REDIRECT_STATUSES) {
               promise.reject("redirect_blocked", "HTTP redirects are not allowed for authenticated requests", null)
@@ -264,7 +278,7 @@ class HhDirectTlsModule : Module() {
     }
 
     Function("cancelRequest") { requestId: String ->
-      activeCalls.remove(requestId)?.cancel()
+      activeCalls[requestId]?.cancel()
     }
 
     AsyncFunction("openSocket") { options: Map<String, Any?>, promise: Promise ->

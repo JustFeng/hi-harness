@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -18,6 +18,7 @@ import type {
   Schedule,
   Task,
 } from '@hi-harness/contracts';
+import { useSchedulePages } from '../schedules/schedule-pages';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
@@ -26,6 +27,7 @@ import {
   AppBottomSheet,
   Button,
   Divider,
+  ErrorState,
   IconButton,
   ListRow,
   MobileIcon,
@@ -138,7 +140,9 @@ export function WorkScreen({
   const [goalDetail, setGoalDetail] = useState<Goal | null>(null);
   const [goalProgress, setGoalProgress] = useState<GoalProgress[]>([]);
   const [goalTasks, setGoalTasks] = useState<Task[]>([]);
-  const [goalSchedules, setGoalSchedules] = useState<Schedule[]>([]);
+  const detailRequest = useRef(0);
+  const schedules = useSchedulePages(client, selectedGoalId);
+  const goalSchedules = schedules.page?.items ?? [];
   const [goalActionsOpen, setGoalActionsOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -210,41 +214,57 @@ export function WorkScreen({
   const loadGoalDetails = useCallback(
     async (goalId: string) => {
       if (!client) return;
+      const request = ++detailRequest.current;
       setDetailLoading(true);
       try {
-        const [goal, progPage, tasksPage, schedPage] = await Promise.all([
+        const [goal, progPage, tasksPage] = await Promise.all([
           client.goal(goalId),
           client.progress(goalId),
           client.tasks(goalId),
-          client.schedules(undefined, goalId),
         ]);
+        if (request !== detailRequest.current || goal.goalId !== goalId) return;
         setGoalDetail(goal);
         setGoalProgress([...progPage.items]);
         setGoalTasks([...tasksPage.items]);
-        setGoalSchedules([...schedPage.items]);
       } catch (err) {
+        if (request !== detailRequest.current) return;
         setError(err instanceof Error ? err.message : 'Failed to load goal');
       } finally {
-        setDetailLoading(false);
+        if (request === detailRequest.current) setDetailLoading(false);
       }
     },
     [client],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setGoalDetail(null);
+    setGoalProgress([]);
+    setGoalTasks([]);
+    setGoalActionsOpen(false);
+    setDetailLoading(false);
     if (selectedGoalId) void loadGoalDetails(selectedGoalId);
+    return () => {
+      detailRequest.current++;
+    };
   }, [loadGoalDetails, selectedGoalId]);
 
+  const canToggleGoal =
+    goalDetail?.goalId === selectedGoalId &&
+    (goalDetail.state === 'active' || goalDetail.state === 'paused');
+
   const handleToggleGoalState = async () => {
-    if (!client || !goalDetail || submitting) return;
+    if (!client || !canToggleGoal || submitting) return;
+    const request = detailRequest.current;
     setSubmitting(true);
     try {
       const nextState = goalDetail.state === 'active' ? 'paused' : 'active';
       const updated = await client.setGoalState(goalDetail.goalId, nextState, goalDetail.revision);
+      if (request !== detailRequest.current || updated.goalId !== selectedGoalId) return;
       setGoalDetail(updated);
       setGoalActionsOpen(false);
       await Promise.all([loadAll(true), refreshWorkspaceLists()]);
     } catch (err) {
+      if (request !== detailRequest.current) return;
       setError(err instanceof Error ? err.message : 'Unable to update goal');
     } finally {
       setSubmitting(false);
@@ -253,14 +273,17 @@ export function WorkScreen({
 
   const handleCompleteTask = async (task: Task) => {
     if (!client || submitting) return;
+    const request = detailRequest.current;
     setSubmitting(true);
     try {
       const updated = task.goalId
         ? await client.setTaskState(task.taskId, 'done', task.revision)
         : await client.completeConversationTask(task.taskId, task.revision);
+      if (request !== detailRequest.current) return;
       setSelectedTask(updated);
       await loadAll(true);
-      if (selectedGoalId) await loadGoalDetails(selectedGoalId);
+      if (selectedGoalId && request === detailRequest.current)
+        await loadGoalDetails(selectedGoalId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete task');
     } finally {
@@ -271,6 +294,7 @@ export function WorkScreen({
   const handleConfirmTask = async (decision: 'approve' | 'revise') => {
     if (!client || !selectedTask?.confirmation || submitting) return;
     if (decision === 'revise' && !replyFeedback.trim()) return;
+    const request = detailRequest.current;
     setSubmitting(true);
     try {
       await client.confirmTask(selectedTask.taskId, {
@@ -282,9 +306,11 @@ export function WorkScreen({
       setReplySheetOpen(false);
       setReplyFeedback('');
       const refreshed = await client.task(selectedTask.taskId);
+      if (request !== detailRequest.current) return;
       setSelectedTask(refreshed);
       await loadAll(true);
-      if (selectedGoalId) await loadGoalDetails(selectedGoalId);
+      if (selectedGoalId && request === detailRequest.current)
+        await loadGoalDetails(selectedGoalId);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to submit response');
     } finally {
@@ -536,25 +562,24 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => {
-                setSelectedGoalId(null);
-                setGoalDetail(null);
-              }}
+              onPress={() => setSelectedGoalId(null)}
               accessibilityLabel={t('common.back')}
             />
           }
           right={
-            goalDetail && (goalDetail.state === 'active' || goalDetail.state === 'paused') ? (
+            canToggleGoal ? (
               <IconButton
                 icon="more"
                 onPress={() => setGoalActionsOpen(true)}
-                accessibilityLabel="Goal actions"
+                accessibilityLabel={t('work.goalActions')}
               />
             ) : undefined
           }
         />
 
-        {detailLoading && !goalDetail ? (
+        {!goalDetail && !detailLoading ? (
+          <ErrorState onRetry={() => void loadGoalDetails(selectedGoalId)} />
+        ) : detailLoading && !goalDetail ? (
           <View style={styles.centered}>
             <ActivityIndicator color={theme.colors.calloutBar} />
           </View>
@@ -633,7 +658,7 @@ export function WorkScreen({
               </>
             ) : null}
 
-            {goalSchedules.length > 0 ? (
+            {goalSchedules.length > 0 || schedules.pending || schedules.failed ? (
               <>
                 <SectionHeader label={t('work.schedules')} />
                 {goalSchedules.map((sched, idx) => (
@@ -647,6 +672,17 @@ export function WorkScreen({
                     onPress={() => onOpenSchedule?.(sched, title)}
                   />
                 ))}
+                {schedules.failed ? (
+                  <ErrorState onRetry={schedules.page ? schedules.loadMore : schedules.refresh} />
+                ) : schedules.pending ? (
+                  <ActivityIndicator color={theme.colors.calloutBar} />
+                ) : schedules.page?.nextCursor ? (
+                  <Button
+                    variant="ghost"
+                    label={t('schedules.loadMore')}
+                    onPress={schedules.loadMore}
+                  />
+                ) : null}
               </>
             ) : null}
           </ScrollView>
@@ -662,7 +698,7 @@ export function WorkScreen({
         </View>
 
         <AppBottomSheet
-          visible={goalActionsOpen}
+          visible={goalActionsOpen && canToggleGoal}
           title={title}
           onClose={() => setGoalActionsOpen(false)}
         >

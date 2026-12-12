@@ -9,6 +9,18 @@ import type {
 } from '@hi-harness/contracts';
 import type { MobileMessageKey } from '../../i18n/locale';
 
+export type ActiveChatTarget =
+  | { kind: 'main' }
+  | { kind: 'goal'; goalId: string; title?: string }
+  | { kind: 'conversation'; conversationId: string; title?: string };
+
+export function snapshotMatchesTarget(target: ActiveChatTarget, snapshot: ChatSnapshot): boolean {
+  if (target.kind === 'conversation') return snapshot.conversationId === target.conversationId;
+  if (target.kind === 'goal')
+    return snapshot.purpose === 'goal' && snapshot.goalId === target.goalId;
+  return (snapshot.purpose ?? 'main') === 'main' && !snapshot.goalId;
+}
+
 export type ChatTranslator = (key: MobileMessageKey, params?: Record<string, string>) => string;
 
 export interface DerivedRunStep {

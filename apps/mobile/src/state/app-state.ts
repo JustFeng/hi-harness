@@ -230,8 +230,16 @@ export class MobileAppStateStore {
   clearAccountSession(
     runtimeId: string,
     accountId: string,
-    options: { readonly keepProfileForRelogin?: boolean } = {},
-  ): void {
+    options: { readonly keepProfileForRelogin?: boolean; readonly expectedEpoch?: number } = {},
+  ): boolean {
+    const activeRemoved =
+      this.state.activeScope?.runtimeId === runtimeId &&
+      this.state.activeScope?.accountId === accountId;
+    if (
+      options.expectedEpoch !== undefined &&
+      (!activeRemoved || !this.isEpochCurrent(options.expectedEpoch))
+    )
+      return false;
     const prefix = `${encodeURIComponent(runtimeId)}::${encodeURIComponent(accountId)}::`;
     const drafts: Record<string, string> = {};
     for (const [key, value] of Object.entries(this.state.drafts)) {
@@ -250,11 +258,8 @@ export class MobileAppStateStore {
       : this.state.profiles.filter(
           (item) => !(item.runtimeId === runtimeId && item.accountId === accountId),
         );
-    const activeRemoved =
-      this.state.activeScope?.runtimeId === runtimeId &&
-      this.state.activeScope?.accountId === accountId;
     this.emit({
-      epoch: this.state.epoch + 1,
+      epoch: activeRemoved ? this.state.epoch + 1 : this.state.epoch,
       activeScope: activeRemoved ? null : this.state.activeScope,
       activeProfileId: activeRemoved ? null : this.state.activeProfileId,
       connectionStatus: activeRemoved ? 'disconnected' : this.state.connectionStatus,
@@ -263,6 +268,7 @@ export class MobileAppStateStore {
       cachedConversations,
       failedSends,
     });
+    return true;
   }
 }
 

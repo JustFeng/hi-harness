@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Schedule } from '@hi-harness/contracts';
+import { useSchedulePages } from './schedule-pages';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import {
   AppBar,
+  Button,
   EmptyState,
   ErrorState,
   IconButton,
@@ -72,11 +74,18 @@ export function SchedulesScreen({
   const isZh = language === 'zh-CN';
   const { client, goals } = useChatCoordinator();
 
-  const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [loading, setLoading] = useState(!initialSchedule);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { page, pending, failed, refresh, loadMore } = useSchedulePages(
+    client,
+    initialSchedule ? null : undefined,
+  );
+  const schedules = page?.items ?? [];
+  const refreshing = pending === 'refresh';
+  const stateLabels = {
+    active: t('work.active'),
+    paused: t('work.paused'),
+    completed: t('work.completed'),
+    cancelled: t('schedules.cancelled'),
+  };
   const [selected, setSelected] = useState<Schedule | null>(initialSchedule ?? null);
 
   const goalTitles = useMemo(() => {
@@ -85,49 +94,13 @@ export function SchedulesScreen({
     return map;
   }, [goals]);
 
-  const loadSchedules = useCallback(
-    async (isRefresh = false) => {
-      if (!client) {
-        setLoading(false);
-        setRefreshing(false);
-        setLoadError(t('common.loadError'));
-        return;
-      }
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-      setLoadError(null);
-      try {
-        const page = await client.schedules();
-        setSchedules([...page.items]);
-        setHasLoaded(true);
-      } catch (error) {
-        setLoadError(
-          error instanceof Error && error.message ? error.message : t('common.loadError'),
-        );
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [client, t],
-  );
-
-  useEffect(() => {
-    void loadSchedules(false);
-  }, [loadSchedules]);
-
   if (selected) {
     const lines = selected.instruction.split('\n').filter((line) => line.trim());
     const heading = lines[0] ?? selected.instruction;
     const body = lines.slice(1).join('\n') || selected.instruction;
     const goalId = selected.source.goalId;
     const goalTitle = goalId ? (goalTitles.get(goalId) ?? goalId) : undefined;
-    const stateLabel =
-      selected.state === 'paused'
-        ? t('work.paused')
-        : selected.state === 'completed'
-          ? t('work.completed')
-          : t('work.active');
+    const stateLabel = stateLabels[selected.state];
 
     return (
       <Screen edges={['top', 'bottom']}>
@@ -201,9 +174,6 @@ export function SchedulesScreen({
     );
   }
 
-  const active = schedules.filter((s) => s.state === 'active');
-  const paused = schedules.filter((s) => s.state === 'paused');
-
   return (
     <Screen edges={['top', 'bottom']}>
       <AppBar
@@ -213,7 +183,7 @@ export function SchedulesScreen({
         }
       />
 
-      {loadError && hasLoaded && schedules.length > 0 ? (
+      {failed && page ? (
         <View
           style={[
             styles.inlineBanner,
@@ -231,67 +201,55 @@ export function SchedulesScreen({
         </View>
       ) : null}
 
-      {loading && !hasLoaded ? (
+      {pending && !page ? (
         <LoadingState />
-      ) : loadError && !hasLoaded ? (
-        <ErrorState
-          message={loadError}
-          onRetry={() => void loadSchedules(false)}
-          refreshing={refreshing}
-          onRefresh={() => void loadSchedules(true)}
-        />
-      ) : schedules.length === 0 ? (
+      ) : failed && !page ? (
+        <ErrorState onRetry={refresh} refreshing={refreshing} onRefresh={refresh} />
+      ) : schedules.length === 0 && !page?.nextCursor ? (
         <EmptyState
           icon="calendar"
           title={t('schedules.empty')}
           refreshing={refreshing}
-          onRefresh={() => void loadSchedules(true)}
+          onRefresh={refresh}
         />
       ) : (
         <ScrollView
           contentContainerStyle={styles.listScroll}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => void loadSchedules(true)} />
-          }
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
         >
-          {active.length > 0 ? (
-            <>
-              <SectionHeader label={t('work.active')} />
-              {active.map((sched, idx) => {
-                const gName = sched.source.goalId ? goalTitles.get(sched.source.goalId) : undefined;
-                const title = sched.instruction.split('\n')[0] ?? sched.instruction;
-                return (
-                  <ListRow
-                    key={sched.scheduleId}
-                    title={title}
-                    subtitle={[gName, formatScheduleRule(sched, isZh)].filter(Boolean).join(' · ')}
-                    showChevron
-                    showDivider={idx < active.length - 1}
-                    onPress={() => setSelected(sched)}
-                  />
-                );
-              })}
-            </>
-          ) : null}
-
-          {paused.length > 0 ? (
-            <>
-              <SectionHeader label={t('work.paused')} />
-              {paused.map((sched, idx) => {
-                const gName = sched.source.goalId ? goalTitles.get(sched.source.goalId) : undefined;
-                const title = sched.instruction.split('\n')[0] ?? sched.instruction;
-                return (
-                  <ListRow
-                    key={sched.scheduleId}
-                    title={title}
-                    subtitle={[gName, t('work.paused')].filter(Boolean).join(' · ')}
-                    showChevron
-                    showDivider={idx < paused.length - 1}
-                    onPress={() => setSelected(sched)}
-                  />
-                );
-              })}
-            </>
+          {(['active', 'paused', 'completed', 'cancelled'] as const).map((state) => {
+            const group = schedules.filter((item) => item.state === state);
+            if (!group.length) return null;
+            return (
+              <View key={state}>
+                <SectionHeader label={stateLabels[state]} />
+                {group.map((sched, idx) => {
+                  const gName = sched.source.goalId
+                    ? goalTitles.get(sched.source.goalId)
+                    : undefined;
+                  const subtitle =
+                    state === 'active' ? formatScheduleRule(sched, isZh) : stateLabels[state];
+                  return (
+                    <ListRow
+                      key={sched.scheduleId}
+                      title={sched.instruction.split('\n')[0] ?? sched.instruction}
+                      subtitle={[gName, subtitle].filter(Boolean).join(' · ')}
+                      showChevron
+                      showDivider={idx < group.length - 1}
+                      onPress={() => setSelected(sched)}
+                    />
+                  );
+                })}
+              </View>
+            );
+          })}
+          {page?.nextCursor ? (
+            <Button
+              variant="ghost"
+              disabled={!!pending}
+              label={pending === 'more' ? t('common.loading') : t('schedules.loadMore')}
+              onPress={loadMore}
+            />
           ) : null}
         </ScrollView>
       )}

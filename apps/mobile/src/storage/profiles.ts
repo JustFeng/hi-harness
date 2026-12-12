@@ -224,9 +224,9 @@ export function deletePreference(key: string): void {
 export function clearScopedStorageForAccount(runtimeId: string, accountId: string): void {
   try {
     const db = getMobileDatabase();
-    const prefix = `${runtimeId}::${accountId}::%`;
-    db.runSync('DELETE FROM scoped_drafts WHERE scope_key LIKE ?', [prefix]);
-    db.runSync('DELETE FROM scoped_snapshots WHERE scope_key LIKE ?', [prefix]);
+    const prefix = `${runtimeId}::${accountId}::`;
+    db.runSync('DELETE FROM scoped_drafts WHERE instr(scope_key, ?) = 1', [prefix]);
+    db.runSync('DELETE FROM scoped_snapshots WHERE instr(scope_key, ?) = 1', [prefix]);
   } catch {
     // Best-effort cleanup
   }
