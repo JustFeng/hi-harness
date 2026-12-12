@@ -282,6 +282,7 @@ export function createAccountAuthentication(
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const expiresAt = new Date(nowMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const publicView = await publicAccount(input.account);
     const grant = await store.createDeviceSession({
       grant: {
         ...(input.device.deviceId ? { deviceId: input.device.deviceId } : {}),
@@ -307,7 +308,7 @@ export function createAccountAuthentication(
     if (!grant) return null;
     lastTouchedAt.set(grant.deviceId, nowMs);
     return {
-      account: await publicAccount(input.account),
+      account: publicView,
       device: toDeviceGrantView(grant, true),
       token,
       expiresAt,

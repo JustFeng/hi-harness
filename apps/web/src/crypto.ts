@@ -233,6 +233,7 @@ export async function sealPairingRequest({
     JSON.stringify({
       pairCode,
       deviceId: deviceIdentity.id,
+      platform: 'web',
       deviceSignPublic: deviceIdentity.signPublic,
       deviceDhPublic: deviceIdentity.dhPublic,
       deviceName,

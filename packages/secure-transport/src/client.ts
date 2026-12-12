@@ -50,6 +50,7 @@ export async function pairDevice({
   deviceIdentity,
   deviceName = 'Unknown Device',
   deviceModel,
+  platform,
   channel,
   signal,
 }: ClientOptions & {
@@ -57,6 +58,7 @@ export async function pairDevice({
   pairCode: string;
   deviceName?: string;
   deviceModel?: string;
+  platform?: 'ios' | 'android' | 'web' | 'desktop';
   signal?: AbortSignal;
 }) {
   if ((await computeIdentityId(hostSignPublic)) !== hostId) throw new Error('host_id_mismatch');
@@ -66,6 +68,7 @@ export async function pairDevice({
     pairCode,
     deviceIdentity,
     deviceName,
+    ...(platform ? { platform } : {}),
     ...(deviceModel ? { deviceModel } : {}),
   });
   const response = await channel.exchange(envelope, signal);

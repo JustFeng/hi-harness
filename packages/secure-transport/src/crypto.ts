@@ -390,6 +390,7 @@ export async function sealPairingRequest({
   deviceIdentity,
   deviceName = 'Unknown Device',
   deviceModel,
+  platform,
 }: {
   hostId: string;
   hostDhPublic: string;
@@ -397,6 +398,7 @@ export async function sealPairingRequest({
   deviceIdentity: Identity;
   deviceName?: string;
   deviceModel?: string;
+  platform?: 'ios' | 'android' | 'web' | 'desktop';
 }): Promise<{ envelope: PairRequest; ephPrivateKey: Key }> {
   const eph = await ephemeralKeyPair();
   const ephPub = eph.publicKey;
@@ -416,6 +418,7 @@ export async function sealPairingRequest({
       deviceSignPublic: deviceIdentity.signPublic,
       deviceDhPublic: deviceIdentity.dhPublic,
       deviceName,
+      ...(platform ? { platform } : {}),
       ...(deviceModel ? { deviceModel } : {}),
       sig,
     }),
@@ -458,11 +461,14 @@ export async function openPairingRequest({
     deviceDhPublic: string;
     deviceName: string;
     deviceModel?: string;
+    platform?: 'ios' | 'android' | 'web' | 'desktop';
     deviceId: string;
     pairCode: string;
     sig: string;
   };
   if (
+    (data.platform !== undefined &&
+      !['ios', 'android', 'desktop', 'web'].includes(data.platform)) ||
     typeof data.deviceName !== 'string' ||
     typeof data.pairCode !== 'string' ||
     fromBase64Url(data.deviceDhPublic).length !== 32

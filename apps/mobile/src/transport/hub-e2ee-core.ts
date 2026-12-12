@@ -65,6 +65,7 @@ export async function pairHubWithUri(
   options: ChannelOptions & {
     deviceIdentity?: Identity;
     deviceName?: string;
+    platform?: 'ios' | 'android';
     signal?: AbortSignal;
   } = {},
 ) {
@@ -75,6 +76,7 @@ export async function pairHubWithUri(
     ...invite,
     deviceIdentity,
     channel,
+    ...(options.platform ? { platform: options.platform } : {}),
     ...(options.deviceName ? { deviceName: options.deviceName } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });

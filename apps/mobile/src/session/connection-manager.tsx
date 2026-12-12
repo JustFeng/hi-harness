@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import type { AgentView, DevicePlatform } from '@hi-harness/contracts';
+import type { AgentView } from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createDeviceClient,
@@ -150,7 +150,7 @@ export interface ConnectionContextValue {
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
 
-function detectDevicePlatform(): DevicePlatform {
+function detectDevicePlatform(): 'ios' | 'android' {
   return Platform.OS === 'ios' ? 'ios' : 'android';
 }
 
@@ -485,6 +485,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           if (attemptIdRef.current !== attempt) return false;
           const deviceName = defaultDeviceName();
           const paired = await pairHubWithUri(rawUri, {
+            platform: detectDevicePlatform(),
             deviceName,
             signal: controller.signal,
             ...(previous ? { deviceIdentity: previous } : {}),

@@ -20,6 +20,7 @@ export interface HostStorage {
 }
 export interface TrustedDevice {
   deviceModel?: string;
+  platform?: 'ios' | 'android' | 'web' | 'desktop';
   alias?: string;
   deviceId: string;
   deviceName: string;
@@ -285,6 +286,7 @@ export async function createSecureHost({
           signPublic: req.deviceSignPublic,
           dhPublic: req.deviceDhPublic,
           deviceName: req.deviceName,
+          ...(req.platform ? { platform: req.platform } : {}),
           deviceModel: req.deviceModel,
           alias: trustedDevices.get(req.deviceId)?.alias ?? '',
           pairedAt: ts,
