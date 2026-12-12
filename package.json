@@ -61,6 +61,7 @@
     "@hi-harness/plugin-sdk": "workspace:*",
     "@hi-harness/fs": "workspace:*",
     "@hi-harness/execution": "workspace:*",
+    "ws": "7.5.15",
     "yaml": "2.9.1",
     "marked": "18.0.11"
   }
