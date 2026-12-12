@@ -139,7 +139,16 @@ function GuestUpgradeDrawer({ onClose }: { onClose(): void }) {
   );
 }
 
-export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettingsProps) {
+export function MultiDeviceAccessSettings(props: MultiDeviceAccessSettingsProps) {
+  const { session } = props;
+  return (
+    <AccountDeviceSettings
+      key={JSON.stringify([session.account.tenantId, session.account.accountId])}
+      {...props}
+    />
+  );
+}
+function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
   const toggleLabelId = useId();
   const advancedPanelId = useId();
@@ -155,7 +164,7 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
   const [endpointDraft, setEndpointDraft] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [ticket, setTicket] = useState<PairingTicketView>();
+  const [ticket, setTicket] = useState<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>();
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -304,7 +313,7 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
     try {
       const updated = await deviceClient.updateDirectAccess({ enabled: nextEnabled });
       setStatus(updated);
-      if (!updated.enabled) {
+      if (!updated.enabled && !ticket?.pairingUri.startsWith('hhhub:')) {
         setTicket(undefined);
       }
       showNotice(
@@ -374,13 +383,15 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
     }
   }
 
-  async function handleGeneratePairing() {
+  async function handleGeneratePairing(hub = false) {
     if (pairingBusy) return;
     // Issuing a new code retires the old one even if the reply never reaches us.
     setTicket(undefined);
     setPairingBusy(true);
     try {
-      const issued = await deviceClient.createPairing();
+      const issued = hub
+        ? await deviceClient.createHubPairing()
+        : await deviceClient.createPairing();
       setTicket(issued);
     } catch {
       showError(t('settings.devices.pairingFailed'));
@@ -496,6 +507,22 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
             ) : undefined
           }
         />
+        {status.hubEnabled && !ticket && (
+          <SettingsFormRow
+            label={t('settings.devices.hubPair')}
+            action={
+              <Button
+                className="pill primary"
+                variant="primary"
+                size="sm"
+                isDisabled={pairingBusy}
+                onPress={() => void handleGeneratePairing(true)}
+              >
+                {t('settings.devices.showQr')}
+              </Button>
+            }
+          />
+        )}
         {ticket && (
           <div className="multi-device-qr-panel">
             <div className="multi-device-qr-body">
@@ -534,7 +561,9 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
                     variant="secondary"
                     size="sm"
                     isDisabled={pairingBusy}
-                    onPress={() => void handleGeneratePairing()}
+                    onPress={() =>
+                      void handleGeneratePairing(ticket.pairingUri.startsWith('hhhub:'))
+                    }
                   >
                     {t('settings.devices.refreshQr')}
                   </Button>

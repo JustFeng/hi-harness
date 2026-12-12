@@ -404,6 +404,12 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
       request<DirectAccessStatusView>('/v1/direct-access/settings', 'POST', update),
     createPairing: (input?: { endpoint?: string }) =>
       request<PairingTicketView>('/v1/devices/pairing', 'POST', input ?? {}),
+    createHubPairing: () =>
+      request<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>(
+        '/v1/hub-access/pairing',
+        'POST',
+        {},
+      ),
     clearPairing: () => request<{ ok: true }>('/v1/devices/pairing/clear', 'POST', {}),
     listDevices: () => request<{ items: readonly DeviceGrantView[] }>('/v1/devices'),
     revokeDevice: (deviceId: string) =>
