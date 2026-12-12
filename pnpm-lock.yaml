@@ -8,19 +8,19 @@ importers:
 
   .:
     devDependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:packages/contracts
-      '@hh/execution':
+      '@hi-harness/execution':
         specifier: workspace:*
         version: link:packages/execution
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
-      '@hh/runtime-service':
+      '@hi-harness/runtime-service':
         specifier: workspace:*
         version: link:apps/runtime-service
       '@types/node':
@@ -44,7 +44,7 @@ importers:
 
   apps/browser-extension:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       defuddle:
@@ -57,7 +57,7 @@ importers:
         specifier: 3.0.0
         version: 3.0.0
     devDependencies:
-      '@hh/design-tokens':
+      '@hi-harness/design-tokens':
         specifier: workspace:*
         version: link:../../packages/design-tokens
       esbuild:
@@ -72,28 +72,28 @@ importers:
       '@heroui/react':
         specifier: 3.2.8
         version: 3.2.8(@internationalized/date@3.12.4)(@react-aria/ssr@3.10.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@react-aria/utils@3.34.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@react-spectrum/provider@3.11.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-aria-components@1.22.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-aria@3.53.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.5)
-      '@hh/client-sdk':
+      '@hi-harness/client-sdk':
         specifier: workspace:*
         version: link:../../packages/client-sdk
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@hh/design-tokens':
+      '@hi-harness/design-tokens':
         specifier: workspace:*
         version: link:../../packages/design-tokens
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../packages/fs
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../../packages/model-usage
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../../packages/observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../../packages/prompts
       '@internationalized/date':
@@ -190,79 +190,79 @@ importers:
 
   apps/runtime-service:
     dependencies:
-      '@hh/channel-host':
+      '@hi-harness/channel-host':
         specifier: workspace:*
         version: link:../../packages/channel-host
-      '@hh/context':
+      '@hi-harness/context':
         specifier: workspace:*
         version: link:../../packages/context
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@hh/conversations':
+      '@hi-harness/conversations':
         specifier: workspace:*
         version: link:../../packages/conversations
-      '@hh/credentials':
+      '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../../packages/credentials
-      '@hh/diagnostics':
+      '@hi-harness/diagnostics':
         specifier: workspace:*
         version: link:../../packages/diagnostics
-      '@hh/events':
+      '@hi-harness/events':
         specifier: workspace:*
         version: link:../../packages/events
-      '@hh/execution':
+      '@hi-harness/execution':
         specifier: workspace:*
         version: link:../../packages/execution
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../packages/fs
-      '@hh/gateway':
+      '@hi-harness/gateway':
         specifier: workspace:*
         version: link:../../packages/gateway
-      '@hh/goals':
+      '@hi-harness/goals':
         specifier: workspace:*
         version: link:../../packages/goals
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../../packages/harness-adapter
-      '@hh/identity':
+      '@hi-harness/identity':
         specifier: workspace:*
         version: link:../../packages/identity
-      '@hh/memory':
+      '@hi-harness/memory':
         specifier: workspace:*
         version: link:../../packages/memory
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../../packages/model-usage
-      '@hh/notifications':
+      '@hi-harness/notifications':
         specifier: workspace:*
         version: link:../../packages/notifications
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../../packages/observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      '@hh/policy':
+      '@hi-harness/policy':
         specifier: workspace:*
         version: link:../../packages/policy
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../../packages/prompts
-      '@hh/runtime':
+      '@hi-harness/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
-      '@hh/scheduler':
+      '@hi-harness/scheduler':
         specifier: workspace:*
         version: link:../../packages/scheduler
-      '@hh/skills':
+      '@hi-harness/skills':
         specifier: workspace:*
         version: link:../../packages/skills
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../../packages/storage
-      '@hh/tools':
+      '@hi-harness/tools':
         specifier: workspace:*
         version: link:../../packages/tools
       node-forge:
@@ -284,37 +284,37 @@ importers:
 
   apps/website:
     dependencies:
-      '@hh/client-sdk':
+      '@hi-harness/client-sdk':
         specifier: workspace:*
         version: link:../../packages/client-sdk
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
 
   distributions/local-host:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@hh/credentials':
+      '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../../packages/credentials
-      '@hh/diagnostics':
+      '@hi-harness/diagnostics':
         specifier: workspace:*
         version: link:../../packages/diagnostics
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../packages/fs
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../../packages/harness-adapter
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../../packages/observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      '@hh/runtime-service':
+      '@hi-harness/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
       zod:
@@ -327,98 +327,98 @@ importers:
 
   distributions/public:
     dependencies:
-      '@hh/channel-composio':
+      '@hi-harness/channel-composio':
         specifier: workspace:*
         version: link:../../plugins/channels/composio
-      '@hh/channel-dingtalk':
+      '@hi-harness/channel-dingtalk':
         specifier: workspace:*
         version: link:../../plugins/channels/dingtalk
-      '@hh/channel-feishu':
+      '@hi-harness/channel-feishu':
         specifier: workspace:*
         version: link:../../plugins/channels/feishu
-      '@hh/channel-macos-notifications':
+      '@hi-harness/channel-macos-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/macos-notifications
-      '@hh/channel-webhook':
+      '@hi-harness/channel-webhook':
         specifier: workspace:*
         version: link:../../plugins/channels/webhook
-      '@hh/channel-windows-notifications':
+      '@hi-harness/channel-windows-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/windows-notifications
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@hh/decision-jev':
+      '@hi-harness/decision-jev':
         specifier: workspace:*
         version: link:../../plugins/decisions/jev
-      '@hh/decision-llm':
+      '@hi-harness/decision-llm':
         specifier: workspace:*
         version: link:../../plugins/decisions/llm
-      '@hh/decision-openai':
+      '@hi-harness/decision-openai':
         specifier: workspace:*
         version: link:../../plugins/decisions/openai
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../packages/fs
-      '@hh/model-openai-asr':
+      '@hi-harness/model-openai-asr':
         specifier: workspace:*
         version: link:../../plugins/models/openai-asr
-      '@hh/model-openai-images':
+      '@hi-harness/model-openai-images':
         specifier: workspace:*
         version: link:../../plugins/models/openai-images
-      '@hh/model-openai-tts':
+      '@hi-harness/model-openai-tts':
         specifier: workspace:*
         version: link:../../plugins/models/openai-tts
-      '@hh/plugin-agent-define-local':
+      '@hi-harness/plugin-agent-define-local':
         specifier: workspace:*
         version: link:../../plugins/agent-definitions/local
-      '@hh/plugin-devtools':
+      '@hi-harness/plugin-devtools':
         specifier: workspace:*
         version: link:../../plugins/extensions/devtools
-      '@hh/plugin-hi-harness-chrome':
+      '@hi-harness/plugin-hi-harness-chrome':
         specifier: workspace:*
         version: link:../../plugins/extensions/hi-harness-chrome
-      '@hh/runtime-service':
+      '@hi-harness/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
-      '@hh/storage-sqlite':
+      '@hi-harness/storage-sqlite':
         specifier: workspace:*
         version: link:../../plugins/storage/sqlite
     devDependencies:
-      '@hh/desktop':
+      '@hi-harness/desktop':
         specifier: workspace:*
         version: link:../../apps/desktop
-      '@hh/local-runtime-host':
+      '@hi-harness/local-runtime-host':
         specifier: workspace:*
         version: link:../local-host
-      '@hh/observability-mixpanel':
+      '@hi-harness/observability-mixpanel':
         specifier: workspace:*
         version: link:../../plugins/observability/mixpanel
-      '@hh/pet-blue-cat':
+      '@hi-harness/pet-blue-cat':
         specifier: workspace:*
         version: link:../../plugins/pets/blue-cat
-      '@hh/pet-classic':
+      '@hi-harness/pet-classic':
         specifier: workspace:*
         version: link:../../plugins/pets/classic
-      '@hh/pet-fox-homie':
+      '@hi-harness/pet-fox-homie':
         specifier: workspace:*
         version: link:../../plugins/pets/fox-homie
-      '@hh/pet-hi':
+      '@hi-harness/pet-hi':
         specifier: workspace:*
         version: link:../../plugins/pets/hi
 
   packages/channel-host:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -428,7 +428,7 @@ importers:
 
   packages/client-sdk:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
@@ -438,19 +438,19 @@ importers:
 
   packages/context:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
-      '@hh/skills':
+      '@hi-harness/skills':
         specifier: workspace:*
         version: link:../skills
       '@opentelemetry/api':
@@ -469,34 +469,34 @@ importers:
 
   packages/conversations:
     dependencies:
-      '@hh/context':
+      '@hi-harness/context':
         specifier: workspace:*
         version: link:../context
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/execution':
+      '@hi-harness/execution':
         specifier: workspace:*
         version: link:../execution
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
-      '@hh/runtime':
+      '@hi-harness/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       '@opentelemetry/api':
@@ -509,13 +509,13 @@ importers:
 
   packages/credentials:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
     devDependencies:
@@ -527,13 +527,13 @@ importers:
 
   packages/diagnostics:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       yazl:
@@ -552,16 +552,16 @@ importers:
 
   packages/events:
     dependencies:
-      '@hh/context':
+      '@hi-harness/context':
         specifier: workspace:*
         version: link:../context
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -571,22 +571,22 @@ importers:
 
   packages/execution:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/diagnostics':
+      '@hi-harness/diagnostics':
         specifier: workspace:*
         version: link:../diagnostics
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
-      '@hh/runtime':
+      '@hi-harness/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -609,52 +609,52 @@ importers:
 
   packages/gateway:
     dependencies:
-      '@hh/channel-host':
+      '@hi-harness/channel-host':
         specifier: workspace:*
         version: link:../channel-host
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/conversations':
+      '@hi-harness/conversations':
         specifier: workspace:*
         version: link:../conversations
-      '@hh/diagnostics':
+      '@hi-harness/diagnostics':
         specifier: workspace:*
         version: link:../diagnostics
-      '@hh/events':
+      '@hi-harness/events':
         specifier: workspace:*
         version: link:../events
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/goals':
+      '@hi-harness/goals':
         specifier: workspace:*
         version: link:../goals
-      '@hh/identity':
+      '@hi-harness/identity':
         specifier: workspace:*
         version: link:../identity
-      '@hh/memory':
+      '@hi-harness/memory':
         specifier: workspace:*
         version: link:../memory
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/notifications':
+      '@hi-harness/notifications':
         specifier: workspace:*
         version: link:../notifications
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      '@hh/runtime':
+      '@hi-harness/runtime':
         specifier: workspace:*
         version: link:../runtime
-      '@hh/scheduler':
+      '@hi-harness/scheduler':
         specifier: workspace:*
         version: link:../scheduler
-      '@hh/tools':
+      '@hi-harness/tools':
         specifier: workspace:*
         version: link:../tools
       '@nestjs/common':
@@ -691,25 +691,25 @@ importers:
 
   packages/goals:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/conversations':
+      '@hi-harness/conversations':
         specifier: workspace:*
         version: link:../conversations
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
-      '@hh/scheduler':
+      '@hi-harness/scheduler':
         specifier: workspace:*
         version: link:../scheduler
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -760,7 +760,7 @@ importers:
 
   packages/harness-driver-antigravity:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
     devDependencies:
@@ -770,7 +770,7 @@ importers:
 
   packages/harness-driver-claude-code:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
     devDependencies:
@@ -780,7 +780,7 @@ importers:
 
   packages/harness-driver-codex:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
       '@modelcontextprotocol/server':
@@ -796,7 +796,7 @@ importers:
 
   packages/harness-driver-dsh:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
     devDependencies:
@@ -806,7 +806,7 @@ importers:
 
   packages/harness-driver-openclaw:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
       '@openclaw/gateway-client':
@@ -825,7 +825,7 @@ importers:
 
   packages/harness-driver-opencode:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
       zod:
@@ -838,7 +838,7 @@ importers:
 
   packages/harness-driver-pi:
     dependencies:
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
     devDependencies:
@@ -854,10 +854,10 @@ importers:
 
   packages/identity:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       zod:
@@ -870,16 +870,16 @@ importers:
 
   packages/jev-client:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
       zod:
@@ -888,22 +888,22 @@ importers:
 
   packages/memory:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       gpt-tokenizer:
@@ -931,13 +931,13 @@ importers:
 
   packages/memory-access:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
       zod:
@@ -946,10 +946,10 @@ importers:
 
   packages/model-usage:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       zod:
@@ -962,19 +962,19 @@ importers:
 
   packages/notifications:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/conversations':
+      '@hi-harness/conversations':
         specifier: workspace:*
         version: link:../conversations
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -1000,16 +1000,16 @@ importers:
 
   packages/openai-decisions-client:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../prompts
       zod:
@@ -1018,19 +1018,19 @@ importers:
 
   packages/plugin-sdk:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       fflate:
@@ -1061,13 +1061,19 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      rollup:
+        specifier: 4.70.2
+        version: 4.70.2
+      rollup-plugin-dts:
+        specifier: 6.5.1
+        version: 6.5.1(rollup@4.70.2)(typescript@5.9.3)
 
   packages/policy:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
     devDependencies:
@@ -1077,10 +1083,10 @@ importers:
 
   packages/prompts:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
     devDependencies:
@@ -1090,28 +1096,28 @@ importers:
 
   packages/runtime:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/credentials':
+      '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../credentials
-      '@hh/harness-adapter':
+      '@hi-harness/harness-adapter':
         specifier: workspace:*
         version: link:../harness-adapter
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      '@hh/policy':
+      '@hi-harness/policy':
         specifier: workspace:*
         version: link:../policy
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       zod:
@@ -1124,13 +1130,13 @@ importers:
 
   packages/scheduler:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       cron-parser:
@@ -1143,10 +1149,10 @@ importers:
 
   packages/skills:
     dependencies:
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
       yaml:
@@ -1159,13 +1165,13 @@ importers:
 
   packages/sqlite-store-shared:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       rregex:
@@ -1178,13 +1184,13 @@ importers:
 
   packages/storage:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../fs
-      '@hh/observability':
+      '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
       rregex:
@@ -1197,22 +1203,22 @@ importers:
 
   packages/tools:
     dependencies:
-      '@hh/channel-host':
+      '@hi-harness/channel-host':
         specifier: workspace:*
         version: link:../channel-host
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@hh/events':
+      '@hi-harness/events':
         specifier: workspace:*
         version: link:../events
-      '@hh/goals':
+      '@hi-harness/goals':
         specifier: workspace:*
         version: link:../goals
-      '@hh/scheduler':
+      '@hi-harness/scheduler':
         specifier: workspace:*
         version: link:../scheduler
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
       zod:
@@ -1225,10 +1231,10 @@ importers:
 
   plugins/agent-definitions/local:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
     devDependencies:
@@ -1241,13 +1247,13 @@ importers:
       '@composio/core':
         specifier: 0.31.0
         version: 0.31.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.1.12)
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1260,13 +1266,13 @@ importers:
 
   plugins/channels/dingtalk:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1279,16 +1285,16 @@ importers:
 
   plugins/channels/feishu:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/credentials':
+      '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../../../packages/credentials
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1301,10 +1307,10 @@ importers:
 
   plugins/channels/macos-notifications:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1317,10 +1323,10 @@ importers:
 
   plugins/channels/webhook:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
     devDependencies:
@@ -1330,10 +1336,10 @@ importers:
 
   plugins/channels/windows-notifications:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1346,10 +1352,10 @@ importers:
 
   plugins/decisions/jev:
     dependencies:
-      '@hh/jev-client':
+      '@hi-harness/jev-client':
         specifier: workspace:*
         version: link:../../../packages/jev-client
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1358,16 +1364,16 @@ importers:
 
   plugins/decisions/llm:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/model-usage':
+      '@hi-harness/model-usage':
         specifier: workspace:*
         version: link:../../../packages/model-usage
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../../../packages/prompts
       zod:
@@ -1376,13 +1382,13 @@ importers:
 
   plugins/decisions/openai:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/openai-decisions-client':
+      '@hi-harness/openai-decisions-client':
         specifier: workspace:*
         version: link:../../../packages/openai-decisions-client
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1391,37 +1397,37 @@ importers:
 
   plugins/extensions/devtools:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
 
   plugins/extensions/hi-harness-chrome:
     dependencies:
-      '@hh/client-sdk':
+      '@hi-harness/client-sdk':
         specifier: workspace:*
         version: link:../../../packages/client-sdk
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/credentials':
+      '@hi-harness/credentials':
         specifier: workspace:*
         version: link:../../../packages/credentials
-      '@hh/events':
+      '@hi-harness/events':
         specifier: workspace:*
         version: link:../../../packages/events
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
-      '@hh/prompts':
+      '@hi-harness/prompts':
         specifier: workspace:*
         version: link:../../../packages/prompts
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../../../packages/storage
       mdast-util-from-markdown:
@@ -1437,13 +1443,13 @@ importers:
 
   plugins/models/openai-asr:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1456,13 +1462,13 @@ importers:
 
   plugins/models/openai-images:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1475,13 +1481,13 @@ importers:
 
   plugins/models/openai-tts:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
       zod:
@@ -1494,7 +1500,7 @@ importers:
 
   plugins/observability/mixpanel:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
       mixpanel-browser:
@@ -1511,19 +1517,19 @@ importers:
 
   plugins/storage/sqlite:
     dependencies:
-      '@hh/contracts':
+      '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../../packages/contracts
-      '@hh/fs':
+      '@hi-harness/fs':
         specifier: workspace:*
         version: link:../../../packages/fs
-      '@hh/plugin-sdk':
+      '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
-      '@hh/sqlite-store-shared':
+      '@hi-harness/sqlite-store-shared':
         specifier: workspace:*
         version: link:../../../packages/sqlite-store-shared
-      '@hh/storage':
+      '@hi-harness/storage':
         specifier: workspace:*
         version: link:../../../packages/storage
     devDependencies:
@@ -1648,6 +1654,14 @@ packages:
   '@aws/lambda-invoke-store@0.3.0':
     resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
     engines: {node: '>=18.0.0'}
+
+  '@babel/code-frame@8.1.5':
+    resolution: {integrity: sha512-17l1zOyhEd2QopJWkvr3vhg0r5ocqchm3vGfSYx2ehswZe3TWPwggvv/5YymwNWi5ZXwq/9R/PisbCtQDY9v+A==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+
+  '@babel/helper-validator-identifier@8.1.5':
+    resolution: {integrity: sha512-NRlPW1cWEuh3BRjDsro0vFFjKyqRKP4Xkan1CDcYu5igr4mXgnQ3xjWRTBl7gXyEX3UUvZl1MBbPPdqsTvPflg==}
+    engines: {node: ^22.18.0 || >=24.11.0}
 
   '@babel/runtime@7.29.13':
     resolution: {integrity: sha512-v+oN26xP4YIlQsbQ/CbTH1WG5m/l/DjKKZNy/Kp3f/AFvbgt7Em/D0FeMM3O2hX0YzeN2M16W8lOpyhIkfCBcQ==}
@@ -2089,6 +2103,22 @@ packages:
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+
+  '@jridgewell/gen-mapping@0.3.13':
+    resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
+
+  '@jridgewell/remapping@2.3.5':
+    resolution: {integrity: sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ==}
+
+  '@jridgewell/resolve-uri@3.1.3':
+    resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
+    engines: {node: '>=6.0.0'}
+
+  '@jridgewell/sourcemap-codec@1.6.0':
+    resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
+
+  '@jridgewell/trace-mapping@0.3.31':
+    resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
   '@lukeed/csprng@1.1.0':
     resolution: {integrity: sha512-Z7C/xXCiGWsg0KuKsHTKJxbWhpI3Vs5GwLfOean7MGyVFGqdRgBbAjOCh6u4bbjPc/8MJ2pZmK/0DLdCbivLDA==}
@@ -2718,6 +2748,149 @@ packages:
   '@rolldown/pluginutils@1.0.1':
     resolution: {integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==}
 
+  '@rollup/rollup-android-arm-eabi@4.70.2':
+    resolution: {integrity: sha512-t2ZuK7AkeKqvSJFy2O48RnHVSCap7dx8B6F4WX31qNixIzjA5W/6y8biD/TYzQIUS1RGXULS9aN/QTladNYvBg==}
+    cpu: [arm]
+    os: [android]
+
+  '@rollup/rollup-android-arm64@4.70.2':
+    resolution: {integrity: sha512-jP0PcyRFimL5Nk7IUIfskwJUUTA27laEKbt354EEfr9kekXYK+0UbNdwlBDiyGjiU/ZGZ15ojlfnWxGwdko6DQ==}
+    cpu: [arm64]
+    os: [android]
+
+  '@rollup/rollup-android-x64@4.70.2':
+    resolution: {integrity: sha512-oRZrsnMrE5a0kiXKpuPkHdRfyh+w/3hskWqBqkNeMHzfl8nclIro65G8qPaeOC/wAY6m7XyY05KqKB5jqVEM9g==}
+    cpu: [x64]
+    os: [android]
+
+  '@rollup/rollup-darwin-arm64@4.70.2':
+    resolution: {integrity: sha512-SSb71kxLAJB3Vn7Va5DMkviXTWlUbpHIyzC3LsEbogNpmfPTXQ1REyUWvBVDi39R5Qic0OuVvGnJolvFDkTEgw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@rollup/rollup-darwin-x64@4.70.2':
+    resolution: {integrity: sha512-rMqxfwXSb40YaUaK4hdLjHqueQ2l318ZZiqkpLF34jsLVEsFtEvqxaQd9FLIEQOn5tXbJq4stCHlIzwIectQGA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@rollup/rollup-freebsd-arm64@4.70.2':
+    resolution: {integrity: sha512-k0cnYvbz44PjXrw14S1+4Q6qaEkYVo3XA6udL/OEh20g4lYA36E7KHeuOz4BNocfXgoj6Bj4tfTQ2xjBcN9d3w==}
+    cpu: [arm64]
+    os: [freebsd]
+
+  '@rollup/rollup-freebsd-x64@4.70.2':
+    resolution: {integrity: sha512-F+yoIX6eYyAaNVq36UxCsl8U836xPPUKhtWzkMRVn6NJ3S0ayjoLk6/ulHt+tcLHnTTjjq6N41Cct/Xjt4OR3w==}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@rollup/rollup-linux-arm-gnueabihf@4.70.2':
+    resolution: {integrity: sha512-bNdH6+RTsUWe/VvRyllqLPaCR4yTe9IDRGRCghmOG+DU6AB8GoDmKzXk1ubX7mflMg+RrJac4lEfo2jtESvO6Q==}
+    cpu: [arm]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-arm-musleabihf@4.70.2':
+    resolution: {integrity: sha512-8/i0QBmJPpo7ra6G+qrT1wonA6VOwlSLrco6omUAkO/t7h26KBt+QY8EJ+rkjl3abZXv+VepFFlDpIMPQpOz4w==}
+    cpu: [arm]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-linux-arm64-gnu@4.70.2':
+    resolution: {integrity: sha512-7N0oODcfehRXWASTezdL9XyuhWW5i1r8oLXF35NjzZQ6ZN5ibLl6LhXXdWBp7c+HjHk/NX8I2KBNYeNC6CbN1g==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-arm64-musl@4.70.2':
+    resolution: {integrity: sha512-Et8LnMUk04f8yTmr/KRFb0oLdvXGWdgvX9Q5irj9DjSfTYskxNKL4pGGFyjixvEwliGfa9xV+MwLTnBLZWIYLA==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-linux-loong64-gnu@4.70.2':
+    resolution: {integrity: sha512-lX8bDV1bXTnlcPfH8pNFsUQA1Tvv2I3tT4955LIfbeGOULC94YghMRX0QOggCLsMih/CrJ9iGX48GTHCdbGJTA==}
+    cpu: [loong64]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-loong64-musl@4.70.2':
+    resolution: {integrity: sha512-c6LMfmO1YWzVUH7UYVuvDlwHwTa6viSp8oANofp/Dj/0/5r4qwGpoBMeIA8+aM3tKkigCHSj8VXud8LiLwfEdA==}
+    cpu: [loong64]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-linux-ppc64-gnu@4.70.2':
+    resolution: {integrity: sha512-hJplgP3RF5eHYL7KiXfbWifJLkKps6Pu520lW8BzAtXlbzjf0IieSwOeF6ox9vrvJNfmwLoWcoc3rOTgKvT+qA==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-ppc64-musl@4.70.2':
+    resolution: {integrity: sha512-DRilJxV94TEQrSQffjjlW/KlgTjkQULqAp2cxhqgXgfm7Mhzy6KpKIsDMLBkKscbvFo/PQH5TUsSZqlPna478g==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-linux-riscv64-gnu@4.70.2':
+    resolution: {integrity: sha512-x/Ue14TIOJmUvggQ+feDEqqgl/8ZW6gxyu7O4SU8hepVTQxdOzDh2ZQ5UVPtnKW7V1I9ht2Wkj8byq9r6rOmZw==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-riscv64-musl@4.70.2':
+    resolution: {integrity: sha512-3Taz86JM+x34Zf+BJuPHRwMYLJCjaGDlF3gJ9LbX0xnkccKnEyKXbdqkBED77ycb+PRzJ+S69dupqXafjA6ofg==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-linux-s390x-gnu@4.70.2':
+    resolution: {integrity: sha512-da6V4yX6vkGnOc+WoXzUeM4iRegANMay6avayeqbJpollnFjtZP7B5yJ5t1uf8XOW92dy123qY2p+HSqIN9qYA==}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-x64-gnu@4.70.2':
+    resolution: {integrity: sha512-CSinGpzV571qR8QVGzfWCcI2HTuy6iIA/xyJslHbaG10Cv4nD7aGklxLwJNozEmE6kxe2zPsKp1MC2HTW73meA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@rollup/rollup-linux-x64-musl@4.70.2':
+    resolution: {integrity: sha512-uhtiRvJqcPLps5d/TvZYrABzf4ZRmJf3iTxy5cvTK1PtoQpGQ6EWiYobTEDm1eeCV9JkUbw/aP4hnH1fgbQDMA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@rollup/rollup-openbsd-x64@4.70.2':
+    resolution: {integrity: sha512-Bza72d37IuR+udHsNpFsWkKbN5p1/31F7+TGNs5hTaEs1WUMz/eqiOqE1biRbN3UI6aFwTlEhzimm1zBPbV/1Q==}
+    cpu: [x64]
+    os: [openbsd]
+
+  '@rollup/rollup-openharmony-arm64@4.70.2':
+    resolution: {integrity: sha512-GvguwhdgW8jvTalttw70lDBA9Jtv3QFtx0jwuXVBVE9OlWYsF11ZruXzt0+3sGvYvoO6+cpHUyf3NuZrQOMw2w==}
+    cpu: [arm64]
+    os: [openharmony]
+
+  '@rollup/rollup-win32-arm64-msvc@4.70.2':
+    resolution: {integrity: sha512-TtDhsLymrOifQgi/U36WI2R0wJp9/HghVfOu8C/OV8VB3Ovx3vhZ3DkZjk+oSzI7e43tO17TMyAFfHiQaBpWHg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@rollup/rollup-win32-ia32-msvc@4.70.2':
+    resolution: {integrity: sha512-ZAAaW6BzCpQsd40K9e3cxkIpFlg/3wu55CY4RKyzeDz59ZyWO/oLfkS93H6Bsu93EBIc5a4cz6GE6stoAYf4gQ==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@rollup/rollup-win32-x64-gnu@4.70.2':
+    resolution: {integrity: sha512-HkIOZn435tTnyQBjlXojU32zLcbX+AWOag/t0qezkcOgoSuh5MH3R0dZha1wp9TSFizyq4L2lPij/BlUvaDz9A==}
+    cpu: [x64]
+    os: [win32]
+
+  '@rollup/rollup-win32-x64-msvc@4.70.2':
+    resolution: {integrity: sha512-X7FT0rNtt+BsMBV4A3pIK2TRbyfS1LwslTz0qw7cThJ4FUQntijz4DdMpFHE+Xf3bs+L+v1wofO59bSFCNDvHA==}
+    cpu: [x64]
+    os: [win32]
+
   '@silvia-odwyer/photon-node@0.3.4':
     resolution: {integrity: sha512-bnly4BKB3KDTFxrUIcgCLbaeVVS8lrAkri1pEzskpmxu9MdfGQTy8b8EgcD83ywD3RPMsIulY8xJH5Awa+t9fA==}
 
@@ -2793,6 +2966,9 @@ packages:
 
   '@types/estree@1.0.10':
     resolution: {integrity: sha512-lTyOMnOcmRBzdCv6/4zUZCrEhV0xrqQiUZBZtVcbmLHBXKLnN8q89v/wKRF/Q0HbwVsqbIG3o5HDoFl9sduM+g==}
+
+  '@types/estree@1.0.11':
+    resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
 
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
@@ -3034,6 +3210,9 @@ packages:
   content-type@2.1.0:
     resolution: {integrity: sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==}
     engines: {node: '>=18'}
+
+  convert-source-map@2.0.0:
+    resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
   cookie-signature@1.2.2:
     resolution: {integrity: sha512-D76uU73ulSXrD1UXF4KE2TMxVVwhsnCgfAyTg9k8P6KGZjlXKrOLe4dJQKI3Bxi5wjesZoFXJWElNWBjPZMbhg==}
@@ -3502,6 +3681,9 @@ packages:
   js-binary-schema-parser@2.0.3:
     resolution: {integrity: sha1-PXhIdI6FhuY7NOiRG2Q/Wc+2OW4=}
 
+  js-tokens@10.0.2:
+    resolution: {integrity: sha512-DXL98F5NsFBwDz7kcb4UUlrg9ePDgBCPjK4inUYi5gahxsTrKNW8Oh6F3WAuh7hntbP41EL/DkUYccRsDfLQLQ==}
+
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
@@ -3639,6 +3821,9 @@ packages:
   luxon@3.7.2:
     resolution: {integrity: sha512-vtEhXh/gNjI9Yg1u4jX/0YVPMvxzHuGgCm6tC5kZyb08yjGWGnqAjGJvcXbqQR2P3MyMEFnRbpcdFS6PBcLqew==}
     engines: {node: '>=12'}
+
+  magic-string@0.30.21:
+    resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
   markdown-table@3.0.4:
     resolution: {integrity: sha512-wiYz4+JrLyb/DqW2hkFJxP7Vd7JuTDm77fvbM8VfEQdmSMqcImWeeRbHwZjBjIFki/VaMK2BhFi7oUUZeM5bqw==}
@@ -4188,6 +4373,22 @@ packages:
   rolldown@1.2.16:
     resolution: {integrity: sha512-bWvlMpFKiTfDKfnK7FC2MPgPeWCf/Kpwsq49ApdW+FQaBZb6O6dZ4MAPbPUjp7hYQrw/RobqCzn64BRrQecGHw==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+
+  rollup-plugin-dts@6.5.1:
+    resolution: {integrity: sha512-jODTXp3H7MK/Ur/ErtsrQ0G1GvaCmc3du+y5pNrdBMf6d7HlL2Nd/N6TkEr+f75CkUj01zEoEd7y2elH0eHi1Q==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@typescript/typescript6': ^6
+      rollup: ^3 || ^4
+      typescript: ^4.5 || ^5 || ^6 || ^7
+    peerDependenciesMeta:
+      '@typescript/typescript6':
+        optional: true
+
+  rollup@4.70.2:
+    resolution: {integrity: sha512-6+idIKZmqEkR8ELcsr4nQJ9oGkfEaBGPaEsw3GsFup8xJU70JVPaC0g8gFjyOmF202cpa0EtcuYN8azhxNizVA==}
+    engines: {node: '>=18.0.0', npm: '>=8.0.0'}
     hasBin: true
 
   router@2.2.0:
@@ -4808,6 +5009,15 @@ snapshots:
 
   '@aws/lambda-invoke-store@0.3.0': {}
 
+  '@babel/code-frame@8.1.5':
+    dependencies:
+      '@babel/helper-validator-identifier': 8.1.5
+      js-tokens: 10.0.2
+    optional: true
+
+  '@babel/helper-validator-identifier@8.1.5':
+    optional: true
+
   '@babel/runtime@7.29.13': {}
 
   '@borewit/text-codec@0.2.3': {}
@@ -5201,6 +5411,25 @@ snapshots:
       minipass: 7.1.3
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
+
+  '@jridgewell/gen-mapping@0.3.13':
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.6.0
+      '@jridgewell/trace-mapping': 0.3.31
+
+  '@jridgewell/remapping@2.3.5':
+    dependencies:
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/trace-mapping': 0.3.31
+
+  '@jridgewell/resolve-uri@3.1.3': {}
+
+  '@jridgewell/sourcemap-codec@1.6.0': {}
+
+  '@jridgewell/trace-mapping@0.3.31':
+    dependencies:
+      '@jridgewell/resolve-uri': 3.1.3
+      '@jridgewell/sourcemap-codec': 1.6.0
 
   '@lukeed/csprng@1.1.0': {}
 
@@ -5772,6 +6001,84 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
+  '@rollup/rollup-android-arm-eabi@4.70.2':
+    optional: true
+
+  '@rollup/rollup-android-arm64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-android-x64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-darwin-arm64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-darwin-x64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-freebsd-arm64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-freebsd-x64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-arm-gnueabihf@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-arm-musleabihf@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-arm64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-arm64-musl@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-loong64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-loong64-musl@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-ppc64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-ppc64-musl@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-riscv64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-riscv64-musl@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-s390x-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-x64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-linux-x64-musl@4.70.2':
+    optional: true
+
+  '@rollup/rollup-openbsd-x64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-openharmony-arm64@4.70.2':
+    optional: true
+
+  '@rollup/rollup-win32-arm64-msvc@4.70.2':
+    optional: true
+
+  '@rollup/rollup-win32-ia32-msvc@4.70.2':
+    optional: true
+
+  '@rollup/rollup-win32-x64-gnu@4.70.2':
+    optional: true
+
+  '@rollup/rollup-win32-x64-msvc@4.70.2':
+    optional: true
+
   '@silvia-odwyer/photon-node@0.3.4': {}
 
   '@smithy/core@3.41.0':
@@ -5859,6 +6166,8 @@ snapshots:
       '@types/estree': 1.0.10
 
   '@types/estree@1.0.10': {}
+
+  '@types/estree@1.0.11': {}
 
   '@types/hast@3.0.5':
     dependencies:
@@ -6057,6 +6366,8 @@ snapshots:
   content-disposition@2.0.1: {}
 
   content-type@2.1.0: {}
+
+  convert-source-map@2.0.0: {}
 
   cookie-signature@1.2.2: {}
 
@@ -6593,6 +6904,9 @@ snapshots:
 
   js-binary-schema-parser@2.0.3: {}
 
+  js-tokens@10.0.2:
+    optional: true
+
   js-tokens@4.0.0: {}
 
   json-bigint@1.0.0:
@@ -6698,6 +7012,10 @@ snapshots:
   lru-cache@11.5.3: {}
 
   luxon@3.7.2: {}
+
+  magic-string@0.30.21:
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.6.0
 
   markdown-table@3.0.4: {}
 
@@ -7478,6 +7796,49 @@ snapshots:
       '@rolldown/binding-openharmony-arm64': 1.2.16
       '@rolldown/binding-win32-arm64-msvc': 1.2.16
       '@rolldown/binding-win32-x64-msvc': 1.2.16
+
+  rollup-plugin-dts@6.5.1(rollup@4.70.2)(typescript@5.9.3):
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/sourcemap-codec': 1.6.0
+      convert-source-map: 2.0.0
+      magic-string: 0.30.21
+      rollup: 4.70.2
+      typescript: 5.9.3
+    optionalDependencies:
+      '@babel/code-frame': 8.1.5
+
+  rollup@4.70.2:
+    dependencies:
+      '@types/estree': 1.0.11
+    optionalDependencies:
+      '@rollup/rollup-android-arm-eabi': 4.70.2
+      '@rollup/rollup-android-arm64': 4.70.2
+      '@rollup/rollup-android-x64': 4.70.2
+      '@rollup/rollup-darwin-arm64': 4.70.2
+      '@rollup/rollup-darwin-x64': 4.70.2
+      '@rollup/rollup-freebsd-arm64': 4.70.2
+      '@rollup/rollup-freebsd-x64': 4.70.2
+      '@rollup/rollup-linux-arm-gnueabihf': 4.70.2
+      '@rollup/rollup-linux-arm-musleabihf': 4.70.2
+      '@rollup/rollup-linux-arm64-gnu': 4.70.2
+      '@rollup/rollup-linux-arm64-musl': 4.70.2
+      '@rollup/rollup-linux-loong64-gnu': 4.70.2
+      '@rollup/rollup-linux-loong64-musl': 4.70.2
+      '@rollup/rollup-linux-ppc64-gnu': 4.70.2
+      '@rollup/rollup-linux-ppc64-musl': 4.70.2
+      '@rollup/rollup-linux-riscv64-gnu': 4.70.2
+      '@rollup/rollup-linux-riscv64-musl': 4.70.2
+      '@rollup/rollup-linux-s390x-gnu': 4.70.2
+      '@rollup/rollup-linux-x64-gnu': 4.70.2
+      '@rollup/rollup-linux-x64-musl': 4.70.2
+      '@rollup/rollup-openbsd-x64': 4.70.2
+      '@rollup/rollup-openharmony-arm64': 4.70.2
+      '@rollup/rollup-win32-arm64-msvc': 4.70.2
+      '@rollup/rollup-win32-ia32-msvc': 4.70.2
+      '@rollup/rollup-win32-x64-gnu': 4.70.2
+      '@rollup/rollup-win32-x64-msvc': 4.70.2
+      fsevents: 2.3.3
 
   router@2.2.0:
     dependencies:

@@ -921,6 +921,7 @@ export const zhCN = {
   'settings.connections.informationReceived': '接收的信息',
   'settings.connections.sourceMac': '来源 Mac',
   'connection.authorizationRejected': '无法完成此连接的授权。请检查账号或重新连接。',
+  'connection.managedAuthorizationRejected': '此连接需要重新授权。账号有效期来自本地记录。',
   'desktop.goal.deliveryConversation': '目标会话',
   'desktop.goal.updateDeliveryDestinations':
     '变更已保存。请到{destinations}核对送达状态，勿重复提交。',
@@ -4144,6 +4145,8 @@ export const en = {
   'settings.connections.sourceMac': 'Source Mac',
   'connection.authorizationRejected':
     'Could not authorize this connection. Check your account or try connecting again.',
+  'connection.managedAuthorizationRejected':
+    'This connection needs to be reauthorized. Account expiry dates reflect locally saved records.',
   'desktop.goal.deliveryConversation': 'the goal chat',
   'desktop.goal.updateDeliveryDestinations':
     'Changes saved. Couldn’t confirm delivery. Check {destinations} for the update. Don’t submit the changes again.',

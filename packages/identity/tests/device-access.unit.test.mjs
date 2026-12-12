@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ApplicationError } from '@hh/contracts';
-import { StorageManager, TopologyCoordinator } from '@hh/storage';
+import { ApplicationError } from '@hi-harness/contracts';
+import { StorageManager, TopologyCoordinator } from '@hi-harness/storage';
 import { createSqliteV2Backend } from '../../../plugins/storage/sqlite/dist/index.js';
 import { createAccountAuthentication } from '../dist/index.js';
 

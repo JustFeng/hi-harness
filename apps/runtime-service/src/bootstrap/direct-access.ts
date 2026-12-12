@@ -16,15 +16,15 @@ import {
   type DirectAccessSettingsUpdate,
   type DirectAccessStatusView,
   type DirectAccessTrustMode,
-} from '@hh/contracts';
-import { readLocalConfigText, readOptionalTextFile, writePrivateTextFile } from '@hh/fs';
+} from '@hi-harness/contracts';
+import { readLocalConfigText, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import {
   startGateway,
   type DirectAccessGatewayPort,
   type GatewayDependencies,
   type GatewayHandle,
-} from '@hh/gateway';
-import { createLogger } from '@hh/observability';
+} from '@hi-harness/gateway';
+import { createLogger } from '@hi-harness/observability';
 import type { DirectAccessFileConfig } from '../api.js';
 
 const DEFAULT_DIRECT_ACCESS_HOST = '0.0.0.0';

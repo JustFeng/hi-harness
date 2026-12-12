@@ -5,7 +5,7 @@ import {
   OutputPresenceSchema,
   OutputReceiptSchema,
   type OutputSettings,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
@@ -30,9 +30,9 @@ import {
   type NestInterceptor,
 } from '@nestjs/common';
 import { finalize } from 'rxjs';
-import { isPrivateTempDirectoryError } from '@hh/fs';
-import { createLogger } from '@hh/observability';
-import { projectAttention } from '@hh/notifications';
+import { isPrivateTempDirectoryError } from '@hi-harness/fs';
+import { createLogger } from '@hi-harness/observability';
+import { projectAttention } from '@hi-harness/notifications';
 import {
   ApplicationError,
   petAssetMime,
@@ -50,7 +50,7 @@ import {
   type RequestContext,
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { GatewayDependencies } from './api.js';
 import {
   GATEWAY,
@@ -776,8 +776,8 @@ export class DeviceOnboardingController {
   private async finishDeviceSignIn(
     request: GatewayRequest,
     result: {
-      account: import('@hh/contracts').AccountView;
-      device: import('@hh/contracts').DeviceGrantView;
+      account: import('@hi-harness/contracts').AccountView;
+      device: import('@hi-harness/contracts').DeviceGrantView;
       token: string;
       expiresAt: string;
     },
@@ -1221,7 +1221,10 @@ export class PluginController {
       url.searchParams.get('uiApiVersion') !== '1'
     )
       throw new ApplicationError('invalid_request', 'Unsupported plugin UI platform or version');
-    return this.host().ui(request.context, platform as import('@hh/contracts').PluginPlatform);
+    return this.host().ui(
+      request.context,
+      platform as import('@hi-harness/contracts').PluginPlatform,
+    );
   }
   @Post(':id/ideas/:idea/start')
   @HttpCode(200)

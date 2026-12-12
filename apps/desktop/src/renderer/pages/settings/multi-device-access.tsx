@@ -9,7 +9,7 @@ import type {
   DevicePlatform,
   DirectAccessStatusView,
   PairingTicketView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { Icon, SettingsDetailContext } from '../../ui/components.js';

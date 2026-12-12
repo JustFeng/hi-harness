@@ -7,8 +7,8 @@ import {
   type AccountRequestContext,
   type DeviceGrantView,
   type DevicePlatform,
-} from '@hh/contracts';
-import type { AccountStore, StoredAccount, StoredDeviceGrant } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { AccountStore, StoredAccount, StoredDeviceGrant } from '@hi-harness/storage';
 import type { AccountAuthentication, DeviceClientMetadata } from './api.js';
 
 const DEVICE_PLATFORMS: ReadonlySet<string> = new Set<DevicePlatform>([

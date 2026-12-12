@@ -10,7 +10,7 @@ import {
   type AccountLoginResult,
   type DirectAccessSettingsUpdate,
   type RecallMode,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createDeviceClient } from './device.js';

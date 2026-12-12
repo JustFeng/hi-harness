@@ -7,7 +7,7 @@ import type {
   DirectAccessStatusView,
   DirectAccessTrustMode,
   PairingTicketView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { ChatTransport } from './chat.js';
 import { GatewayClientError } from './client.js';
 import { createTimeoutSignal, decodeBase64UrlToUtf8 } from './runtime-compat.js';
