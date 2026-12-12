@@ -9,7 +9,9 @@ import {
   generateIdentity,
   pairDevice,
   formatHubPairingUri,
+  formatDirectPairingUri,
   parseHubPairingUri,
+  createHubRelayChannel,
   createAutoChannel,
   ReplayWindow,
   setCryptoProvider,
@@ -104,6 +106,76 @@ test('Web QR fragments follow the same ticket and relay rules as hhhub URIs', as
     () => parseHubPairingUri(local.replace('hhhub://v1?', 'https://app.example/#/pair?')),
     /insecure_relay_origin/,
   );
+});
+
+test('Direct E2EE pairing URIs, optional SPKI pin, Web QR fragments and unwrapped direct channel', async () => {
+  const { host } = await setup();
+  const pin = 'A'.repeat(43);
+  const caInvite = host.createPairInvite({
+    directUrl: 'https://host.example.com:8443',
+    hostName: 'Home Server',
+  });
+  const pinInvite = host.createPairInvite({
+    directUrl: 'https://192.168.1.20:7444',
+    tlsFingerprintSha256: pin,
+    hostName: 'Home Server',
+  });
+  const caUri = formatDirectPairingUri(caInvite);
+  const pinUri = formatDirectPairingUri(pinInvite);
+  assert.ok(caUri.startsWith('hhdirect://v1?d='));
+  assert.ok(isHubPairingUri(caUri));
+  assert.deepEqual(parseHubPairingUri(caUri), caInvite);
+  assert.deepEqual(parseHubPairingUri(pinUri), pinInvite);
+  assert.equal(formatHubPairingUri(caInvite), caUri);
+
+  const webDirect = 'https://web.example.com/#/pair?d=' + pinUri.slice('hhdirect://v1?d='.length);
+  assert.ok(isHubPairingUri(webDirect));
+  assert.deepEqual(parseHubPairingUri(webDirect), pinInvite);
+
+  // Scheme and field validation
+  assert.throws(() => parseHubPairingUri(caUri.replace('hhdirect://', 'hhhub://')));
+  assert.throws(() =>
+    formatDirectPairingUri({ ...caInvite, directUrl: 'http://host.example.com' }),
+  );
+  assert.throws(() => formatDirectPairingUri({ ...caInvite, directUrl: 'wss://host.example.com' }));
+  assert.throws(() => formatDirectPairingUri({ ...caInvite, tlsFingerprintSha256: 'too-short' }));
+  assert.throws(() =>
+    formatHubPairingUri({
+      ...host.createPairInvite({ relayUrl: 'https://relay.example', hostName: 'H' }),
+      tlsFingerprintSha256: pin,
+    }),
+  );
+
+  // Direct channel uses unwrapped /v1/e2ee/rpc and /v1/e2ee/stream
+  let wsUrl = '';
+  let sent = '';
+  const channel = createHubRelayChannel({
+    directUrl: 'https://host.example.com:8443',
+    hostId: caInvite.hostId,
+    deviceId: 'dev1',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, 'https://host.example.com:8443/v1/e2ee/rpc');
+      assert.deepEqual(JSON.parse(String(init?.body)), { type: 'pair_req' });
+      return Response.json({ type: 'pair_ack' });
+    },
+    WebSocketImpl: class {
+      readyState = 1;
+      constructor(url) {
+        wsUrl = url;
+      }
+      send(data) {
+        sent = data;
+      }
+      close() {}
+    },
+  });
+  assert.equal(channel.kind, 'direct');
+  assert.deepEqual(await channel.exchange({ type: 'pair_req' }), { type: 'pair_ack' });
+  const stream = channel.openStream({ onOpen() {}, onClose() {}, onFrame() {}, onError() {} });
+  stream.send({ type: 'client_hello' });
+  assert.equal(wsUrl, 'wss://host.example.com:8443/v1/e2ee/stream');
+  assert.deepEqual(JSON.parse(sent), { type: 'client_hello' });
+  stream.close();
 });
 
 function rawProvider() {

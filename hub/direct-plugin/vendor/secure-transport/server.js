@@ -76,7 +76,7 @@ export async function createSecureHost({ storage, hostIdentity, dispatchRpc, ope
     function unblockIp(ip) {
         return failuresByIp.delete(ip);
     }
-    function createPairInvite({ relayUrl, hostName, }) {
+    function createPairInvite({ relayUrl, directUrl, tlsFingerprintSha256, hostName, }) {
         const t = now();
         // Immediately invalidate any previously issued pairing codes on re-issue.
         pairCodes.clear();
@@ -92,7 +92,9 @@ export async function createSecureHost({ storage, hostIdentity, dispatchRpc, ope
             hostDhPublic: identity.dhPublic,
             pairCode,
             expiresAt: new Date(expiresAt).toISOString(),
-            relayUrl,
+            ...(relayUrl ? { relayUrl } : {}),
+            ...(directUrl ? { directUrl } : {}),
+            ...(tlsFingerprintSha256 ? { tlsFingerprintSha256 } : {}),
         };
     }
     function clearPairInvites() {

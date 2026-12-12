@@ -7,6 +7,7 @@ import {
   pairDevice,
   relayOrigin,
   type Identity,
+  type WireChannel,
   type RelayPolicy,
   type RawRequest,
   type RawResponse,
@@ -17,8 +18,43 @@ export interface HubFileIO {
   readBase64(uri: string): Promise<string>;
   writeBase64(uri: string, data: string): Promise<void>;
 }
-export interface HubConnection extends RelayPolicy {
-  relayUrl: string;
+interface Endpoint {
+  directUrl?: string;
+  relayUrl?: string;
+  tlsFingerprintSha256?: string;
+}
+type DirectChannelFactory = (
+  url: string,
+  hostId: string,
+  deviceId: string,
+  pin?: string,
+) => WireChannel;
+interface ChannelOptions extends RelayPolicy {
+  directChannel?: DirectChannelFactory;
+}
+function openChannel(
+  endpoint: Endpoint & { hostId: string },
+  deviceId: string,
+  options: ChannelOptions,
+) {
+  const { hostId, directUrl, relayUrl, tlsFingerprintSha256 } = endpoint;
+  const baseUrl = relayOrigin(directUrl ?? relayUrl ?? '', options).replace(/^ws/, 'http');
+  if (directUrl && options.directChannel) {
+    return {
+      baseUrl,
+      channel: options.directChannel(baseUrl, hostId, deviceId, tlsFingerprintSha256),
+    };
+  }
+  if (tlsFingerprintSha256) throw new Error('Direct TLS pinning unavailable');
+  const channel = createHubRelayChannel({
+    hostId,
+    deviceId,
+    ...(directUrl ? { directUrl: baseUrl } : { relayUrl: baseUrl }),
+    allowInsecureLoopbackHttp: options.allowInsecureLoopbackHttp === true,
+  });
+  return { channel, baseUrl };
+}
+export interface HubConnection extends ChannelOptions, Endpoint {
   hostId: string;
   hostSignPublic: string;
   deviceIdentity: Identity;
@@ -26,7 +62,7 @@ export interface HubConnection extends RelayPolicy {
 }
 export async function pairHubWithUri(
   uri: string,
-  options: RelayPolicy & {
+  options: ChannelOptions & {
     deviceIdentity?: Identity;
     deviceName?: string;
     signal?: AbortSignal;
@@ -34,12 +70,7 @@ export async function pairHubWithUri(
 ) {
   const invite = parseHubPairingUri(uri.trim(), options);
   const deviceIdentity = options.deviceIdentity ?? (await generateIdentity());
-  const channel = createHubRelayChannel({
-    hostId: invite.hostId,
-    relayUrl: invite.relayUrl,
-    deviceId: deviceIdentity.id,
-    allowInsecureLoopbackHttp: options.allowInsecureLoopbackHttp === true,
-  });
+  const { channel, baseUrl } = openChannel(invite, deviceIdentity.id, options);
   const paired = await pairDevice({
     ...invite,
     deviceIdentity,
@@ -47,7 +78,14 @@ export async function pairHubWithUri(
     ...(options.deviceName ? { deviceName: options.deviceName } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return { ...paired, deviceIdentity, hostName: invite.hostName, relayUrl: invite.relayUrl };
+  return {
+    ...paired,
+    deviceIdentity,
+    hostName: invite.hostName,
+    baseUrl,
+    ...(invite.directUrl ? { directUrl: baseUrl } : { relayUrl: baseUrl }),
+    ...(invite.tlsFingerprintSha256 ? { tlsFingerprintSha256: invite.tlsFingerprintSha256 } : {}),
+  };
 }
 
 function gatewayError(error: unknown): never {
@@ -55,14 +93,14 @@ function gatewayError(error: unknown): never {
   const { status, code } = (error ?? {}) as { status?: number; code?: string };
   // A host restart invalidates the RPC session without revoking the device.
   if (code === 'session_unknown')
-    throw new GatewayClientError(503, code, 'Hub session expired. Retry the request.', '');
+    throw new GatewayClientError(503, code, 'E2EE session expired. Retry the request.', '');
   if (code === 'untrusted_device' || (status === 401 && !code))
     throw new GatewayClientError(401, 'device_revoked', 'device_revoked', '');
   if (status)
     throw new GatewayClientError(
       status,
       code ?? 'http_error',
-      error instanceof Error ? error.message : 'Hub request failed',
+      error instanceof Error ? error.message : 'E2EE request failed',
       '',
     );
   throw error;
@@ -73,13 +111,7 @@ export async function createHubAuthenticatedTransport(
   files: HubFileIO,
 ): Promise<MobileAuthenticatedTransport> {
   const { hostId, hostSignPublic, deviceIdentity, agentId } = config;
-  const baseUrl = relayOrigin(config.relayUrl, config).replace(/^ws/, 'http');
-  const channel = createHubRelayChannel({
-    relayUrl: baseUrl,
-    hostId,
-    deviceId: deviceIdentity.id,
-    allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
-  });
+  const { channel, baseUrl } = openChannel(config, deviceIdentity.id, config);
   const secure = await createSecureTransport({
     channel,
     hostId,
@@ -124,9 +156,9 @@ export async function createHubAuthenticatedTransport(
   const encryptedFetch: typeof fetch = async (input, init) => {
     const request = typeof input === 'object' && 'url' in input ? input : undefined;
     const url = request?.url ?? String(input);
-    if (!url.startsWith(baseUrl + '/v1/')) throw new Error('Invalid Hub request origin');
+    if (!url.startsWith(baseUrl + '/v1/')) throw new Error('Invalid E2EE request origin');
     const method = init?.method ?? request?.method ?? 'GET';
-    if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Hub request method');
+    if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported E2EE request method');
     const body = init?.body ?? (request && method === 'POST' ? await request.text() : undefined);
     if (body !== undefined && typeof body !== 'string')
       throw new Error('Use uploadFile for binary data');
@@ -160,7 +192,7 @@ export async function createHubAuthenticatedTransport(
     connect,
   };
   return {
-    transportKind: 'hub',
+    transportKind: config.directUrl ? 'direct-e2ee' : 'hub',
     baseUrl,
     gateway,
     fetch: encryptedFetch,

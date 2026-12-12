@@ -17,29 +17,35 @@ export interface WireChannel {
 }
 export function createHubRelayChannel({
   relayUrl,
+  directUrl,
   hostId,
   deviceId,
   fetchImpl = globalThis.fetch,
   WebSocketImpl = globalThis.WebSocket,
   ...policy
 }: RelayPolicy & {
-  relayUrl: string;
+  relayUrl?: string;
+  directUrl?: string;
   hostId: string;
   deviceId: string;
   fetchImpl?: typeof fetch;
   WebSocketImpl?: typeof WebSocket;
 }): WireChannel {
-  const normalized = relayOrigin(relayUrl, policy).replace(/^ws/, 'http');
+  const isDirect = Boolean(directUrl);
+  const route = isDirect ? 'e2ee' : 'relay';
+  const wrap = (envelope: Frame) =>
+    JSON.stringify(isDirect ? envelope : { targetHostId: hostId, deviceId, envelope });
+  const normalized = relayOrigin(directUrl ?? relayUrl ?? '', policy).replace(/^ws/, 'http');
   const wsBase = normalized.replace(/^http/, 'ws');
   return {
-    kind: 'hub_relay',
+    kind: isDirect ? 'direct' : 'hub_relay',
     async exchange(envelope, signal) {
-      const response = await fetchImpl(`${normalized}/v1/relay/rpc`, {
+      const response = await fetchImpl(`${normalized}/v1/${route}/rpc`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ targetHostId: hostId, deviceId, envelope }),
+        body: wrap(envelope),
         redirect: 'error',
         credentials: 'omit',
         signal: signal ?? null,
@@ -54,7 +60,9 @@ export function createHubRelayChannel({
 
     openStream({ onFrame, onOpen, onClose, onError }) {
       const qs = new URLSearchParams({ role: 'client', hostId, deviceId });
-      const socket = new WebSocketImpl(`${wsBase}/v1/relay/stream?${qs.toString()}`);
+      const socket = new WebSocketImpl(
+        `${wsBase}/v1/${route}/stream${isDirect ? '' : '?' + qs.toString()}`,
+      );
       let closed = false;
       socket.onopen = () => {
         if (!closed) onOpen?.();
@@ -70,7 +78,8 @@ export function createHubRelayChannel({
         }
       };
       socket.onerror = () => {
-        if (!closed) onError?.(new Error('Relay WebSocket error'));
+        if (!closed)
+          onError?.(new Error(isDirect ? 'Direct WebSocket error' : 'Relay WebSocket error'));
       };
       socket.onclose = () => {
         if (!closed) {
@@ -81,7 +90,7 @@ export function createHubRelayChannel({
       return {
         send(envelope) {
           if (!closed && socket.readyState === 1) {
-            socket.send(JSON.stringify({ targetHostId: hostId, deviceId, envelope }));
+            socket.send(wrap(envelope));
           }
         },
         close() {

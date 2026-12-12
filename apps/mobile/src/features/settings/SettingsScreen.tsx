@@ -203,8 +203,16 @@ export function SettingsScreen({
               <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
                 {t('settings.trust')}
               </Text>
-              {session?.profile.transportKind === 'hub' ? (
-                <StatusLabel tone="success" icon="shield-check" label={t('connect.hubE2ee')} />
+              {session && 'hostId' in session.profile ? (
+                <StatusLabel
+                  tone="success"
+                  icon="shield-check"
+                  label={t(
+                    session.profile.transportKind === 'hub'
+                      ? 'connect.hubE2ee'
+                      : 'connect.directE2ee',
+                  )}
+                />
               ) : (
                 <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
                   {session?.profile.trustMode === 'pin'

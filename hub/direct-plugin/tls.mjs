@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -25,7 +25,16 @@ export function detectLanHost() {
   return first ? new URL(first).hostname : '127.0.0.1';
 }
 
-export function inspectTlsMaterial(certPem, keyPem, expectedHostname) {
+export function computeSpkiFingerprint(x509) {
+  const spkiDer = x509.publicKey.export({ type: 'spki', format: 'der' });
+  return createHash('sha256').update(spkiDer).digest('base64url');
+}
+
+export function inspectTlsMaterial(certPem, keyPem, expectedHostname, caCertPem = null) {
+  if (Buffer.byteLength(certPem) > 65536 || Buffer.byteLength(keyPem) > 65536)
+    throw Object.assign(new Error('Certificate and key must each fit within 64 KB'), {
+      code: 'tls_invalid',
+    });
   let x509;
   try {
     x509 = new X509Certificate(certPem);
@@ -51,11 +60,29 @@ export function inspectTlsMaterial(certPem, keyPem, expectedHostname) {
       code: 'tls_expired',
     });
   }
-  const hostMatches = expectedHostname
-    ? Boolean(
-        isIP(expectedHostname) ? x509.checkIP(expectedHostname) : x509.checkHost(expectedHostname),
-      )
+  const cleanExpected = expectedHostname ? expectedHostname.replace(/^\[|\]$/g, '') : '';
+  const hostMatches = cleanExpected
+    ? Boolean(isIP(cleanExpected) ? x509.checkIP(cleanExpected) : x509.checkHost(cleanExpected))
     : true;
+  if (!hostMatches) {
+    throw Object.assign(new Error('TLS certificate does not match the external hostname or IP'), {
+      code: 'tls_host_mismatch',
+    });
+  }
+  const selfSigned = x509.subject === x509.issuer && x509.verify(x509.publicKey);
+  let issuedByLocalCa = false;
+  let caFingerprint = null;
+  if (caCertPem) {
+    try {
+      const caX509 = new X509Certificate(caCertPem);
+      if (x509.checkIssued(caX509) && x509.verify(caX509.publicKey)) {
+        issuedByLocalCa = true;
+        caFingerprint = caX509.fingerprint256;
+      }
+    } catch {
+      // Ignore invalid local CA file when inspecting imported certs.
+    }
+  }
   return {
     subject: x509.subject,
     issuer: x509.issuer,
@@ -63,7 +90,11 @@ export function inspectTlsMaterial(certPem, keyPem, expectedHostname) {
     validFrom: x509.validFrom,
     validTo: x509.validTo,
     fingerprint256: x509.fingerprint256,
+    spkiFingerprintSha256: computeSpkiFingerprint(x509),
     hostMatches,
+    selfSigned,
+    issuedByLocalCa,
+    ...(caFingerprint ? { caFingerprint } : {}),
   };
 }
 
@@ -78,12 +109,37 @@ export async function readBoundedTlsFile(filePath, maxBytes = 64 * 1024) {
   return readFile(resolved, 'utf8');
 }
 
+export async function loadTlsFromPaths(certPath, keyPath, expectedHostname) {
+  const [certPem, keyPem] = await Promise.all([
+    readBoundedTlsFile(certPath),
+    readBoundedTlsFile(keyPath),
+  ]);
+  const info = { ...inspectTlsMaterial(certPem, keyPem, expectedHostname, null), source: 'paths' };
+  return {
+    certPem,
+    keyPem,
+    caCertPem: null,
+    caFingerprint: null,
+    certPin: info.fingerprint256,
+    spkiFingerprintSha256: info.spkiFingerprintSha256,
+    source: 'paths',
+    info,
+  };
+}
+
 export async function saveImportedTls(tlsDir, certPem, keyPem, expectedHostname) {
-  const info = inspectTlsMaterial(certPem, keyPem, expectedHostname);
+  const caCertPem = await readFile(join(tlsDir, 'ca.crt'), 'utf8').catch(() => null);
+  const info = {
+    ...inspectTlsMaterial(certPem, keyPem, expectedHostname, caCertPem),
+    source: 'imported',
+  };
   await mkdir(tlsDir, { recursive: true, mode: 0o700 });
   await Promise.all([
     writeFile(join(tlsDir, 'cert.pem'), certPem.trim() + '\n', { mode: 0o600 }),
     writeFile(join(tlsDir, 'key.pem'), keyPem.trim() + '\n', { mode: 0o600 }),
+    writeFile(join(tlsDir, 'meta.json'), JSON.stringify({ source: 'imported' }) + '\n', {
+      mode: 0o600,
+    }),
   ]);
   return info;
 }
@@ -92,13 +148,34 @@ export async function readSavedTls(tlsDir, expectedHostname) {
   const certFile = join(tlsDir, 'cert.pem');
   const keyFile = join(tlsDir, 'key.pem');
   const caFile = join(tlsDir, 'ca.crt');
+  const metaFile = join(tlsDir, 'meta.json');
   const [certPem, keyPem] = await Promise.all([
     readFile(certFile, 'utf8'),
     readFile(keyFile, 'utf8'),
   ]);
-  const caCertPem = await readFile(caFile, 'utf8').catch(() => null);
-  const info = inspectTlsMaterial(certPem, keyPem, expectedHostname);
-  return { certPem, keyPem, caCertPem, certPin: info.fingerprint256, info };
+  const rawCaPem = await readFile(caFile, 'utf8').catch(() => null);
+  const meta = await readFile(metaFile, 'utf8')
+    .then((text) => JSON.parse(text))
+    .catch(() => null);
+  const inspected = inspectTlsMaterial(certPem, keyPem, expectedHostname, rawCaPem);
+  const source =
+    meta?.source === 'imported' || meta?.source === 'local'
+      ? meta.source
+      : inspected.issuedByLocalCa
+        ? 'local'
+        : 'imported';
+  const caCertPem = inspected.issuedByLocalCa ? rawCaPem : null;
+  const info = { ...inspected, source };
+  return {
+    certPem,
+    keyPem,
+    caCertPem,
+    caFingerprint: inspected.issuedByLocalCa ? (inspected.caFingerprint ?? null) : null,
+    certPin: info.fingerprint256,
+    spkiFingerprintSha256: info.spkiFingerprintSha256,
+    source,
+    info,
+  };
 }
 
 /**
@@ -114,6 +191,7 @@ export async function ensureLocalTls(
   const caKeyFile = join(tlsDir, 'ca.key');
   const certFile = join(tlsDir, 'cert.pem');
   const keyFile = join(tlsDir, 'key.pem');
+  const metaFile = join(tlsDir, 'meta.json');
   const cleanHost = hostname.replace(/^\[|\]$/g, '');
 
   let caCertPem;
@@ -124,7 +202,7 @@ export async function ensureLocalTls(
       readFile(caKeyFile, 'utf8'),
     ]);
   } catch {
-    const ca = generateLocalCa({ commonName: 'hi harness Direct LAN Local CA' });
+    const ca = generateLocalCa({ commonName: 'hi harness Self-Hosted Local CA' });
     caCertPem = ca.certPem;
     caKeyPem = ca.keyPem;
     await Promise.all([
@@ -137,17 +215,18 @@ export async function ensureLocalTls(
     try {
       const existing = await readSavedTls(tlsDir, cleanHost);
       if (
+        existing.info.issuedByLocalCa &&
         existing.info.hostMatches &&
         Date.parse(existing.info.validTo) > Date.now() + 24 * 60 * 60_000
       ) {
-        return { ...existing, caCertPem };
+        return existing;
       }
     } catch {
       // Regenerate below
     }
   }
 
-  const sanEntries = cleanHost === '127.0.0.1' ? ['127.0.0.1'] : [cleanHost, '127.0.0.1'];
+  const sanEntries = [cleanHost];
   const leaf = generateLeafCertificate({
     caCertPem,
     caKeyPem,
@@ -157,13 +236,20 @@ export async function ensureLocalTls(
   await Promise.all([
     writeFile(certFile, leaf.certPem, { mode: 0o600 }),
     writeFile(keyFile, leaf.keyPem, { mode: 0o600 }),
+    writeFile(metaFile, JSON.stringify({ source: 'local' }) + '\n', { mode: 0o600 }),
   ]);
-  const info = inspectTlsMaterial(leaf.certPem, leaf.keyPem, cleanHost);
+  const info = {
+    ...inspectTlsMaterial(leaf.certPem, leaf.keyPem, cleanHost, caCertPem),
+    source: 'local',
+  };
   return {
     certPem: leaf.certPem,
     keyPem: leaf.keyPem,
     caCertPem,
+    caFingerprint: info.caFingerprint ?? new X509Certificate(caCertPem).fingerprint256,
     certPin: info.fingerprint256,
+    spkiFingerprintSha256: info.spkiFingerprintSha256,
+    source: 'local',
     info,
   };
 }

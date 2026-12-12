@@ -61,9 +61,12 @@ function toProfileRecord(profile: SavedRuntimeProfile, agentId: string): Connect
     runtimeId: profile.runtimeId,
     hostName: profile.hostName,
     endpoint: profile.endpoint,
-    ...(profile.transportKind === 'hub'
+    ...('hostId' in profile
       ? {
-          transportKind: 'hub' as const,
+          transportKind: profile.transportKind,
+          ...(profile.tlsFingerprintSha256
+            ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
+            : {}),
           hostId: profile.hostId,
           hostSignPublic: profile.hostSignPublic,
           hostDhPublic: profile.hostDhPublic,
@@ -165,7 +168,7 @@ function trustFromProfile(
 }
 
 function forgetCredential(profile: SavedRuntimeProfile) {
-  return profile.transportKind === 'hub'
+  return 'hostId' in profile
     ? deleteHubDeviceIdentity(profile.profileId)
     : deleteDeviceToken(profile.profileId);
 }
@@ -174,11 +177,18 @@ function scopedTransportFor(
   credential: string | Identity,
   agentId?: string,
 ) {
-  if (profile.transportKind === 'hub') {
+  if ('hostId' in profile) {
     if (typeof credential === 'string' || profile.deviceId !== credential.id)
-      throw new Error('Invalid Hub identity');
+      throw new Error('Invalid E2EE identity');
     return createHubAuthenticatedTransport({
-      relayUrl: profile.endpoint,
+      ...(profile.transportKind === 'direct-e2ee'
+        ? {
+            directUrl: profile.endpoint,
+            ...(profile.tlsFingerprintSha256
+              ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
+              : {}),
+          }
+        : { relayUrl: profile.endpoint }),
       hostId: profile.hostId,
       hostSignPublic: profile.hostSignPublic,
       deviceIdentity: credential,
@@ -226,6 +236,11 @@ function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
     }
     return { kind: 'network', message: error.message, ...(endpoint ? { endpoint } : {}) };
   }
+  if (
+    error instanceof Error &&
+    ['invalid_or_expired_pair_code', 'invalid_or_expired_invite'].includes(error.message)
+  )
+    return { kind: 'pairing', message: error.message };
   const message = error instanceof Error ? error.message : 'Unable to reach Runtime';
   return { kind: 'unknown', message, ...(endpoint ? { endpoint } : {}) };
 }
@@ -320,11 +335,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       };
 
       if (
-        profile.transportKind === 'hub' &&
+        'hostId' in profile &&
         profile.accountId &&
         profile.accountId !== updatedProfile.accountId
       )
-        throw new GatewayClientError(401, 'unauthorized', 'Hub account changed', '');
+        throw new GatewayClientError(401, 'unauthorized', 'E2EE account changed', '');
       const scopedTransport = await scopedTransportFor(updatedProfile, credential, resolvedAgentId);
       if (attemptIdRef.current !== expectedAttempt) {
         scopedTransport.close?.();
@@ -412,7 +427,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
       try {
         const credential =
-          profile.transportKind === 'hub'
+          'hostId' in profile
             ? await loadHubDeviceIdentity(profile.profileId)
             : await loadDeviceToken(profile.profileId);
         if (attemptIdRef.current !== attempt) return;
@@ -464,7 +479,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         try {
           const invite = parseHubPairingUri(rawUri.trim());
           setConnectingHostLabel(invite.hostName);
-          const profileId = 'hub.' + invite.hostId;
+          const transportKind = invite.directUrl ? 'direct-e2ee' : 'hub';
+          const profileId = transportKind + '.' + invite.hostId;
           const previous = await loadHubDeviceIdentity(profileId);
           if (attemptIdRef.current !== attempt) return false;
           const deviceName = defaultDeviceName();
@@ -477,12 +493,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           const profile: SavedRuntimeProfile = {
             profileId,
             runtimeId: invite.hostId,
-            transportKind: 'hub',
+            transportKind,
             hostId: invite.hostId,
             hostName: invite.hostName,
             hostSignPublic: invite.hostSignPublic,
             hostDhPublic: invite.hostDhPublic,
-            endpoint: invite.relayUrl,
+            endpoint: paired.baseUrl,
+            ...(paired.tlsFingerprintSha256
+              ? { tlsFingerprintSha256: paired.tlsFingerprintSha256 }
+              : {}),
             deviceId: paired.deviceId,
             deviceName,
             accountId: '',
@@ -622,7 +641,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       password: string;
       existingProfile?: SavedRuntimeProfile | undefined;
     }): Promise<boolean> => {
-      if (input.existingProfile?.transportKind === 'hub') return false;
+      if (input.existingProfile && 'hostId' in input.existingProfile) return false;
       const normalizedUrl = input.baseUrl.trim().replace(/\/+$/, '');
       const attempt = ++attemptIdRef.current;
       abortRef.current?.abort();
@@ -774,7 +793,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       let nextTransport: MobileAuthenticatedTransport;
       try {
         const credential =
-          current.profile.transportKind === 'hub'
+          'hostId' in current.profile
             ? await loadHubDeviceIdentity(current.profile.profileId)
             : current.token;
         if (attempt !== attemptIdRef.current) return;
@@ -838,7 +857,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     abortRef.current?.abort();
     lastAttemptRef.current = null;
     current?.transport.close?.();
-    if (current && current.profile.transportKind !== 'hub') {
+    if (current && !('hostId' in current.profile)) {
       try {
         await createDeviceClient(current.transport).logout();
       } catch {

@@ -35,6 +35,18 @@ test('direct URL takes priority and uses unwrapped HTTPS/WSS frames', async (t) 
   const { relayUrl, ...ticket } = invite;
   const directUrl = 'https://192.168.0.3:7444';
   const direct = { ...ticket, directUrl };
+  const pinned = { ...direct, tlsFingerprintSha256: 'A'.repeat(43) };
+  assert.deepEqual(
+    parseHubPairingUri('https://app.example/sub/#/pair?d=' + encode(pinned)),
+    pinned,
+  );
+  assert.deepEqual(parseHubPairingUri('hhdirect://v1?d=' + encode(pinned)), pinned);
+  for (const invalid of [
+    { ...direct, tlsFingerprintSha256: 'invalid' },
+    { ...invite, tlsFingerprintSha256: pinned.tlsFingerprintSha256 },
+    { ...pinned, unexpected: true },
+  ])
+    assert.throws(() => parseHubPairingUri('#d=' + encode(invalid)));
   assert.deepEqual(parseHubPairingUri('hhdirect://v1?d=' + encode(direct)), direct);
   assert.throws(() =>
     parseHubPairingUri('#d=' + encode({ ...ticket, directUrl: 'http://192.168.0.3' })),

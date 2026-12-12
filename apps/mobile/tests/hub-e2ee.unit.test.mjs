@@ -186,6 +186,41 @@ test(
   },
 );
 
+test('Direct QR pairing and reconnect use the same endpoint, host identity and pin', async (t) => {
+  const host = await createSecureHost({
+    async dispatchRpc({ path }) {
+      return { path };
+    },
+    openUpstreamSync: assert.fail,
+  });
+  t.after(() => host.closeAll());
+  const directUrl = 'https://direct.example:8443';
+  const pin = 'A'.repeat(43);
+  const invite = host.createPairInvite({ directUrl, tlsFingerprintSha256: pin });
+  const uri = formatHubPairingUri(invite);
+  await assert.rejects(pairHubWithUri(uri), /pinning unavailable/);
+  const endpoints = [];
+  const directChannel = (...args) => {
+    endpoints.push(args);
+    return {
+      kind: 'direct',
+      exchange: async (frame) => (await host.handleRpcEnvelope(frame)).body,
+      openStream: assert.fail,
+    };
+  };
+  const paired = await pairHubWithUri(uri, { directChannel });
+  assert.equal(paired.directUrl, directUrl);
+  assert.equal(paired.relayUrl, undefined);
+  assert.equal(paired.tlsFingerprintSha256, pin);
+  assert.equal(paired.pairCode, undefined);
+  const transport = await createHubAuthenticatedTransport({ ...paired, directChannel }, {});
+  t.after(() => transport.close());
+  assert.equal(transport.transportKind, 'direct-e2ee');
+  assert.deepEqual(await transport.request('/v1/me'), { path: '/v1/me' });
+  const expected = [directUrl, host.hostId, paired.deviceId, pin];
+  assert.deepEqual(endpoints, [expected, expected]);
+});
+
 test('WebCrypto is required only when used and can be injected', async () => {
   ensureHubCryptoProvider();
   assert.equal(await detectQrFromImageUri('file://test'), null);
@@ -265,6 +300,14 @@ test('SQLite migration preserves existing Direct pins and keeps Hub secrets prof
   profiles.upsertSavedProfile({ ...common, profileId: 'ca', trustMode: 'ca', isActive: false });
   assert.deepEqual(profiles.getActiveSavedProfile(), hub);
   assert.equal(profiles.listSavedProfiles().length, 3);
+  const selfHosted = {
+    ...hub,
+    profileId: 'direct-e2ee.abc',
+    transportKind: 'direct-e2ee',
+    tlsFingerprintSha256: 'A'.repeat(43),
+  };
+  profiles.upsertSavedProfile(selfHosted);
+  assert.deepEqual(profiles.getActiveSavedProfile(), selfHosted);
   await creds.saveDeviceToken('direct', 'device-token');
   await creds.saveHubDeviceIdentity(hub.profileId, identity);
   assert.deepEqual(await creds.loadHubDeviceIdentity(hub.profileId), identity);

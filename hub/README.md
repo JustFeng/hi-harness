@@ -1,34 +1,56 @@
-# Remote access with Hub or Direct LAN
+# Remote access with Hub or Self-Hosted Direct
 
 **English** · [简体中文](README.zh-CN.md)
 
-Use **Hub** to reach a Runtime behind a firewall. The host opens an outbound WebSocket to a relay you operate. Use **Direct LAN** to reach a host from a browser on the same trusted network. Both paths encrypt application data between the client and the host.
+Use **Hub** when the Runtime host can make an outbound connection to a relay but clients cannot reach the host directly. Choose **Self-Hosted Direct** when clients can reach the plugin at your own HTTPS address. Both paths encrypt application data end to end between client and host.
 
 | Connection | Install on the host | Pair on the client |
 | --- | --- | --- |
 | Hub over HTTPS/WSS | [Hub Relay Connector](plugin/README.md) | iOS or [Web](../apps/web/README.md) with a `hhhub://` invitation |
-| Direct LAN over HTTPS/WSS | [Direct LAN Access](direct-plugin/README.md) | Web with a `hhdirect://` invitation and a verified local CA |
+| Self-Hosted Direct over HTTPS/WSS | [Self-Hosted Direct](direct-plugin/README.md) | iOS or Web with a compatible `hhhub://` invitation by default, or `hhdirect://` on supported clients |
 | Existing mobile Direct TLS | Built-in multi-device access | [Mobile](../apps/mobile/README.md) with a `hhpair://` invitation |
 
 The connectors can run together. They have separate identities and trusted-device lists. Choose the connector that issued the invitation when revoking access.
 
 ## 1. Run a Hub relay
 
-Skip this section for Direct LAN. Use Node.js 22 or later. Provision two distinct random secrets through the service environment. Keep them across restarts.
+For Self-Hosted Direct, skip to section 2. For Hub, use Node.js 22 or later. Provision two distinct random secrets through the service environment. Keep them across restarts.
 
 | Environment variable | Where to use it |
 | --- | --- |
 | `HUB_HOST_TOKEN` | Host registration in the Desktop connector |
-| `HUB_ADMIN_TOKEN` | The relay operator's `/admin` page |
+| `HUB_ADMIN_TOKEN` | Operator access to `/admin` and `/admin/analysis` |
 
-Start the [standalone relay](service/README.md) on the machine running your HTTPS reverse proxy. Keep its data directory private and writable by the service account.
+See the [relay deployment guide](service/README.md) for token setup, flags and troubleshooting. Choose one of the following commands.
+
+### Hub serves HTTPS directly
+
+Supply the server certificate chain, including intermediate certificates, and its matching private key. Replace the sample paths with the actual file paths.
 
 ```sh
-npx -y @justfeng/hi-harness-hub-service@0.1.0 \
-  --host 127.0.0.1 --port 8787 --data-dir ./hub-data --log-retention 1d
+npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+  --host 0.0.0.0 --port 8443 \
+  --cert /etc/hi-harness/tls/fullchain.pem \
+  --key /etc/hi-harness/tls/privkey.pem \
+  --data-dir ./hub-data --log-retention 1d
 ```
 
-From a second terminal, run `curl -fsS http://127.0.0.1:8787/healthz`. Expect HTTP 200. Forward the public HTTPS origin to that listener, including WebSocket upgrades. Allow 40 MiB request bodies and frames. Avoid logging credentials, query strings and bodies. The service also supports TLS with `--cert` and `--key`.
+Expect `HTTPS/WSS` in the startup log. Replace `hub.example.com` with a hostname covered by the certificate and run `curl -fsS https://hub.example.com:8443/healthz`. Enter `https://hub.example.com:8443` in Desktop.
+
+### A reverse proxy on the same machine serves HTTPS
+
+Configure the certificate and key on the proxy. Bind Hub to loopback.
+
+```sh
+unset HUB_TLS_CERT HUB_TLS_KEY
+npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+  --host 127.0.0.1 --port 8787 \
+  --data-dir ./hub-data --log-retention 1d
+```
+
+Forward to `http://127.0.0.1:8787`. Preserve paths, query strings and authorization headers. Enable WebSocket upgrades and allow 40 MiB bodies and frames. Check `/healthz` locally and through the public origin. For a public listener on port 443, enter `https://hub.example.com` in Desktop.
+
+Open `/admin` for live connections and a global trend over 12 or 6 UTC hours. Use `/admin/analysis` to query a full host ID, device ID or both. Choose **查看全部** to manage online hosts. The page flags older statistics that cannot be attributed to a host.
 
 The relay sees routing IDs, timing, traffic volumes and unverified User-Agent hints. Requests, messages, files and device nicknames travel inside the encrypted channel. The retention setting applies to recent events. Hourly aggregates persist separately. Keep both service tokens out of client configuration and pairing links.
 
@@ -37,15 +59,23 @@ The relay sees routing IDs, timing, traffic volumes and unverified User-Agent hi
 In the Runtime plugin manager, install and enable the package for your path.
 
 - **Hub** — Install `@justfeng/hi-harness-hub-plugin@0.1.0`. Open **Hub Relay Connector**, enter the relay's public HTTPS origin and the host token, then choose **Connect to Hub**. Wait for **Connected**. If registration returns HTTP 401, check the host token against the relay's environment.
-- **Direct LAN** — Install `@justfeng/hi-harness-direct-plugin@0.1.1`. Open **Direct LAN Access**, select a reachable LAN IPv4 address and port (default `7444`), then choose **Start**. On the client, download the CA from the displayed `/ca.crt` link. Compare its SHA-256 fingerprint with Desktop before trusting it. Stop if the fingerprints differ.
+- **Self-Hosted Direct** — Install `@justfeng/hi-harness-direct-plugin@0.1.3`. Open **Self-Hosted Direct**, enter the HTTPS origin clients reach (for example `https://direct.example.com`) and choose the local listener address and port (default `7444`). Choose one of the following modes, then select **Start Service**.
+  - **HTTPS** — Generate a local CA and server certificate, paste a PEM certificate chain and matching private key, or provide file paths on the Runtime host.
+  - **HTTP behind a TLS proxy** — For a proxy on the same machine, bind to `127.0.0.1:7444`. Serve HTTPS at the external origin. Follow the [Direct forwarding table](direct-plugin/README.md) to preserve paths, query strings and both WebSocket upgrades.
+
+Direct uses `hhhub://` by default so older apps and Web V4 can pair. Even if the client displays **Hub E2EE**, the invitation points to your plugin. Traffic goes directly to it without a Hub relay or Hub token.
+
+**Check certificate trust before pairing.** The compatible code carries no TLS pin. Use a certificate trusted by the client and valid for the external hostname. For a local CA, compare its SHA-256 fingerprint with Desktop before installing and trusting it on the client. Scanning a QR code cannot establish certificate trust.
 
 For a QR code that opens a browser, set the optional client Web URL before connecting. Enter the full trusted HTTPS deployment URL, ending directory paths with a slash. The Web client and relay have different URLs.
 
 ## 3. Pair and verify
 
 1. Select **Show Pairing QR**. Each invitation is single-use and expires in three minutes. Rotating it invalidates the previous invitation. Keep links and screenshots private.
-2. For Hub on iOS, scan the QR code, choose a QR image from Photos or open the native link. For Web, open the Web QR link or paste the matching invitation into the connection page.
+2. For either connector on iOS, scan the QR code, choose a QR image from Photos or open the native link. For Web, open the Web QR link or paste the invitation into the connection page.
 3. Confirm that the host lists the device. Open a conversation and check that a new message arrives on both ends. **Revoke** on the host terminates the device's access. Removing a browser profile only clears the local copy.
+
+For clients that support `hhdirect://`, choose **Show hhdirect code** in Self-Hosted Direct. With a locally generated or self-signed certificate, this code includes a public-key pin for the app. Browsers still require a trusted certificate chain. Both code formats share one invitation. Generate a new one for each device.
 
 ## Deploy the static Web client
 

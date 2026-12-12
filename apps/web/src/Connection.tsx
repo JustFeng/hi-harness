@@ -17,7 +17,7 @@ export function StatusPill({ host, sync }: { host: Host; sync?: string }) {
           : (sync ?? probe);
   const label =
     state === 'online'
-      ? t('在线', 'Online') + ' · ' + (host.directUrl ? 'Direct LAN' : 'Hub E2EE')
+      ? t('在线', 'Online') + ' · ' + (host.directUrl ? 'Direct E2EE' : 'Hub E2EE')
       : state === 'offline'
         ? t('主机离线', 'Host Offline')
         : state === 'connecting'
