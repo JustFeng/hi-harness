@@ -134,7 +134,8 @@ test('B5: AsyncScopeGuard rejects delayed out-of-order responses across epoch an
 
   // Scope epoch 1, conversation A starts slow request
   guard.setEpoch(1);
-  const seqA = guard.beginTargetRequest();
+  guard.beginTargetRequest();
+  const seqA = guard.currentTargetRequest();
   let resolveA;
   const pendingA = new Promise((r) => {
     resolveA = r;

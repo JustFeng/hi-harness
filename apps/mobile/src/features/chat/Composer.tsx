@@ -280,7 +280,7 @@ export function Composer({
             placeholder={isRunning ? t('chat.steerPlaceholder') : t('chat.messagePlaceholder')}
             placeholderTextColor={theme.colors.inkFaint}
             multiline
-            editable={!isOffline}
+            editable={!submitting}
             style={[styles.input, theme.typography.body, { color: theme.colors.inkStrong }]}
           />
           <Pressable

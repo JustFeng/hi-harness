@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -265,7 +266,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     return createChatClient(session.transport, { includeEvents: true });
   }, [session]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = clientRef.current;
     clientRef.current = client;
     return () => {
@@ -277,7 +278,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   }, [client]);
 
   // Reset active target and workspace lists immediately when session/agent epoch changes (B5)
-  useEffect(() => {
+  useLayoutEffect(() => {
     watchSubRef.current?.close();
     watchSubRef.current = null;
     scopeGuardRef.current.setEpoch(session?.epoch ?? null);
@@ -404,12 +405,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   }, [checkError, session]);
 
   const applyLiveSnapshot = useCallback(
-    (incoming: ChatSnapshot, expectedEpoch: number, expectedTargetSeq?: number) => {
+    (incoming: ChatSnapshot, expectedEpoch: number, expectedTargetSeq: number) => {
       if (!scopeGuardRef.current.isEpochActive(expectedEpoch)) return;
-      if (
-        expectedTargetSeq !== undefined &&
-        !scopeGuardRef.current.isTargetRequestCurrent(expectedEpoch, expectedTargetSeq)
-      ) {
+      if (!scopeGuardRef.current.isTargetRequestCurrent(expectedEpoch, expectedTargetSeq)) {
         return;
       }
       const scopeKey = currentScopeKeyRef.current;
@@ -610,7 +608,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     void refreshWorkspaceLists();
   }, [foregroundCount, refreshWorkspaceLists, session]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setOptimisticSends([]);
+    setLoadingEarlier(false);
     void resolveConversationAndWatch(target);
   }, [resolveConversationAndWatch, target]);
 
@@ -642,10 +642,11 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     const cursor = selectHistoryPageCursor(current);
     if (!cursor) return;
     const epoch = activeSession.epoch;
+    const seq = scopeGuardRef.current.currentTargetRequest();
     setLoadingEarlier(true);
     try {
       const page = await c.get(current.conversationId, 40, cursor);
-      if (!scopeGuardRef.current.isEpochActive(epoch)) return;
+      if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) return;
       loadedLimitRef.current += 40;
       setSnapshot((prev) => {
         if (!prev || prev.conversationId !== current.conversationId) return prev;
@@ -658,11 +659,11 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         };
       });
     } catch (error) {
-      if (scopeGuardRef.current.isEpochActive(epoch)) {
+      if (scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) {
         checkError(error);
       }
     } finally {
-      if (scopeGuardRef.current.isEpochActive(epoch)) {
+      if (scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) {
         setLoadingEarlier(false);
       }
     }
@@ -677,6 +678,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       if (!c || !current || !activeSession || (!trimmed && !attachmentIds?.length)) return false;
 
       const epoch = activeSession.epoch;
+      const seq = scopeGuardRef.current.currentTargetRequest();
       const clientMessageId = retryClientMessageId ?? makeClientMessageId();
       setOptimisticSends((prev) => [
         ...prev.filter((item) => item.clientMessageId !== clientMessageId),
@@ -700,7 +702,8 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           attachmentIds?.length ? attachmentIds : undefined,
         );
         if (!scopeGuardRef.current.isEpochActive(epoch)) return false;
-        applyLiveSnapshot(updated, epoch);
+        if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) return true;
+        applyLiveSnapshot(updated, epoch, seq);
         setOptimisticSends((prev) =>
           prev.filter((item) => item.clientMessageId !== clientMessageId),
         );
@@ -723,7 +726,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           failedAt: new Date().toISOString(),
           errorMessage,
         });
-        setFailedSends(appState.getFailedSends(draftTargetKey));
+        if (scopeGuardRef.current.isTargetRequestCurrent(epoch, seq)) {
+          setFailedSends(appState.getFailedSends(draftTargetKey));
+        }
         return false;
       }
     },
@@ -732,6 +737,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
 
   const retryFailedSend = useCallback(
     async (clientMessageId: string) => {
+      if (!clientRef.current || !session || !snapshotRef.current) return;
       const item = appState.consumeRetryItem(draftTargetKey, clientMessageId);
       setFailedSends(appState.getFailedSends(draftTargetKey));
       if (!item) return;
@@ -744,7 +750,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         ...(item.attachmentIds?.length ? { attachmentIds: [...item.attachmentIds] } : {}),
       });
     },
-    [appState, draftTargetKey, sendMessage],
+    [appState, draftTargetKey, sendMessage, session],
   );
 
   const dismissFailedSend = useCallback(
@@ -762,6 +768,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       const activeSession = session;
       const trimmed = text.trim();
       if (!c || !current?.runId || !activeSession || !trimmed) return false;
+      const seq = scopeGuardRef.current.currentTargetRequest();
       try {
         const updated = await c.steer(
           current.conversationId,
@@ -769,10 +776,11 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           trimmed,
           makeClientMessageId(),
         );
-        applyLiveSnapshot(updated, activeSession.epoch);
+        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return false;
+        applyLiveSnapshot(updated, activeSession.epoch, seq);
         return true;
       } catch (error) {
-        checkError(error);
+        if (scopeGuardRef.current.isEpochActive(activeSession.epoch)) checkError(error);
         return false;
       }
     },
@@ -813,11 +821,13 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       const current = snapshotRef.current;
       const activeSession = session;
       if (!c || !current || !activeSession) return;
+      const seq = scopeGuardRef.current.currentTargetRequest();
       try {
         const updated = await c.respondUserInput(current.conversationId, runId, requestId, answers);
-        applyLiveSnapshot(updated, activeSession.epoch);
+        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return;
+        applyLiveSnapshot(updated, activeSession.epoch, seq);
       } catch (error) {
-        checkError(error);
+        if (scopeGuardRef.current.isEpochActive(activeSession.epoch)) checkError(error);
         throw error;
       }
     },
@@ -830,11 +840,13 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       const current = snapshotRef.current;
       const activeSession = session;
       if (!c || !current || !activeSession) return;
+      const seq = scopeGuardRef.current.currentTargetRequest();
       try {
         const updated = await c.submitCard(current.conversationId, response);
-        applyLiveSnapshot(updated, activeSession.epoch);
+        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return;
+        applyLiveSnapshot(updated, activeSession.epoch, seq);
       } catch (error) {
-        checkError(error);
+        if (scopeGuardRef.current.isEpochActive(activeSession.epoch)) checkError(error);
       }
     },
     [applyLiveSnapshot, checkError, session],
@@ -846,16 +858,18 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       const current = snapshotRef.current;
       const activeSession = session;
       if (!c || !current || !activeSession) return;
+      const seq = scopeGuardRef.current.currentTargetRequest();
       try {
         const updated = await c.selectRuntime(current.conversationId, {
           profileId: input.profileId,
           ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.permission !== undefined ? { permission: input.permission } : {}),
         });
-        applyLiveSnapshot(updated, activeSession.epoch);
+        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return;
+        applyLiveSnapshot(updated, activeSession.epoch, seq);
         void refreshModelsForProfile(updated.profileId, activeSession.epoch);
       } catch (error) {
-        checkError(error);
+        if (scopeGuardRef.current.isEpochActive(activeSession.epoch)) checkError(error);
         throw error;
       }
     },

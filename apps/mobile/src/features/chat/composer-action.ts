@@ -29,7 +29,7 @@ export interface ComposerActionDecision {
  */
 export function resolveComposerAction(input: ComposerActionInput): ComposerActionDecision {
   const hasText = input.text.trim().length > 0;
-  const hasRichPayload = input.hasAttachments || input.hasReferences;
+  const hasRichPayload = input.hasAttachments || input.hasReferences || input.hasQuote;
 
   if (input.offline || input.submitting) {
     return {

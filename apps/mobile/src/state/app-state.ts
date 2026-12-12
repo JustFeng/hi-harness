@@ -291,6 +291,10 @@ export class AsyncScopeGuard {
     return this.targetSeq;
   }
 
+  currentTargetRequest(): number {
+    return this.targetSeq;
+  }
+
   isEpochActive(expectedEpoch: number): boolean {
     return this.epoch === expectedEpoch;
   }

@@ -211,6 +211,18 @@ test('UI-02: resolveComposerAction enforces single source of truth across idle, 
   assert.equal(runningRef.kind, 'stop');
   assert.equal(runningRef.blockedReasonKey, 'chat.steerTextOnlyHint');
 
+  const runningQuote = resolveComposerAction({
+    text: 'Explain this message',
+    isRunning: true,
+    hasAttachments: false,
+    hasReferences: false,
+    hasQuote: true,
+    uploading: false,
+    offline: false,
+  });
+  assert.equal(runningQuote.kind, 'stop');
+  assert.equal(runningQuote.blockedReasonKey, 'chat.steerTextOnlyHint');
+
   // 7. Offline / uploading / submitting -> disabled
   assert.equal(
     resolveComposerAction({

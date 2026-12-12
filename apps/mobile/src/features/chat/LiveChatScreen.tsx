@@ -36,7 +36,6 @@ export function LiveChatScreen({
   onPickFile,
   pendingAttachments = [],
   onRemovePendingAttachment,
-  onClearPendingAttachments,
   uploadingAttachment = false,
   uploadError = null,
 }: {
@@ -47,7 +46,6 @@ export function LiveChatScreen({
   onPickFile?(): void;
   pendingAttachments?: readonly PendingAttachmentChip[];
   onRemovePendingAttachment?(attachmentId: string): void;
-  onClearPendingAttachments?(): void;
   uploadingAttachment?: boolean;
   uploadError?: string | null;
 }) {
@@ -115,13 +113,6 @@ export function LiveChatScreen({
       setToast((prev) => (prev === message ? null : prev));
     }, 2400);
   }, []);
-
-  // Never carry quotes, references, or pending attachments across conversations (UI-02).
-  useEffect(() => {
-    setActiveQuote(null);
-    setReferences([]);
-    onClearPendingAttachments?.();
-  }, [onClearPendingAttachments, target]);
 
   useEffect(() => {
     if (uploadError) {
@@ -370,7 +361,9 @@ export function LiveChatScreen({
         value={draft}
         onChangeText={setDraft}
         isRunning={isRunning}
-        isOffline={isOfflineBrowsing}
+        isOffline={
+          isOfflineBrowsing || !snapshot || (!isNetworkOnline && syncState !== 'connected')
+        }
         uploadingAttachment={uploadingAttachment}
         submitting={submittingComposer}
         activeQuote={activeQuote ? { previewText: activeQuote.previewText } : null}

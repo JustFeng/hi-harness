@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Linking, Platform, Settings, StyleSheet, View } from 'react-native';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import * as DocumentPicker from 'expo-document-picker';
@@ -122,10 +122,17 @@ function AuthenticatedWorkspace({
       : target.kind === 'goal'
         ? `goal:${target.goalId}`
         : target.conversationId;
-  useEffect(() => {
+  const composerKey = JSON.stringify([session?.epoch, session?.agentId, targetKey]);
+  const pickerGeneration = useRef(0);
+  useLayoutEffect(() => {
     setPendingAttachments([]);
     setUploadError(null);
-  }, [session?.epoch, session?.agentId, targetKey]);
+    setUploadingAttachment(false);
+    return () => {
+      // Also invalidate pickers still open when leaving and returning to the same chat.
+      pickerGeneration.current++;
+    };
+  }, [composerKey]);
 
   useEffect(() => {
     if (!devRouteRequest || !__DEV__) return;
@@ -147,8 +154,8 @@ function AuthenticatedWorkspace({
   }, [devRouteRequest, onClearDevRoute]);
 
   const uploadLocalUri = useCallback(
-    async (fileUri: string, filename: string, fileSize?: number | null) => {
-      if (!session) return;
+    async (generation: number, fileUri: string, filename: string, fileSize?: number | null) => {
+      if (!session || generation !== pickerGeneration.current) return;
       setUploadError(null);
       if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) {
         setUploadError(
@@ -163,6 +170,7 @@ function AuthenticatedWorkspace({
       setUploadingAttachment(true);
       try {
         const res = await session.transport.uploadFile(chatAttachmentUploadPath(filename), fileUri);
+        if (generation !== pickerGeneration.current) return;
         if (res.status >= 200 && res.status < 300 && res.bodyText) {
           const uploaded = JSON.parse(res.bodyText) as ChatAttachmentView;
           setPendingAttachments((prev) => [
@@ -177,19 +185,22 @@ function AuthenticatedWorkspace({
           setUploadError(t('chat.attachmentFailed'));
         }
       } catch (error) {
+        if (generation !== pickerGeneration.current) return;
         setUploadError(
           error instanceof Error && error.message ? error.message : t('chat.attachmentFailed'),
         );
       } finally {
-        setUploadingAttachment(false);
+        if (generation === pickerGeneration.current) setUploadingAttachment(false);
       }
     },
     [pendingAttachments.length, session, t],
   );
 
   const handlePickPhoto = useCallback(async () => {
+    const generation = pickerGeneration.current;
     setUploadError(null);
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (generation !== pickerGeneration.current) return;
     if (!permission.granted) {
       setUploadError(t('chat.attachmentPermissionDenied'));
       return;
@@ -201,10 +212,11 @@ function AuthenticatedWorkspace({
     if (picked.canceled || !picked.assets.length) return;
     const asset = picked.assets[0]!;
     const name = asset.fileName || `photo-${Date.now()}.jpg`;
-    await uploadLocalUri(asset.uri, name, asset.fileSize);
+    await uploadLocalUri(generation, asset.uri, name, asset.fileSize);
   }, [t, uploadLocalUri]);
 
   const handlePickFile = useCallback(async () => {
+    const generation = pickerGeneration.current;
     setUploadError(null);
     const picked = await DocumentPicker.getDocumentAsync({
       copyToCacheDirectory: true,
@@ -212,7 +224,7 @@ function AuthenticatedWorkspace({
     });
     if (picked.canceled || !picked.assets.length) return;
     const asset = picked.assets[0]!;
-    await uploadLocalUri(asset.uri, asset.name || 'attachment', asset.size);
+    await uploadLocalUri(generation, asset.uri, asset.name || 'attachment', asset.size);
   }, [uploadLocalUri]);
 
   const handleSelectDestination = (destination: DrawerDestination) => {
@@ -318,6 +330,7 @@ function AuthenticatedWorkspace({
         />
       ) : (
         <LiveChatScreen
+          key={composerKey}
           onOpenDrawer={openDrawer}
           onOpenSchedules={() => setRoute({ kind: 'schedules', returnTo: 'main-chat' })}
           onOpenArtifact={(conversationId, artifact) =>
@@ -328,10 +341,6 @@ function AuthenticatedWorkspace({
           pendingAttachments={pendingAttachments}
           onRemovePendingAttachment={(id) => {
             setPendingAttachments((prev) => prev.filter((item) => item.attachmentId !== id));
-            setUploadError(null);
-          }}
-          onClearPendingAttachments={() => {
-            setPendingAttachments([]);
             setUploadError(null);
           }}
           uploadingAttachment={uploadingAttachment}
