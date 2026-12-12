@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -26,6 +25,7 @@ import {
   ListRow,
   MobileIcon,
   SectionHeader,
+  TextField,
 } from '../../ui';
 import type { SavedRuntimeProfile } from '../../storage/profiles';
 
@@ -409,95 +409,78 @@ export function ConnectionFlowScreen({
         >
           <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldGroup}>
-              <Text style={[styles.fieldLabel, { color: theme.colors.ink }]}>
-                {t('connect.runtimeUrl')}
-              </Text>
-              <TextInput
+              <TextField
+                label={t('connect.runtimeUrl')}
                 value={runtimeUrl}
                 onChangeText={(value) => {
                   setRuntimeUrl(value);
                   setFormError(null);
                 }}
                 placeholder={t('connect.runtimeUrlPlaceholder')}
-                placeholderTextColor={theme.colors.inkFaint}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="url"
                 style={[
+                  theme.typography.body,
                   styles.input,
-                  {
-                    color: theme.colors.ink,
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
+                  { color: theme.colors.ink, backgroundColor: theme.colors.surface },
                 ]}
               />
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={[styles.fieldLabel, { color: theme.colors.ink }]}>
-                {t('connect.account')}
-              </Text>
-              <TextInput
+              <TextField
+                label={t('connect.account')}
                 value={account}
                 onChangeText={(value) => {
                   setAccount(value);
                   setFormError(null);
                 }}
                 placeholder={t('connect.accountPlaceholder')}
-                placeholderTextColor={theme.colors.inkFaint}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="email-address"
                 style={[
+                  theme.typography.body,
                   styles.input,
-                  {
-                    color: theme.colors.ink,
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
+                  { color: theme.colors.ink, backgroundColor: theme.colors.surface },
                 ]}
               />
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={[styles.fieldLabel, { color: theme.colors.ink }]}>
-                {t('connect.password')}
-              </Text>
-              <View
+              <TextField
+                label={t('connect.password')}
+                value={password}
+                onChangeText={(value) => {
+                  setPassword(value);
+                  setFormError(null);
+                }}
+                placeholder={t('connect.passwordPlaceholder')}
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
                 style={[
-                  styles.passwordWrap,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
+                  theme.typography.body,
+                  styles.input,
+                  { color: theme.colors.ink, backgroundColor: theme.colors.surface },
+                  styles.passwordInput,
                 ]}
+              />
+              <Pressable
+                onPress={() => setShowPassword((prev) => !prev)}
+                style={styles.eyeButton}
+                accessibilityLabel={t(
+                  showPassword ? 'connect.hidePassword' : 'connect.showPassword',
+                )}
+                accessibilityRole="button"
               >
-                <TextInput
-                  value={password}
-                  onChangeText={(value) => {
-                    setPassword(value);
-                    setFormError(null);
-                  }}
-                  placeholder={t('connect.passwordPlaceholder')}
-                  placeholderTextColor={theme.colors.inkFaint}
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.passwordInput, { color: theme.colors.ink }]}
+                <MobileIcon
+                  name={showPassword ? 'eye-off' : 'eye'}
+                  size={18}
+                  color={theme.colors.inkMuted}
                 />
-                <Pressable
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  style={styles.eyeButton}
-                  accessibilityRole="button"
-                >
-                  <MobileIcon
-                    name={showPassword ? 'eye-off' : 'eye'}
-                    size={18}
-                    color={theme.colors.inkMuted}
-                  />
-                </Pressable>
-              </View>
+              </Pressable>
             </View>
 
             {formError ? (
@@ -527,22 +510,15 @@ export function ConnectionFlowScreen({
         onClose={() => setPasteSheetOpen(false)}
       >
         <View style={styles.pasteSheetContent}>
-          <TextInput
+          <TextField
+            accessibilityLabel={t('connect.pasteTitle')}
             value={pasteValue}
             onChangeText={setPasteValue}
             placeholder={t('connect.pastePlaceholder')}
-            placeholderTextColor={theme.colors.inkFaint}
             multiline
             autoCapitalize="none"
             autoCorrect={false}
-            style={[
-              styles.pasteInput,
-              {
-                color: theme.colors.ink,
-                backgroundColor: theme.colors.surfaceSubtle,
-                borderColor: theme.colors.border,
-              },
-            ]}
+            style={[styles.pasteInput, { color: theme.colors.ink }]}
           />
           <Pressable
             onPress={() => {
@@ -771,35 +747,14 @@ const styles = StyleSheet.create({
   fieldGroup: {
     marginBottom: 18,
   },
-  fieldLabel: {
-    fontSize: 14,
-    fontWeight: '500',
-    marginBottom: 8,
-  },
-  input: {
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 15,
-  },
-  passwordWrap: {
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingLeft: 14,
-    paddingRight: 4,
-  },
-  passwordInput: {
-    flex: 1,
-    fontSize: 15,
-    height: '100%',
-  },
+  input: { minHeight: 48 },
+  passwordInput: { paddingRight: 48 },
   eyeButton: {
-    width: 40,
-    height: 40,
+    position: 'absolute',
+    bottom: 2,
+    right: 2,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -924,9 +879,6 @@ const styles = StyleSheet.create({
   },
   pasteInput: {
     minHeight: 84,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
     fontSize: 13,
     textAlignVertical: 'top',
   },

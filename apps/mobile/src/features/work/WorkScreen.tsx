@@ -30,6 +30,7 @@ import {
   ListRow,
   MobileIcon,
   SectionHeader,
+  UnderlineTabs,
 } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
 
@@ -693,42 +694,20 @@ export function WorkScreen({
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
       <AppBar
         title={t('work.title')}
-        left={<IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel="Menu" />}
+        left={
+          <IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel={t('common.menu')} />
+        }
       />
 
-      <View style={[styles.tabBar, { borderBottomColor: theme.colors.border }]}>
-        {(['goals', 'tasks', 'progress'] as const).map((item) => {
-          const active = tab === item;
-          const label =
-            item === 'goals'
-              ? t('work.tab.goals')
-              : item === 'tasks'
-                ? t('work.tab.tasks')
-                : t('work.tab.progress');
-          return (
-            <Pressable
-              key={item}
-              onPress={() => setTab(item)}
-              style={styles.tabItem}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  { color: active ? theme.colors.inkStrong : theme.colors.inkMuted },
-                  active && styles.tabTextActive,
-                ]}
-              >
-                {label}
-              </Text>
-              {active ? (
-                <View style={[styles.tabUnderline, { backgroundColor: theme.colors.inkStrong }]} />
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </View>
+      <UnderlineTabs<WorkTab>
+        tabs={[
+          { id: 'goals', label: t('work.tab.goals') },
+          { id: 'tasks', label: t('work.tab.tasks') },
+          { id: 'progress', label: t('work.tab.progress') },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
 
       {error ? (
         <View style={[styles.errorBanner, { backgroundColor: theme.colors.dangerSoft }]}>
@@ -954,23 +933,6 @@ export function WorkScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  tabBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 20,
-    gap: 24,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tabItem: { paddingVertical: 12, position: 'relative' },
-  tabText: { fontSize: 15, fontWeight: '500' },
-  tabTextActive: { fontWeight: '600' },
-  tabUnderline: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 2,
-    borderRadius: 1,
-  },
   listScroll: { paddingBottom: 32 },
   paddedList: { paddingHorizontal: 16 },
   detailScroll: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 40 },

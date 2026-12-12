@@ -650,7 +650,9 @@ export function SettingsScreen({
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
       <AppBar
         title={t('settings.title')}
-        left={<IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel="Menu" />}
+        left={
+          <IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel={t('common.menu')} />
+        }
       />
       <ScrollView contentContainerStyle={styles.scrollPadded}>
         <ListRow

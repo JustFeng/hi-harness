@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { RuntimePermission } from '@hi-harness/contracts';
 import { useLocale } from '../i18n/locale';
 import { useTheme } from '../theme/theme';
@@ -23,15 +23,9 @@ import {
   TextField,
   UnderlineTabs,
 } from '../ui';
-import { ApprovalCard, UserInputCard } from '../features/chat/ApprovalCard';
 import { Composer, type PendingAttachmentChip } from '../features/chat/Composer';
 import { getChatFixtures, type ChatDemoMode } from '../features/chat/fixtures';
-import {
-  AssistantMessage,
-  FailedSendBubble,
-  StreamingAssistantBlock,
-  UserMessageBubble,
-} from '../features/chat/MessageItem';
+import { MessageList } from '../features/chat/MessageList';
 import { PermissionPickerSheet } from '../features/chat/PermissionPickerSheet';
 import { RunStepsBottomSheet } from '../features/chat/RunStepsTimeline';
 
@@ -55,6 +49,7 @@ export function UiWorkbenchScreen({
 }) {
   const { theme, mode, setPreference } = useTheme();
   const { language, setLanguage, t } = useLocale();
+  const { height } = useWindowDimensions();
   const fixtures = useMemo(() => getChatFixtures(language), [language]);
 
   const [searchValue, setSearchValue] = useState('');
@@ -305,74 +300,42 @@ export function UiWorkbenchScreen({
         <DateSeparator label="2026-12-12" />
 
         <SectionHeader label={t('workbench.domain')} />
-        <UserMessageBubble
-          message={fixtures.userMessage}
-          onLongPress={() => recordAction('UserMessageBubble: longPress')}
-        />
-        <AssistantMessage
-          message={fixtures.assistantMessage}
-          assistantName={t('assistantName')}
-          artifacts={fixtures.sampleArtifacts}
-          onOpenArtifact={(art) => recordAction(`Artifact: ${art.title}`)}
-          onViewSteps={() => {
-            recordAction('AssistantMessage: viewSteps');
-            setStepsOpen(true);
-          }}
-          onCopy={() => recordAction('AssistantMessage: copy')}
-        />
-        <FailedSendBubble
-          item={fixtures.failedSend}
-          onRetry={() => recordAction(`FailedSend: retry(${fixtures.failedSend.clientMessageId})`)}
-          onDismiss={() =>
-            recordAction(`FailedSend: dismiss(${fixtures.failedSend.clientMessageId})`)
-          }
-        />
-
-        {demoMode === 'running' ? (
-          <StreamingAssistantBlock
+        <View style={[styles.edgeToEdge, { height: height * 0.65 }]}>
+          <MessageList
+            messages={[fixtures.userMessage, fixtures.assistantMessage]}
+            artifacts={fixtures.sampleArtifacts}
             assistantName={t('assistantName')}
-            status="running"
+            failedSends={[fixtures.failedSend]}
+            isRunning={demoMode !== 'default'}
+            runStatus={demoMode === 'approval' ? 'awaiting_approval' : 'running'}
             streamingText={
-              language === 'zh-CN'
-                ? '正在核对最新构建日志与双端测试结果…'
-                : 'Checking latest build logs and cross-platform test output…'
+              demoMode !== 'running'
+                ? ''
+                : language === 'zh-CN'
+                  ? '正在核对最新构建日志与双端测试结果…'
+                  : 'Checking latest build logs and cross-platform test output…'
             }
-            onViewSteps={() => setStepsOpen(true)}
-          />
-        ) : null}
-
-        {demoMode === 'approval' ? (
-          <StreamingAssistantBlock
-            assistantName={t('assistantName')}
-            status="awaiting_approval"
-            pendingApprovals={[
-              fixtures.commandApproval,
-              fixtures.fileChangeApproval,
-              fixtures.oneTimeApproval,
-            ]}
+            pendingApprovals={
+              demoMode === 'approval'
+                ? [fixtures.commandApproval, fixtures.fileChangeApproval, fixtures.oneTimeApproval]
+                : []
+            }
+            userInputRequests={demoMode === 'approval' ? [fixtures.userInputRequest] : []}
             onApprovalDecision={(id, decision) => recordAction(`Approval(${id}) -> ${decision}`)}
-            userInputRequests={[fixtures.userInputRequest]}
-            onSubmitUserInput={(_runId, reqId, answers) =>
-              recordAction(`UserInput(${reqId}) -> ${JSON.stringify(answers)}`)
+            onSubmitUserInput={(_runId, id, answers) =>
+              recordAction(`UserInput(${id}) -> ${JSON.stringify(answers)}`)
             }
-            onViewSteps={() => setStepsOpen(true)}
+            onLongPressMessage={(msg) => recordAction(`Long press: ${msg.id}`)}
+            onCopyMessage={(msg) => recordAction(`Copy: ${msg.id}`)}
+            onOpenArtifact={(art) => recordAction(`Artifact: ${art.title}`)}
+            onViewSteps={() => {
+              recordAction('AssistantMessage: viewSteps');
+              setStepsOpen(true);
+            }}
+            onRetryFailedSend={(id) => recordAction(`FailedSend: retry(${id})`)}
+            onDismissFailedSend={(id) => recordAction(`FailedSend: dismiss(${id})`)}
           />
-        ) : (
-          <>
-            <ApprovalCard
-              approval={fixtures.commandApproval}
-              onDecision={(decision) => recordAction(`Approval(command) -> ${decision}`)}
-            />
-            <ApprovalCard
-              approval={fixtures.oneTimeApproval}
-              onDecision={(decision) => recordAction(`Approval(one-time) -> ${decision}`)}
-            />
-            <UserInputCard
-              request={fixtures.userInputRequest}
-              onSubmit={(answers) => recordAction(`UserInput -> ${JSON.stringify(answers)}`)}
-            />
-          </>
-        )}
+        </View>
 
         <SectionHeader label={t('workbench.composerState')} />
         <View style={[styles.pillRow, { gap: theme.spacing.xs, marginBottom: theme.spacing.sm }]}>

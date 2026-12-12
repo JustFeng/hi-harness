@@ -106,6 +106,8 @@ export function MessageList({
     <View style={styles.flex}>
       <ScrollView
         ref={scrollRef}
+        nestedScrollEnabled
+        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         style={styles.flex}
         contentContainerStyle={[
           styles.scrollContent,

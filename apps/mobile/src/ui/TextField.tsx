@@ -8,6 +8,7 @@ export function TextField({
   onChangeText,
   placeholder,
   disabled = false,
+  style,
   ...rest
 }: Omit<TextInputProps, 'editable'> & {
   label?: string | undefined;
@@ -23,6 +24,7 @@ export function TextField({
         </Text>
       ) : null}
       <TextInput
+        accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
@@ -39,7 +41,7 @@ export function TextField({
             paddingHorizontal: theme.spacing.md,
             opacity: disabled ? 0.55 : 1,
           },
-          rest.style,
+          style,
         ]}
         {...rest}
       />
