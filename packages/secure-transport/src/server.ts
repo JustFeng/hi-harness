@@ -33,7 +33,15 @@ interface HostSession extends Session {
   sendSeq: number;
   replay: ReplayWindow;
 }
+/** A managed host takes its key set and every authorization decision from its owner. */
+export interface DeviceAuthority {
+  devices: readonly TrustedDevice[];
+  pair(code: string, device: TrustedDevice): Promise<void>;
+  authorize(device: TrustedDevice): Promise<void>;
+  update(device: TrustedDevice): Promise<void>;
+}
 export interface HostOptions {
+  authority?: DeviceAuthority;
   storage?: HostStorage;
   hostIdentity?: Identity;
   now?: () => number;
@@ -57,6 +65,7 @@ const PAIR_TTL_MS = 3 * 60_000;
 
 export async function createSecureHost({
   storage,
+  authority,
   hostIdentity,
   dispatchRpc,
   openUpstreamSync,
@@ -68,7 +77,8 @@ export async function createSecureHost({
   const identity: Identity = hostIdentity ?? (saved ? JSON.parse(saved) : await generateIdentity());
   if (storage && !saved) await storage.writePrivate(identityFile, JSON.stringify(identity));
   const trustedDevices = new Map<string, TrustedDevice>();
-  const devices: TrustedDevice[] = JSON.parse((await storage?.read(devicesFile)) ?? '[]');
+  const devices: readonly TrustedDevice[] =
+    authority?.devices ?? JSON.parse((await storage?.read(devicesFile)) ?? '[]');
   for (const device of devices)
     trustedDevices.set(device.deviceId, {
       ...device,
@@ -78,6 +88,7 @@ export async function createSecureHost({
     });
   let writing = Promise.resolve();
   function persistDevices() {
+    if (authority) return Promise.resolve();
     const snapshot = JSON.stringify([...trustedDevices.values()]);
     const task = writing.then(() => storage?.writePrivate(devicesFile, snapshot));
     writing = task.catch(() => {});
@@ -196,6 +207,7 @@ export async function createSecureHost({
       deviceName: device.deviceName,
       deviceModel: device.deviceModel,
     };
+    if (authority) await authority.update({ ...device, ...changes });
     Object.assign(device, changes);
     try {
       await persistDevices();
@@ -265,7 +277,7 @@ export async function createSecureHost({
         pairCodes.delete(req.pairCode);
         resetFailures(clientIp);
         const ts = new Date(now()).toISOString();
-        trustedDevices.set(req.deviceId, {
+        const device = {
           deviceId: req.deviceId,
           signPublic: req.deviceSignPublic,
           dhPublic: req.deviceDhPublic,
@@ -274,19 +286,24 @@ export async function createSecureHost({
           alias: trustedDevices.get(req.deviceId)?.alias ?? '',
           pairedAt: ts,
           lastSeenAt: ts,
-        });
-        try {
-          await persistDevices();
-        } catch (error) {
-          trustedDevices.delete(req.deviceId);
-          throw error;
-        }
+        };
         const ack = await sealPairingAck({
           hostIdentity: identity,
           clientEphPub: req.clientEphPub,
           deviceId: req.deviceId,
           ok: true,
         });
+        if (stopped) throw new Error('closed');
+        if (authority) await authority.pair(req.pairCode, device);
+        const previous = trustedDevices.get(req.deviceId);
+        trustedDevices.set(req.deviceId, device);
+        try {
+          await persistDevices();
+        } catch (error) {
+          if (previous) trustedDevices.set(req.deviceId, previous);
+          else trustedDevices.delete(req.deviceId);
+          throw error;
+        }
         return { status: 200, body: ack };
       } catch {
         recordFailure(clientIp);
@@ -306,6 +323,7 @@ export async function createSecureHost({
           trustedDevice: device,
           clientHello: envelope,
         });
+        await authority?.authorize(device);
         if (stopped || trustedDevices.get(device.deviceId) !== device) throw new Error('revoked');
         if (sessions.size >= 1024) sessions.delete(sessions.keys().next().value!);
         resetFailures(clientIp);
@@ -355,9 +373,12 @@ export async function createSecureHost({
 
       let resPayload;
       try {
+        await authority?.authorize(trustedDevices.get(session.deviceId)!);
         if (sessions.get(session.sessionId) !== session) throw new Error('revoked');
         const result =
-          reqPayload.method === 'POST' && reqPayload.path === '/v1/client/device-profile'
+          !authority &&
+          reqPayload.method === 'POST' &&
+          reqPayload.path === '/v1/client/device-profile'
             ? await updateProfile(session.deviceId, reqPayload.body)
             : await dispatchRpc({ ...reqPayload, deviceId: session.deviceId });
         resPayload = { ok: true, status: 200, body: result };
@@ -464,6 +485,7 @@ export async function createSecureHost({
             trustedDevice: device,
             clientHello: frame,
           });
+          await authority?.authorize(device);
           if (stopped || closed || trustedDevices.get(device.deviceId) !== device) return cleanup();
           resetFailures(clientIp);
           streamSession = {
@@ -504,6 +526,7 @@ export async function createSecureHost({
           expectedDirection: 'c2s',
           replayWindow: replay,
         })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
+        await authority?.authorize(trustedDevices.get(streamSession.deviceId)!);
         if (closed) return;
         if (msg.type === 'auth' && !upstream) {
           upstream = openUpstreamSync({
@@ -538,6 +561,7 @@ export async function createSecureHost({
     createPairInvite,
     clearPairInvites,
     listDevices,
+    updateProfile,
     renameDevice(deviceId: string, alias: string) {
       return updateDevice(deviceId, { alias: cleanLabel(alias) });
     },

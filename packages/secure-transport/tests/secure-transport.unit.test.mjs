@@ -18,10 +18,11 @@ import {
   isHubPairingUri,
 } from '../dist/index.js';
 
-async function setup(now = Date.now) {
+async function setup(now = Date.now, authority) {
   const frames = [];
   const host = await createSecureHost({
     now,
+    authority,
     async dispatchRpc({ body, bodyBase64, raw }) {
       return raw ? { status: 200, headers: {}, bodyBase64 } : body;
     },
@@ -414,4 +415,35 @@ test('device profile is private, session scoped and independent of the host alia
   assert.equal(d.deviceName.length, 64);
   for (const value of ['Guest', 'Tablet', 'Phone', 'iPad', options.pairCode, options.hostName])
     assert.ok(!JSON.stringify(frames).includes(value));
+});
+
+test('managed host rejects failed enrollment and gates existing sessions, profile and new handshakes', async (t) => {
+  let allowed = false;
+  const authority = {
+    devices: [],
+    async pair() {
+      if (!allowed) throw new Error('storage unavailable');
+    },
+    async authorize() {
+      if (!allowed) throw Object.assign(new Error('revoked'), { status: 401 });
+    },
+    async update() {
+      assert.fail('profile must be dispatched through Runtime');
+    },
+  };
+  const { host, options } = await setup(Date.now, authority);
+  t.after(() => host.closeAll());
+  await assert.rejects(pairDevice(options));
+  assert.deepEqual(host.listDevices(), []);
+  allowed = true;
+  await pairDevice({ ...options, ...host.createPairInvite({}) });
+  const client = await createSecureTransport(options);
+  t.after(() => client.close());
+  await client.chat.request('/v1/me');
+  allowed = false;
+  await assert.rejects(
+    client.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'forbidden' }),
+  );
+  await assert.rejects(createSecureTransport(options));
+  assert.equal(host.listDevices()[0].deviceName, 'Unknown Device');
 });
