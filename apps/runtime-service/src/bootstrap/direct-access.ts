@@ -513,20 +513,32 @@ export async function createDirectAccessManager(
           nextPort !== settings.port ||
           JSON.stringify(nextCustom) !== JSON.stringify(settings.customEndpoints);
 
-        settings = {
+        const previousSettings = settings;
+        const nextSettings: PersistedDirectAccessSettings = {
           enabled: nextEnabled,
           host: nextHost,
           port: nextPort,
           customEndpoints: nextCustom,
         };
-        await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
 
+        settings = nextSettings;
         if (!nextEnabled) {
           lastError = undefined;
           await stopListener();
         } else if (!handle || changedListenerConfig) {
-          await startListener();
+          try {
+            await startListener();
+          } catch (error) {
+            const failureMessage = lastError;
+            settings = previousSettings;
+            if (previousSettings.enabled) {
+              await startListener().catch(() => {});
+              if (handle) lastError = failureMessage;
+            }
+            throw error;
+          }
         }
+        await writePrivateTextFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
         return buildStatus();
       });
     },

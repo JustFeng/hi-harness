@@ -232,3 +232,65 @@ test('external account supports pairing but rejects password device login; devic
     await env.close();
   }
 });
+
+test('pairing rate limiter isolates failures and throttling per clientKey so one IP cannot lock out another', async () => {
+  const env = await openTestAccounts();
+  try {
+    const reg = await env.auth.register({
+      username: 'dave@example.com',
+      password: 'dave-secret-password-123',
+    });
+    const owner = await env.auth.authenticate(reg.token);
+    const issued = await env.auth.createPairing(owner);
+
+    // Attacker IP sends 8 invalid pairing codes and hits per-IP lockout.
+    for (let i = 0; i < 8; i++) {
+      await assert.rejects(
+        () =>
+          env.auth.exchangePairing({
+            pairingCode: `invalid-code-${i}-12345678901234567890`,
+            device: { platform: 'ios', deviceName: 'Scanner' },
+            clientKey: '203.0.113.10',
+          }),
+        (err) => err instanceof ApplicationError && err.code === 'pairing_invalid',
+      );
+    }
+
+    // Attacker IP (both bare IPv4 and IPv4-mapped IPv6) is locked out even with the valid code.
+    for (const attackerKey of ['203.0.113.10', '::ffff:203.0.113.10']) {
+      await assert.rejects(
+        () =>
+          env.auth.exchangePairing({
+            pairingCode: issued.pairingCode,
+            device: { platform: 'ios', deviceName: 'Scanner' },
+            clientKey: attackerKey,
+          }),
+        (err) => err instanceof ApplicationError && err.code === 'rate_limited',
+      );
+    }
+
+    // Repeated locked-out spam from attacker IP does not exhaust global budget for other IPs.
+    for (let i = 0; i < 20; i++) {
+      await assert.rejects(
+        () =>
+          env.auth.exchangePairing({
+            pairingCode: 'still-locked-out-12345678901234567890',
+            device: { platform: 'ios', deviceName: 'Scanner' },
+            clientKey: '203.0.113.10',
+          }),
+        (err) => err instanceof ApplicationError && err.code === 'rate_limited',
+      );
+    }
+
+    // Legitimate client from a different IP pairs cleanly with the valid code.
+    const paired = await env.auth.exchangePairing({
+      pairingCode: issued.pairingCode,
+      device: { platform: 'ios', deviceName: 'Dave iPhone' },
+      clientKey: '198.51.100.7',
+    });
+    assert.equal(paired.account.username, 'dave@example.com');
+    assert.equal(paired.device.deviceName, 'Dave iPhone');
+  } finally {
+    await env.close();
+  }
+});

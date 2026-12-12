@@ -60,7 +60,11 @@ export interface AccountAuthentication {
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
   createPairing(context: AccountRequestContext): Promise<IssuedPairingCode>;
   clearPairing(context: AccountRequestContext): Promise<void>;
-  exchangePairing(input: { pairingCode: string; device: DeviceClientMetadata }): Promise<{
+  exchangePairing(input: {
+    pairingCode: string;
+    device: DeviceClientMetadata;
+    clientKey?: string;
+  }): Promise<{
     account: AccountView;
     device: DeviceGrantView;
     token: string;

@@ -798,9 +798,11 @@ export class DeviceOnboardingController {
   @HttpCode(200)
   async pair(@Req() request: GatewayRequest): Promise<DeviceLoginResult> {
     const input = await body(request, 16 * 1024);
+    const clientKey = request.socket?.remoteAddress;
     const result = await this.deps.accounts.exchangePairing({
       pairingCode: string(input, 'pairingCode'),
       device: this.parseDevice(input),
+      ...(clientKey ? { clientKey } : {}),
     });
     return this.finishDeviceSignIn(request, result);
   }

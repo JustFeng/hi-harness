@@ -277,6 +277,10 @@ export function MultiDeviceAccessSettings({
       );
     } catch {
       showError(t('settings.devices.updateFailed'));
+      await deviceClient
+        .directAccessStatus()
+        .then(setStatus)
+        .catch(() => {});
     } finally {
       setSavingSettings(false);
     }
@@ -305,6 +309,10 @@ export function MultiDeviceAccessSettings({
       showNotice(t('settings.devices.endpointAdded'));
     } catch {
       showError(t('settings.devices.updateFailed'));
+      await deviceClient
+        .directAccessStatus()
+        .then(setStatus)
+        .catch(() => {});
     } finally {
       setSavingSettings(false);
     }
@@ -322,6 +330,10 @@ export function MultiDeviceAccessSettings({
       showNotice(t('settings.devices.endpointRemoved'));
     } catch {
       showError(t('settings.devices.updateFailed'));
+      await deviceClient
+        .directAccessStatus()
+        .then(setStatus)
+        .catch(() => {});
     } finally {
       setSavingSettings(false);
     }
