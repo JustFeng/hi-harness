@@ -97,6 +97,7 @@ export interface ActiveSessionContext {
   readonly agents: readonly AgentView[];
   readonly transport: MobileAuthenticatedTransport;
   readonly epoch: number;
+  readonly attempt: number;
 }
 
 export interface ConnectionFailure {
@@ -138,7 +139,7 @@ export interface ConnectionContextValue {
   retryLastConnection(): Promise<void>;
   cancelConnecting(): void;
   enterOfflineMode(): void;
-  handleAuthInvalidated(reason?: string): Promise<void>;
+  handleAuthInvalidated(source: ActiveSessionContext, reason?: string): Promise<void>;
   readonly isOfflineBrowsing: boolean;
   readonly isNetworkOnline: boolean;
   readonly foregroundCount: number;
@@ -229,7 +230,7 @@ function classifyError(error: unknown, endpoint?: string): ConnectionFailure {
   return { kind: 'unknown', message, ...(endpoint ? { endpoint } : {}) };
 }
 
-function isAuthError(error: unknown): boolean {
+export function isAuthError(error: unknown): error is GatewayClientError {
   if (error instanceof GatewayClientError) {
     return (
       error.status === 401 ||
@@ -350,6 +351,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         agentId: resolvedAgentId,
         agents,
         transport: scopedTransport,
+        attempt: expectedAttempt,
         epoch,
       });
       setFailure(null);
@@ -359,6 +361,42 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       return true;
     },
     [appState, reloadProfiles],
+  );
+
+  const handleAuthInvalidated = useCallback(
+    async (
+      source: { profile: SavedRuntimeProfile; attempt: number; epoch?: number },
+      reason?: string,
+    ) => {
+      if (source.attempt !== attemptIdRef.current) return;
+      const { profile } = source;
+      // A failed restore has no active epoch yet. Live requests must also own the active scope.
+      if (
+        !appState.clearAccountSession(profile.runtimeId, profile.accountId, {
+          keepProfileForRelogin: true,
+          ...(source.epoch !== undefined ? { expectedEpoch: source.epoch } : {}),
+        })
+      )
+        return;
+
+      attemptIdRef.current++;
+      abortRef.current?.abort();
+      lastAttemptRef.current = null;
+      sessionRef.current?.transport.close?.();
+      clearAllDirectTlsSessions();
+      clearScopedStorageForAccount(profile.runtimeId, profile.accountId);
+      setSession(null);
+      setIsOfflineBrowsing(false);
+      setConnectingHostLabel(null);
+      setFailure({
+        kind: 'auth',
+        message: reason ?? 'Your device authorization is no longer valid.',
+        endpoint: profile.endpoint,
+      });
+      setPhase('expired');
+      await forgetCredential(profile);
+    },
+    [appState],
   );
 
   const restoreProfile = useCallback(
@@ -388,24 +426,17 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         await establishAuthenticatedSession(profile, credential, attempt, profile.activeAgentId);
       } catch (error) {
         if (attemptIdRef.current !== attempt) return;
-        setSession(null);
-        setConnectingHostLabel(null);
         if (isAuthError(error)) {
-          await forgetCredential(profile);
-          clearAllDirectTlsSessions();
-          appState.clearAccountSession(profile.runtimeId, profile.accountId, {
-            keepProfileForRelogin: true,
-          });
-          clearScopedStorageForAccount(profile.runtimeId, profile.accountId);
-          setFailure(classifyError(error, profile.endpoint));
-          setPhase('expired');
+          await handleAuthInvalidated({ profile, attempt }, error.message);
           return;
         }
+        setSession(null);
+        setConnectingHostLabel(null);
         setFailure(classifyError(error, profile.endpoint));
         setPhase('failed');
       }
     },
-    [appState, establishAuthenticatedSession],
+    [establishAuthenticatedSession, handleAuthInvalidated],
   );
 
   useEffect(() => {
@@ -735,32 +766,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     [appState, reloadProfiles, restoreProfile],
   );
 
-  const handleAuthInvalidated = useCallback(
-    async (reason?: string) => {
-      const currentProfile = sessionRef.current?.profile ?? activeProfileRef.current;
-      attemptIdRef.current++;
-      abortRef.current?.abort();
-      lastAttemptRef.current = null;
-      sessionRef.current?.transport.close?.();
-      clearAllDirectTlsSessions();
-      setSession(null);
-      setIsOfflineBrowsing(false);
-      if (currentProfile) {
-        await forgetCredential(currentProfile);
-        appState.clearAccountSession(currentProfile.runtimeId, currentProfile.accountId, {
-          keepProfileForRelogin: true,
-        });
-        clearScopedStorageForAccount(currentProfile.runtimeId, currentProfile.accountId);
-      }
-      setFailure({
-        kind: 'auth',
-        message: reason ?? 'Your device authorization is no longer valid.',
-      });
-      setPhase('expired');
-    },
-    [appState],
-  );
-
   const selectAgent = useCallback(
     async (agentId: string) => {
       const current = sessionRef.current;
@@ -774,7 +779,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
             : current.token;
         if (attempt !== attemptIdRef.current) return;
         if (!credential) {
-          await handleAuthInvalidated();
+          await handleAuthInvalidated({ ...current, attempt });
           return;
         }
         nextTransport = await scopedTransportFor(current.profile, credential, agentId);
@@ -784,7 +789,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         if (attempt !== attemptIdRef.current) return;
-        if (isAuthError(error)) await handleAuthInvalidated();
+        if (isAuthError(error)) await handleAuthInvalidated({ ...current, attempt }, error.message);
         else {
           setFailure(classifyError(error, current.profile.endpoint));
           setPhase('failed');
@@ -805,6 +810,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         profile: updatedProfile,
         agentId,
         transport: nextTransport,
+        attempt,
         epoch: nextEpoch,
       });
     },
@@ -816,12 +822,12 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     if (!current) return;
     try {
       const result = await current.transport.gateway.agents();
-      if (sessionRef.current?.epoch !== current.epoch) return;
-      setSession((prev) => (prev ? { ...prev, agents: result.items } : prev));
+      if (attemptIdRef.current !== current.attempt) return;
+      setSession((prev) =>
+        prev?.epoch === current.epoch ? { ...prev, agents: result.items } : prev,
+      );
     } catch (error) {
-      if (sessionRef.current?.epoch === current.epoch && isAuthError(error)) {
-        await handleAuthInvalidated();
-      }
+      if (isAuthError(error)) await handleAuthInvalidated(current, error.message);
     }
   }, [handleAuthInvalidated]);
 
@@ -947,16 +953,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         // Lightweight session check catches revocation that occurred while backgrounded or locked
         const deviceClient = createDeviceClient(currentSession.transport);
         void deviceClient.session().catch((err) => {
-          if (
-            sessionRef.current?.epoch === currentSession.epoch &&
-            err instanceof GatewayClientError &&
-            (err.status === 401 ||
-              err.code === 'unauthorized' ||
-              err.code === 'device_revoked' ||
-              err.code === 'session_expired')
-          ) {
-            void handleAuthInvalidated(err.message);
-          }
+          if (isAuthError(err)) void handleAuthInvalidated(currentSession, err.message);
         });
       } else if (offlineRef.current && networkOnlineRef.current) {
         void retryLastConnection();

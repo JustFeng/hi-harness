@@ -63,6 +63,7 @@ test('MobileAppStateStore enforces multi-runtime and multi-account isolation acr
 
   // Clear Runtime A / Alice: wipes both agents on Runtime A without affecting Runtime B
   store.clearAccountSession('rt-a', 'alice', { keepProfileForRelogin: true });
+  assert.ok(store.isEpochCurrent(s3.epoch));
 
   store.activateScope(makeProfile('rt-a', 'alice', 'agent-1'), 'agent-1');
   assert.equal(store.getDraft('main'), '');
@@ -75,6 +76,36 @@ test('MobileAppStateStore enforces multi-runtime and multi-account isolation acr
   // Runtime B remains untouched
   store.activateScope(makeProfile('rt-b', 'alice', 'agent-1'), 'agent-1');
   assert.equal(store.getDraft('main'), 'Runtime B preserved draft');
+});
+
+test('Only a current authorization failure can expire an active account, even after re-login', () => {
+  const store = new MobileAppStateStore();
+  const alice = makeProfile('rt-a', 'alice');
+  const bob = makeProfile('rt-b', 'bob');
+  const first = store.activateScope(alice);
+  store.setDraft('main', 'Alice draft');
+  const second = store.activateScope(bob);
+  store.setDraft('main', 'Bob draft');
+  const expire = (profile, epoch) =>
+    store.clearAccountSession(profile.runtimeId, profile.accountId, {
+      expectedEpoch: epoch,
+      keepProfileForRelogin: true,
+    });
+  assert.equal(expire(alice, first.epoch), false);
+  assert.equal(expire(bob, first.epoch), false);
+  assert.equal(expire(alice, second.epoch), false);
+  assert.equal(store.getDraft('main'), 'Bob draft');
+
+  const reconnected = store.activateScope(alice);
+  assert.equal(expire(alice, first.epoch), false);
+  assert.equal(store.getDraft('main'), 'Alice draft');
+  assert.equal(expire(alice, reconnected.epoch), true);
+  assert.equal(expire(alice, reconnected.epoch), false);
+  assert.equal(store.getSnapshot().activeProfileId, null);
+  store.activateScope(alice);
+  assert.equal(store.getDraft('main'), '');
+  store.activateScope(bob);
+  assert.equal(store.getDraft('main'), 'Bob draft');
 });
 
 test('B4: MobileAppStateStore preserves attachmentIds, quote, and references across failed-send retry', () => {
@@ -189,4 +220,38 @@ test('B11: hashPairUrl matches FIPS SHA-256 and never contains raw pairing secre
   assert.equal(digest.includes('secret'), false);
   assert.equal(hashPairUrl(pairUri), digest);
   assert.notEqual(hashPairUrl(pairUri + 'x'), digest);
+});
+
+test('Schedules append by cursor, preserve the goal filter and restart from page one on refresh', async () => {
+  const { createChatClient } = await import('@hi-harness/client-sdk');
+  const { loadSchedulePage } = await import('../dist/features/schedules/schedule-pages.js');
+  const paths = [];
+  const client = createChatClient({
+    async request(path) {
+      paths.push(path);
+      if (paths.length === 1)
+        return { items: [{ scheduleId: 'a' }, { scheduleId: 'b' }], nextCursor: '2.b' };
+      if (paths.length === 2)
+        return { items: [{ scheduleId: 'b', state: 'paused' }, { scheduleId: 'c' }] };
+      return { items: [{ scheduleId: 'c' }] };
+    },
+  });
+  const first = await loadSchedulePage(client, 'g1');
+  const second = await loadSchedulePage(client, 'g1', first);
+  assert.deepEqual(
+    second.items.map((s) => s.scheduleId),
+    ['a', 'b', 'c'],
+  );
+  assert.equal(second.items[1].state, 'paused');
+  assert.equal(second.nextCursor, undefined);
+  const refreshed = await loadSchedulePage(client, 'g1');
+  assert.deepEqual(refreshed.items, [{ scheduleId: 'c' }]);
+  await loadSchedulePage(client);
+  assert.deepEqual(paths, [
+    '/v1/schedules?limit=100&goalId=g1',
+    '/v1/schedules?limit=100&cursor=2.b&goalId=g1',
+    '/v1/schedules?limit=100&goalId=g1',
+    '/v1/schedules?limit=100',
+  ]);
+  client.close();
 });

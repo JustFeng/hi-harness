@@ -13,8 +13,25 @@ import {
   mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
+  snapshotMatchesTarget,
   visibleChatMessages,
 } from '../dist/features/chat/chat-projection.js';
+
+test('message targets require the matching side chat, goal or current main conversation', () => {
+  const main = { kind: 'main' };
+  const goal = { kind: 'goal', goalId: 'g2' };
+  const side = { kind: 'conversation', conversationId: 'chat-b' };
+  const history = { purpose: 'history', conversationId: 'chat-a' };
+  const goalChat = { purpose: 'goal', goalId: 'g1', conversationId: 'goal-chat' };
+  assert.equal(snapshotMatchesTarget(main, history), false);
+  assert.equal(snapshotMatchesTarget(main, goalChat), false);
+  assert.equal(snapshotMatchesTarget(main, { conversationId: 'legacy-main' }), true);
+  assert.equal(snapshotMatchesTarget(main, { conversationId: 'm', purpose: 'main' }), true);
+  assert.equal(snapshotMatchesTarget(goal, goalChat), false);
+  assert.equal(snapshotMatchesTarget(goal, { ...goalChat, goalId: 'g2' }), true);
+  assert.equal(snapshotMatchesTarget(side, history), false);
+  assert.equal(snapshotMatchesTarget(side, { ...history, conversationId: 'chat-b' }), true);
+});
 
 test('run history keeps older pages, uses the refreshed status and opens the originating conversation', () => {
   const first = {

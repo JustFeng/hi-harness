@@ -27,28 +27,22 @@ import type {
   SidechatSummary,
   SidechatWorkspace,
 } from '@hi-harness/contracts';
-import {
-  GatewayClientError,
-  createChatClient,
-  type ChatSubscription,
-  type SyncState,
-} from '@hi-harness/client-sdk';
-import { useConnection } from './connection-manager';
+import { createChatClient, type ChatSubscription, type SyncState } from '@hi-harness/client-sdk';
+import { isAuthError, useConnection } from './connection-manager';
 import { getMobileDatabase } from '../storage/profiles';
 import {
   mergeEarlierMessages,
   mergeRunSummaries,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
+  snapshotMatchesTarget,
+  type ActiveChatTarget,
 } from '../features/chat/chat-projection';
 import { AsyncScopeGuard, type FailedSendItem } from '../state/app-state';
 
 export type ChatClientInstance = ReturnType<typeof createChatClient>;
 
-export type ActiveChatTarget =
-  | { kind: 'main' }
-  | { kind: 'goal'; goalId: string; title?: string }
-  | { kind: 'conversation'; conversationId: string; title?: string };
+export type { ActiveChatTarget } from '../features/chat/chat-projection';
 
 export interface OptimisticUserMessage {
   readonly clientMessageId: string;
@@ -197,18 +191,6 @@ function writePersistedDraft(scopeKey: string, conversationKey: string, text: st
   }
 }
 
-function isAuthInvalidationError(error: unknown): boolean {
-  if (error instanceof GatewayClientError) {
-    return (
-      error.status === 401 ||
-      error.code === 'unauthorized' ||
-      error.code === 'device_revoked' ||
-      error.code === 'session_expired'
-    );
-  }
-  return false;
-}
-
 export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   const {
     session,
@@ -220,7 +202,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   } = useConnection();
 
   const [target, setTarget] = useState<ActiveChatTarget>({ kind: 'main' });
-  const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
+  const [loadedSnapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
+  const snapshot =
+    loadedSnapshot && snapshotMatchesTarget(target, loadedSnapshot) ? loadedSnapshot : null;
   const [loading, setLoading] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>('disconnected');
@@ -321,11 +305,11 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
 
   const checkError = useCallback(
     (error: unknown) => {
-      if (isAuthInvalidationError(error)) {
-        void handleAuthInvalidated();
+      if (session && isAuthError(error)) {
+        void handleAuthInvalidated(session, error.message);
       }
     },
-    [handleAuthInvalidated],
+    [handleAuthInvalidated, session],
   );
 
   // Model discovery follows the acknowledged profile, including switches on other clients.
@@ -509,7 +493,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
             initialSnap = await c.get(info.conversationId, 40, { paged: true });
           } catch (err) {
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
-            if (isAuthInvalidationError(err)) throw err;
+            if (isAuthError(err)) throw err;
             // Create main conversation lazily using first available runtime profile
             const availableProfiles =
               profilesRef.current.length > 0
@@ -534,7 +518,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
             initialSnap = await c.get(info.conversationId, 40, { paged: true });
           } catch (err) {
             if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
-            if (isAuthInvalidationError(err)) throw err;
+            if (isAuthError(err)) throw err;
             const ready =
               profilesRef.current.find((p) => p.availability === 'ready') ?? profilesRef.current[0];
             if (!ready) throw err;
@@ -561,9 +545,9 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
             if (
               err.message.includes('unauthorized') ||
               err.message.includes('device_revoked') ||
-              isAuthInvalidationError(err)
+              isAuthError(err)
             ) {
-              void handleAuthInvalidated(err.message);
+              void handleAuthInvalidated(activeSession, err.message);
             }
           },
         });
@@ -674,10 +658,17 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     }
   }, [checkError, loadingEarlier, session]);
 
+  // A retained handler must never send a previous draft using the new target's snapshot.
+  const sendSnapshot = useCallback(() => {
+    if (!session || !appState.isEpochCurrent(session.epoch) || targetRef.current !== target)
+      return null;
+    return snapshotRef.current;
+  }, [appState, session, target]);
+
   const sendMessage = useCallback<ChatCoordinatorValue['sendMessage']>(
     async ({ text, quote, quotePreviewText, references, attachmentIds, retryClientMessageId }) => {
       const c = clientRef.current;
-      const current = snapshotRef.current;
+      const current = sendSnapshot();
       const activeSession = session;
       const trimmed = text.trim();
       if (!c || !current || !activeSession || (!trimmed && !attachmentIds?.length)) return false;
@@ -737,12 +728,12 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [appState, applyLiveSnapshot, checkError, draftTargetKey, session],
+    [appState, applyLiveSnapshot, checkError, draftTargetKey, sendSnapshot, session],
   );
 
   const retryFailedSend = useCallback(
     async (clientMessageId: string) => {
-      if (!clientRef.current || !session || !snapshotRef.current) return;
+      if (!clientRef.current || !session || !sendSnapshot()) return;
       const item = appState.consumeRetryItem(draftTargetKey, clientMessageId);
       setFailedSends(appState.getFailedSends(draftTargetKey));
       if (!item) return;
@@ -755,7 +746,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         ...(item.attachmentIds?.length ? { attachmentIds: [...item.attachmentIds] } : {}),
       });
     },
-    [appState, draftTargetKey, sendMessage, session],
+    [appState, draftTargetKey, sendMessage, sendSnapshot, session],
   );
 
   const dismissFailedSend = useCallback(
@@ -769,7 +760,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   const steerRun = useCallback(
     async (text: string) => {
       const c = clientRef.current;
-      const current = snapshotRef.current;
+      const current = sendSnapshot();
       const activeSession = session;
       const trimmed = text.trim();
       if (!c || !current?.runId || !activeSession || !trimmed) return false;
@@ -789,7 +780,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [applyLiveSnapshot, checkError, session],
+    [applyLiveSnapshot, checkError, sendSnapshot, session],
   );
 
   const interruptRun = useCallback(async () => {
