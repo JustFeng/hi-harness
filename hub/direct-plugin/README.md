@@ -1,6 +1,24 @@
 # @justfeng/hi-harness-direct-plugin
 
-Install through the Runtime plugin manager and open **Self-Hosted Direct**. The plugin keeps its existing ID `direct-lan-connector`, host identity and trusted devices. It can run alongside Hub.
+Install through the Runtime plugin manager and open **Self-Hosted Direct**. The plugin keeps its existing ID `direct-lan-connector` and listener settings. It can run alongside Hub.
+
+## Upgrade and pair again
+
+Version 0.2.0 requires **Desktop with host-authorized connector management** and **Runtime with the request-scoped `remoteTransport` API**, account-bound device sessions and the restricted device Gateway. Node.js 22 alone is insufficient.
+
+1. Disconnect and disable both legacy connectors on every host before upgrading. The 0.1.x plugins could read local Desktop credentials. Stop any old Runtime processes that still serve them.
+2. Update Desktop and Runtime together. Upgrade each installed connector to 0.2.0 before enabling it. An upgrade on just one side is insufficient. The updated Runtime blocks legacy connector activation.
+3. Sign in to a registered or external account on the Desktop that owns the host. Guests cannot issue invitations. Check the saved settings, reconnect and generate a new QR for **each** device. Legacy transport trust does not create a device grant.
+4. Verify the account and main conversation. Revoke access from the connector or Desktop multi-device settings. Revocation closes live sync and blocks reconnection. After logout or session expiry, scan a fresh invitation.
+
+## 升级与重新配对
+
+0.2.0 要求桌面端支持**使用主机凭证管理连接器**，Runtime 支持**按请求提供 `remoteTransport` 接口**、账号绑定的设备会话和受限设备网关。仅满足 Node.js 22 版本要求还不够。
+
+1. 先在每台主机上断开并禁用两个旧版连接器，停止仍在运行旧插件的 Runtime。0.1.x 插件可读取本机桌面凭证。
+2. 同步升级桌面端和 Runtime，把已安装的连接器都升级到 0.2.0 后再启用。仅升级一端不足以完成迁移。新版 Runtime 会阻止旧连接器启用。
+3. 在拥有主机管理权限的桌面端登录注册账号或外部账号。访客无法签发邀请。核对保留的配置，重新连接，给每台设备分别生成新二维码。旧版传输信任记录不会自动获得授权。
+4. 在客户端核对账号和主会话。可从连接器或桌面端的多设备设置撤销授权，在线同步会断开，设备无法凭旧记录重连。退出登录或会话过期后请重新扫码。
 
 ## 自部署和扫码
 
@@ -38,4 +56,4 @@ Choose **Show hhdirect code** for clients that support the original Direct proto
 
 Rename sets a host-only alias. Clear it to restore the original name. Revoke disconnects the device. Unblock clears the selected IP from the failed-attempt list.
 
-Run `npm ci` and `npm test` here. After building `packages/secure-transport`, run `node sync-vendor.mjs` to refresh the bundled transport.
+In a source checkout, build the workspace with `pnpm typecheck` first. Run `npm ci` and `npm test` here. Use `npm run sync-vendor` to refresh the bundled URI helpers.

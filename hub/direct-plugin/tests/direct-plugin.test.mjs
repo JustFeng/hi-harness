@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { request } from 'node:https';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,14 @@ import {
   parseHubPairingUri,
   generateIdentity,
   pairDevice,
-} from '../vendor/secure-transport/index.js';
+} from '../../../packages/secure-transport/dist/index.js';
+
+const owner = {
+  scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
+  principalId: 'owner',
+};
+
+import { transportFixture } from '../../transport-fixture.mjs';
 
 test('Direct manifest, desktop integrity and installable package', async () => {
   const root = new URL('../', import.meta.url);
@@ -34,7 +41,7 @@ test('Direct manifest, desktop integrity and installable package', async () => {
     'extension.mjs',
     'tls.mjs',
     'x509.mjs',
-    'vendor/secure-transport/index.js',
+    'vendor/transport.js',
     'ui/index.js',
     'ui/style.css',
   ])
@@ -45,7 +52,6 @@ test('Direct migrates saved settings after enablement and applies HTTPS, PEM and
   const root = await mkdtemp(tmpdir() + '/hh-direct-');
   const env = {
     HH_DEV_DATA_ROOT: process.env.HH_DEV_DATA_ROOT,
-    HH_DEV_CONNECTION_FILE: process.env.HH_DEV_CONNECTION_FILE,
   };
   let instance;
   t.after(async () => {
@@ -56,8 +62,7 @@ test('Direct migrates saved settings after enablement and applies HTTPS, PEM and
     await rm(root, { recursive: true, force: true });
   });
   process.env.HH_DEV_DATA_ROOT = root;
-  process.env.HH_DEV_CONNECTION_FILE = root + '/descriptor.json';
-  await writeFile(process.env.HH_DEV_CONNECTION_FILE, '{}');
+  const remoteTransport = transportFixture(root);
 
   const routes = new Map();
   const saved = { bindHost: '127.0.0.1', port: 0, hostName: 'Studio', clientAppUrl: '' };
@@ -65,7 +70,11 @@ test('Direct migrates saved settings after enablement and applies HTTPS, PEM and
   const reads = [];
   const writes = [];
   instance = await directLanExtension.create({
-    http: { register: ({ method, path, handle }) => routes.set(method + ' ' + path, handle) },
+    request: owner,
+    http: {
+      register: ({ method, path, handle }) =>
+        routes.set(method + ' ' + path, (input) => handle({ ...input, remoteTransport })),
+    },
     storage: {
       get(id) {
         reads.push(id);
@@ -198,20 +207,18 @@ test(
       port: 0,
       hostName: 'Studio',
       clientAppUrl: 'https://app.example/',
-      async readRuntimeClient() {
-        return {
-          request(method, path, body, input) {
-            if (path === '/v1/chat/attachments')
-              return { status: 200, headers: {}, bodyBase64: input.bodyBase64 };
-            assert.equal(path, '/v1/tasks');
-            return { body, agent: input.headers['X-Agent-Id'] };
-          },
-          openSync({ agentId, onEvent }) {
-            onEvent({ type: 'ready', agentId });
-            return { close() {} };
-          },
-        };
-      },
+      remoteTransport: transportFixture(stateDir, {
+        request(method, path, body, input) {
+          if (path === '/v1/chat/attachments')
+            return { status: 200, headers: {}, bodyBase64: input.bodyBase64 };
+          assert.equal(path, '/v1/tasks');
+          return { body, agent: input.headers['X-Agent-Id'] };
+        },
+        openSync({ agentId, onEvent }) {
+          onEvent({ type: 'ready', agentId });
+          return { close() {} };
+        },
+      }),
     });
     t.after(async () => {
       await connector.close();
@@ -221,7 +228,7 @@ test(
       directUri,
       directQrDataUrl,
       invite: hubInvite,
-    } = await connector.createDirectPairInvite();
+    } = await connector.createDirectPairInvite(connector.host);
     const invite = parseHubPairingUri(directUri);
     assert.equal(invite.relayUrl, undefined);
     assert.equal(invite.pairCode, hubInvite.pairCode);
@@ -334,20 +341,18 @@ test(
       bindHost: '127.0.0.1',
       port: 0,
       clientAppUrl: 'https://client.example/v4/',
-      async readRuntimeClient() {
-        return {
-          request(method, path, body) {
-            assert.equal(method, 'POST');
-            assert.equal(path, '/v1/chat/messages');
-            return { text: body.text };
-          },
-          openSync({ agentId, onEvent }) {
-            onEvent({ type: 'ready', agentId });
-            onEvent({ type: 'invalidate', cursor: 'private-cursor' });
-            return { close() {} };
-          },
-        };
-      },
+      remoteTransport: transportFixture(stateDir, {
+        request(method, path, body) {
+          assert.equal(method, 'POST');
+          assert.equal(path, '/v1/chat/messages');
+          return { text: body.text };
+        },
+        openSync({ agentId, onEvent }) {
+          onEvent({ type: 'ready', agentId });
+          onEvent({ type: 'invalidate', cursor: 'private-cursor' });
+          return { close() {} };
+        },
+      }),
     });
     t.after(async () => {
       await connector.close();
@@ -355,7 +360,7 @@ test(
     });
     const ca = await readFile(stateDir + '/tls/ca.crt');
     const { invite, hhhubUri, pairUrl, qrDataUrl, directUri } =
-      await connector.createDirectPairInvite();
+      await connector.createDirectPairInvite(connector.host);
     assert.ok(hhhubUri.startsWith('hhhub://v1?d='));
     const data = hhhubUri.split('=')[1];
     const decoded = JSON.parse(Buffer.from(data, 'base64url'));

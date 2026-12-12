@@ -10,7 +10,16 @@ Use **Hub** when the Runtime host can make an outbound connection to a relay but
 | Self-Hosted Direct over HTTPS/WSS | [Self-Hosted Direct](direct-plugin/README.md) | iOS or Web with a compatible `hhhub://` invitation by default, or `hhdirect://` on supported clients |
 | Existing mobile Direct TLS | Built-in multi-device access | [Mobile](../apps/mobile/README.md) with a `hhpair://` invitation |
 
-The connectors can run together. They have separate identities and trusted-device lists. Choose the connector that issued the invitation when revoking access.
+## Upgrade and pair again
+
+Version 0.2.0 requires **Desktop with host-authorized connector management** and **Runtime with the request-scoped `remoteTransport` API**, account-bound device sessions and the restricted device Gateway. Node.js 22 alone is insufficient.
+
+1. Disconnect and disable both legacy connectors on every host before upgrading. The 0.1.x plugins could read local Desktop credentials. Stop any old Runtime processes that still serve them.
+2. Update Desktop and Runtime together. Upgrade each installed connector to 0.2.0 before enabling it. An upgrade on just one side is insufficient. The updated Runtime blocks legacy connector activation.
+3. Sign in to a registered or external account on the Desktop that owns the host. Guests cannot issue invitations. Check the saved settings, reconnect and generate a new QR for **each** device. Legacy transport trust does not create a device grant.
+4. Verify the account and main conversation. Revoke access from the connector or Desktop multi-device settings. Revocation closes live sync and blocks reconnection. After logout or session expiry, scan a fresh invitation.
+
+Both connectors can run together with distinct host keys. Runtime enforces the same account eligibility, grants, sessions and revocation for built-in Hub and both plugins. Only one invitation is valid per account across all transports, including Direct TLS. Switching accounts does not transfer paired devices. Platform labels are for display only. For legacy clients without a platform field, the fixed names `iPhone` and `Android Device` indicate iOS and Android. Other names display as Web.
 
 ## 1. Run a Hub relay
 
@@ -58,8 +67,8 @@ The relay sees routing IDs, timing, traffic volumes and unverified User-Agent hi
 
 In the Runtime plugin manager, install and enable the package for your path.
 
-- **Hub** — Install `@justfeng/hi-harness-hub-plugin@0.1.0`. Open **Hub Relay Connector**, enter the relay's public HTTPS origin and the host token, then choose **Connect to Hub**. Wait for **Connected**. If registration returns HTTP 401, check the host token against the relay's environment.
-- **Self-Hosted Direct** — Install `@justfeng/hi-harness-direct-plugin@0.1.3`. Open **Self-Hosted Direct**, enter the HTTPS origin clients reach (for example `https://direct.example.com`) and choose the local listener address and port (default `7444`). Choose one of the following modes, then select **Start Service**.
+- **Hub** — Install `@justfeng/hi-harness-hub-plugin@0.2.0`. Open **Hub Relay Connector**, enter the relay's public HTTPS origin and the host token, then choose **Connect to Hub**. Wait for **Connected**. If registration returns HTTP 401, check the host token against the relay's environment.
+- **Self-Hosted Direct** — Install `@justfeng/hi-harness-direct-plugin@0.2.0`. Open **Self-Hosted Direct**, enter the HTTPS origin clients reach (for example `https://direct.example.com`) and choose the local listener address and port (default `7444`). Choose one of the following modes, then select **Start Service**.
   - **HTTPS** — Generate a local CA and server certificate, paste a PEM certificate chain and matching private key, or provide file paths on the Runtime host.
   - **HTTP behind a TLS proxy** — For a proxy on the same machine, bind to `127.0.0.1:7444`. Serve HTTPS at the external origin. Follow the [Direct forwarding table](direct-plugin/README.md) to preserve paths, query strings and both WebSocket upgrades.
 
@@ -92,5 +101,5 @@ Publish the **contents** of `dist/`, including `assets/`, on a dedicated trusted
 ## Components for contributors
 
 - [Secure transport](../packages/secure-transport/src/index.ts) implements pairing, authenticated sessions, encrypted requests and sync. [Hub relay](../packages/hub-relay/src/index.ts) exports the workspace relay implementation. The standalone service adds the operator UI and analytics.
-- [Runtime Hub access](../apps/runtime-service/src/bootstrap/hub-access.ts) is an opt-in integration for a single local account. It uses a restricted loopback Gateway. Embedders can supply `HH_HUB_RELAY_URL` and `HH_HUB_RELAY_TOKEN`. The Desktop plugin workflow above configures its own connection.
-- The standalone packages under `hub/` and `apps/web/` have independent lockfiles. Run `npm ci && npm test` inside each service or plugin directory. In `apps/web/`, run `pnpm typecheck && pnpm test` after installation. At the repository root, run `pnpm check` and `pnpm mobile:check`.
+- [Runtime Hub access](../apps/runtime-service/src/bootstrap/hub-access.ts) connects automatically on startup when configured. Choose **Pair via built-in Hub** in multi-device settings. It uses a restricted loopback Gateway. Embedders can supply `HH_HUB_RELAY_URL` and `HH_HUB_RELAY_TOKEN`. The Desktop plugin workflow above configures its own connection.
+- The standalone packages under `hub/` and `apps/web/` have independent lockfiles. Run `pnpm typecheck` at the root, then `npm ci && npm test` inside each service or plugin directory. In `apps/web/`, run `pnpm typecheck && pnpm test` after installation. At the repository root, run `pnpm check` and `pnpm mobile:check`.

@@ -10,7 +10,16 @@
 | 自部署直连，HTTPS/WSS | [自部署直连插件](direct-plugin/README.md) | iOS 或 Web 默认使用 `hhhub://` 兼容邀请，支持 `hhdirect://` 的客户端也可使用直连码 |
 | 原有移动端 Direct TLS | 内置的多设备访问 | [移动端](../apps/mobile/README.md) 使用 `hhpair://` 邀请 |
 
-两个插件可以同时运行，分别管理主机身份和受信任设备。撤销设备授权时，请打开最初发出邀请的插件。
+## 升级与重新配对
+
+0.2.0 要求桌面端支持**使用主机凭证管理连接器**，Runtime 支持**按请求提供 `remoteTransport` 接口**、账号绑定的设备会话和受限设备网关。仅满足 Node.js 22 版本要求还不够。
+
+1. 先在每台主机上断开并禁用两个旧版连接器，停止仍在运行旧插件的 Runtime。0.1.x 插件可读取本机桌面凭证。
+2. 同步升级桌面端和 Runtime，把已安装的连接器都升级到 0.2.0 后再启用。仅升级一端不足以完成迁移。新版 Runtime 会阻止旧连接器启用。
+3. 在拥有主机管理权限的桌面端登录注册账号或外部账号。访客无法签发邀请。核对保留的配置，重新连接，给每台设备分别生成新二维码。旧版传输信任记录不会自动获得授权。
+4. 在客户端核对账号和主会话。可从连接器或桌面端的多设备设置撤销授权，在线同步会断开，设备无法凭旧记录重连。退出登录或会话过期后请重新扫码。
+
+两个连接器可同时运行，使用不同主机密钥。内置 Hub 和两款插件共用 Runtime 的配对资格、设备授权、会话及撤销规则。同一账号一次只有一个有效配对码，包括原有 Direct TLS。切换账号不会改变已配对设备的归属。平台仅供显示。旧客户端未上报平台时，`iPhone` 和 `Android Device` 分别显示为 iOS 和 Android，其他名称按旧 Web 客户端显示。
 
 ## 1. 启动 Hub 中继服务
 
@@ -58,8 +67,8 @@ npx -y @justfeng/hi-harness-hub-service@0.1.1 \
 
 在 Runtime 插件管理器中安装并启用对应的包。
 
-- **公网 Hub** — 安装 `@justfeng/hi-harness-hub-plugin@0.1.0`。打开「公网 Hub 接入」，填写中继的公网 HTTPS 地址和主机令牌，点击「连接 Hub」，等待状态变为「已连接」。注册返回 HTTP 401 时，核对主机令牌是否与中继的环境变量一致。
-- **自部署直连** — 安装 `@justfeng/hi-harness-direct-plugin@0.1.3`。打开「自部署直连」，填写客户端实际访问的 HTTPS 地址（例如 `https://direct.example.com`，不带路径），另行选择监听地址和端口（默认 `7444`）。选择以下一种模式后点击「启动服务」。
+- **公网 Hub** — 安装 `@justfeng/hi-harness-hub-plugin@0.2.0`。打开「公网 Hub 接入」，填写中继的公网 HTTPS 地址和主机令牌，点击「连接 Hub」，等待状态变为「已连接」。注册返回 HTTP 401 时，核对主机令牌是否与中继的环境变量一致。
+- **自部署直连** — 安装 `@justfeng/hi-harness-direct-plugin@0.2.0`。打开「自部署直连」，填写客户端实际访问的 HTTPS 地址（例如 `https://direct.example.com`，不带路径），另行选择监听地址和端口（默认 `7444`）。选择以下一种模式后点击「启动服务」。
   - **HTTPS 直出** — 可生成本地 CA 和服务器证书，粘贴 PEM 证书链和匹配的私钥，或填写 Runtime 所在主机上的文件路径。
   - **HTTP 反代** — 同机反向代理可让插件监听 `127.0.0.1:7444`，由代理对外提供 HTTPS。按照[直连插件转发表](direct-plugin/README.md)保留路径和查询参数，并为两条 WebSocket 路径启用升级。
 
@@ -92,5 +101,5 @@ pnpm build
 ## 开发组件
 
 - [安全传输包](../packages/secure-transport/src/index.ts)负责配对、会话认证、请求加密和同步。[Hub 中继包](../packages/hub-relay/src/index.ts)导出工作区中的中继实现。独立服务还提供管理页面和用量统计。
-- [Runtime Hub 接入模块](../apps/runtime-service/src/bootstrap/hub-access.ts)按需启用，面向单一本地账号，使用仅监听回环地址且限制路由的 Gateway。嵌入 Runtime 时可配置 `HH_HUB_RELAY_URL` 和 `HH_HUB_RELAY_TOKEN`。上文的桌面端插件独立配置连接。
-- `hub/` 内的服务、两个插件以及 `apps/web/` 各有独立锁文件。分别在服务和插件目录执行 `npm ci && npm test`。在 `apps/web/` 安装依赖后执行 `pnpm typecheck && pnpm test`。在仓库根目录执行 `pnpm check` 和 `pnpm mobile:check`。
+- [Runtime Hub 接入模块](../apps/runtime-service/src/bootstrap/hub-access.ts)按需启用，使用受限回环 Gateway。启动时自动连接，可在多设备设置中选择「通过内置 Hub 配对」。嵌入 Runtime 时可配置 `HH_HUB_RELAY_URL` 和 `HH_HUB_RELAY_TOKEN`。上文的桌面端插件独立配置连接。
+- `hub/` 内的服务、两个插件以及 `apps/web/` 各有独立锁文件。先在根目录执行 `pnpm typecheck`，再分别在服务和插件目录执行 `npm ci && npm test`。在 `apps/web/` 安装依赖后执行 `pnpm typecheck && pnpm test`。在仓库根目录执行 `pnpm check` 和 `pnpm mobile:check`。

@@ -2,16 +2,10 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { isIP, isIPv6 } from 'node:net';
 import { hostname } from 'node:os';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
-import {
-  cleanLabel,
-  createSecureHost,
-  formatDirectPairingUri,
-  formatHubPairingUri,
-} from './vendor/secure-transport/index.js';
+import { cleanLabel, formatDirectPairingUri, formatHubPairingUri } from './vendor/transport.js';
 import {
   detectLanHost,
   detectLanOrigins,
@@ -20,8 +14,7 @@ import {
   readSavedTls,
   saveImportedTls,
 } from './tls.mjs';
-import { hostStorage, resolveRuntimeOptions } from './configuration.mjs';
-import { createLoopbackRuntimeClient } from './routes.mjs';
+import { resolveRuntimeOptions } from './configuration.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', '::1', 'localhost']);
 
@@ -183,7 +176,7 @@ async function resolveTlsMaterial(tlsDir, settings, expectedHostname, providedTl
 
 export async function startDirectLanServer({
   stateDir,
-  readRuntimeClient,
+  remoteTransport,
   tlsMaterial: providedTls,
   ...rawSettings
 }) {
@@ -197,29 +190,8 @@ export async function startDirectLanServer({
       ? await resolveTlsMaterial(tlsDir, settings, expectedHostname, providedTls)
       : null;
 
-  const secureHost = await createSecureHost({
-    storage: stateDir ? hostStorage(stateDir) : undefined,
-    async dispatchRpc(input) {
-      const runtime = await readRuntimeClient();
-      return runtime.request(input.method, input.path, input.body, input);
-    },
-    openUpstreamSync({ cursor, agentId, onEvent, onClose }) {
-      let inner = null;
-      let stopped = false;
-      void readRuntimeClient()
-        .then((runtime) => {
-          if (stopped) return;
-          inner = runtime.openSync({ cursor, agentId, onEvent, onClose });
-        })
-        .catch(() => onClose?.());
-      return {
-        close() {
-          stopped = true;
-          inner?.close();
-        },
-      };
-    },
-  });
+  if (!remoteTransport) throw new Error('Update Runtime to use secure remote access');
+  const secureHost = await remoteTransport.open();
 
   const maxPayload = 40 * 1024 * 1024;
   const handler = async (req, res) => {
@@ -303,6 +275,9 @@ export async function startDirectLanServer({
       server.off('error', reject);
       resolve();
     });
+  }).catch((error) => {
+    secureHost.closeAll();
+    throw error;
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload });
@@ -371,9 +346,9 @@ export async function startDirectLanServer({
     spkiFingerprintSha256: tls?.spkiFingerprintSha256 ?? null,
     tlsFingerprintSha256: tlsFingerprintSha256 ?? null,
     certInfo: tls?.info ?? null,
-    async createDirectPairInvite() {
+    async createDirectPairInvite(management) {
       // Both encodings share one single-use code. A second createPairInvite would revoke the first.
-      const invite = secureHost.createPairInvite({ relayUrl: directUrl, hostName });
+      const invite = await management.createPairInvite({ relayUrl: directUrl, hostName });
       const hhhubUri = formatHubPairingUri(invite);
       const { relayUrl, ...shared } = invite;
       const directUri = formatDirectPairingUri({
@@ -420,7 +395,7 @@ export const directLanExtension = {
       },
     },
     kind: 'extension',
-    version: '0.1.3',
+    version: '0.2.0',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],
@@ -459,11 +434,6 @@ export const directLanExtension = {
         ).revision;
       }
       settings = next;
-    }
-
-    async function readRuntimeClient() {
-      const raw = JSON.parse(await readFile(options.connectionFile, 'utf8'));
-      return createLoopbackRuntimeClient(raw);
     }
 
     async function inspectCurrentCert() {
@@ -506,7 +476,7 @@ export const directLanExtension = {
       };
     }
 
-    async function applySettings(next, connect = Boolean(active)) {
+    async function applySettings(next, remoteTransport, connect = Boolean(active)) {
       if (!connect) {
         if (next.mode === 'https' && next.tlsSource !== 'local')
           await resolveTlsMaterial(tlsDir, next, resolveExpectedHostname(next));
@@ -518,7 +488,7 @@ export const directLanExtension = {
         startDirectLanServer({
           ...config,
           stateDir: options.stateDir,
-          readRuntimeClient,
+          remoteTransport,
           tlsMaterial,
         });
       const material = await resolveTlsMaterial(tlsDir, next, resolveExpectedHostname(next));
@@ -562,7 +532,7 @@ export const directLanExtension = {
         starting = true;
         try {
           const next = normalizeSettings({ ...settings, ...(req.body ?? {}) });
-          await applySettings(next);
+          await applySettings(next, req.remoteTransport);
           return ok({ status: await statusPayload() });
         } catch (error) {
           return fail(error?.code ?? 'configure_failed', error.message);
@@ -588,7 +558,7 @@ export const directLanExtension = {
           });
           const targetHost = resolveExpectedHostname(next);
           const generated = await ensureLocalTls(tlsDir, targetHost, { forceRegenerate: true });
-          await applySettings(next);
+          await applySettings(next, req.remoteTransport);
           return ok({ certInfo: generated.info, status: await statusPayload() });
         } catch (error) {
           return fail(error?.code ?? 'tls_generate_failed', error.message);
@@ -619,7 +589,7 @@ export const directLanExtension = {
           });
           const expectedHost = resolveExpectedHostname(next);
           const info = await saveImportedTls(tlsDir, certPem, keyPem, expectedHost);
-          await applySettings(next);
+          await applySettings(next, req.remoteTransport);
           return ok({ certInfo: info, status: await statusPayload() });
         } catch (error) {
           return fail(error?.code ?? 'invalid_tls', error.message);
@@ -633,12 +603,14 @@ export const directLanExtension = {
       method: 'POST',
       path: '/connect',
       async handle(req) {
+        if (!req.remoteTransport)
+          return fail('runtime_upgrade_required', 'Update Desktop and Runtime before connecting.');
         await ensureLoaded();
         if (active || starting) return fail('already_running', 'Already running.');
         starting = true;
         try {
           const next = normalizeSettings({ ...settings, ...(req.body ?? {}) });
-          await applySettings(next, true);
+          await applySettings(next, req.remoteTransport, true);
           return ok({ status: await statusPayload() });
         } catch (error) {
           return fail(error?.code ?? 'start_failed', error.message);
@@ -664,10 +636,10 @@ export const directLanExtension = {
     api.http.register({
       method: 'POST',
       path: '/pair-invite',
-      async handle() {
+      async handle(req) {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Start Self-Hosted Direct first.');
-        const result = await active.createDirectPairInvite();
+        const result = await active.createDirectPairInvite(req.remoteTransport);
         return ok({ ...result, status: await statusPayload() });
       },
     });
@@ -675,10 +647,10 @@ export const directLanExtension = {
     api.http.register({
       method: 'POST',
       path: '/pair-clear',
-      async handle() {
+      async handle(req) {
         await ensureLoaded();
         if (!active) return ok({ cleared: 0, status: await statusPayload() });
-        const cleared = active.host.clearPairInvites();
+        const cleared = await req.remoteTransport.clearPairInvites();
         return ok({ cleared, status: await statusPayload() });
       },
     });
@@ -686,11 +658,11 @@ export const directLanExtension = {
     api.http.register({
       method: 'POST',
       path: '/rename-device',
-      async handle({ body }) {
+      async handle({ body, remoteTransport }) {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         if (typeof body?.alias !== 'string') return fail('invalid_alias', 'Invalid alias.');
-        const device = await active.host.renameDevice(body.deviceId, body.alias);
+        const device = await remoteTransport.renameDevice(body.deviceId, body.alias);
         return device
           ? ok({ device, status: await statusPayload() })
           : fail('not_found', 'Device not found.');
@@ -705,7 +677,7 @@ export const directLanExtension = {
         if (!active) return fail('not_connected', 'Not connected.');
         const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
         return ok({
-          revoked: await active.host.revokeDevice(deviceId),
+          revoked: await req.remoteTransport.revokeDevice(deviceId),
           status: await statusPayload(),
         });
       },
@@ -718,7 +690,10 @@ export const directLanExtension = {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
-        return ok({ unblocked: active.host.unblockIp(ip), status: await statusPayload() });
+        return ok({
+          unblocked: await req.remoteTransport.unblockIp(ip),
+          status: await statusPayload(),
+        });
       },
     });
 

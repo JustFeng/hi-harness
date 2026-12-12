@@ -3,14 +3,8 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import QRCode from 'qrcode';
 import WebSocket from 'ws';
-import {
-  connectHostToHub,
-  createSecureHost,
-  relayOrigin,
-  formatHubPairingUri,
-} from './vendor/secure-transport/index.js';
-import { hostStorage, resolveRuntimeOptions } from './configuration.mjs';
-import { createLoopbackRuntimeClient } from './routes.mjs';
+import { connectHostToHub, relayOrigin, formatHubPairingUri } from './vendor/transport.js';
+import { resolveRuntimeOptions } from './configuration.mjs';
 
 function ok(data) {
   return { status: 200, body: { ok: true, ...data } };
@@ -65,13 +59,12 @@ function normalizeSettings(raw) {
  * - Client authentication uses the Runtime Service's own one-time pairCode + Ed25519 device identity inside the QR.
  */
 export async function startHubConnector({
-  stateDir,
   relayUrl,
   hostToken,
   relayAuthToken, // Legacy alias for hostToken
   clientAppUrl,
   hostName,
-  readRuntimeClient,
+  remoteTransport,
 }) {
   relayUrl = normalizeRelayUrl(relayUrl);
   clientAppUrl = normalizeClientAppUrl(clientAppUrl);
@@ -80,29 +73,8 @@ export async function startHubConnector({
     typeof hostName === 'string' && hostName.trim() ? hostName.trim() : defaultHostName()
   ).slice(0, 64);
 
-  const secureHost = await createSecureHost({
-    storage: stateDir ? hostStorage(stateDir) : undefined,
-    async dispatchRpc(input) {
-      const runtime = await readRuntimeClient();
-      return runtime.request(input.method, input.path, input.body, input);
-    },
-    openUpstreamSync({ cursor, agentId, onEvent, onClose }) {
-      let inner = null;
-      let stopped = false;
-      void readRuntimeClient()
-        .then((runtime) => {
-          if (stopped) return;
-          inner = runtime.openSync({ cursor, agentId, onEvent, onClose });
-        })
-        .catch(() => onClose?.());
-      return {
-        close() {
-          stopped = true;
-          inner?.close();
-        },
-      };
-    },
-  });
+  if (!remoteTransport) throw new Error('Update Runtime to use secure remote access');
+  const secureHost = await remoteTransport.open();
 
   let hubState = 'connecting';
   let lastError = null;
@@ -146,10 +118,10 @@ export async function startHubConnector({
     },
   });
 
-  async function createHubPairInvite() {
+  async function createHubPairInvite(management) {
     // Runtime Service issues a one-time pairCode; hostToken is NEVER embedded in QR invites.
     // hostName is placed ONLY in the client QR invite and is NEVER sent to the Hub.
-    const invite = secureHost.createPairInvite({ relayUrl, hostName: effectiveHostName });
+    const invite = await management.createPairInvite({ relayUrl, hostName: effectiveHostName });
     const hhhubUri = formatHubPairingUri(invite, { allowInsecureLoopbackHttp: true });
     const pairUrl = clientAppUrl
       ? clientAppUrl + '#/pair?d=' + hhhubUri.slice('hhhub://v1?d='.length)
@@ -197,7 +169,7 @@ export const hubConnectorExtension = {
       },
     },
     kind: 'extension',
-    version: '0.1.0',
+    version: '0.2.0',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],
@@ -253,11 +225,6 @@ export const hubConnectorExtension = {
       settings = next;
     }
 
-    async function readRuntimeClient() {
-      const raw = JSON.parse(await readFile(options.connectionFile, 'utf8'));
-      return createLoopbackRuntimeClient(raw);
-    }
-
     function statusPayload() {
       return {
         connected: Boolean(active),
@@ -292,6 +259,8 @@ export const hubConnectorExtension = {
       method: 'POST',
       path: '/connect',
       async handle(req) {
+        if (!req.remoteTransport)
+          return fail('runtime_upgrade_required', 'Update Desktop and Runtime before connecting.');
         await ensureLoaded();
         let relayUrl = '';
         try {
@@ -331,12 +300,11 @@ export const hubConnectorExtension = {
 
         active?.close();
         active = await startHubConnector({
-          stateDir: options.stateDir,
           relayUrl,
           hostToken: hostToken || undefined,
           clientAppUrl: clientAppUrl || undefined,
           hostName,
-          readRuntimeClient,
+          remoteTransport: req.remoteTransport,
         });
         return ok({ status: statusPayload() });
       },
@@ -356,10 +324,10 @@ export const hubConnectorExtension = {
     api.http.register({
       method: 'POST',
       path: '/pair-invite',
-      async handle() {
+      async handle(req) {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Connect to a Hub Relay first.');
-        const result = await active.createHubPairInvite();
+        const result = await active.createHubPairInvite(req.remoteTransport);
         return ok({ ...result, status: statusPayload() });
       },
     });
@@ -367,10 +335,10 @@ export const hubConnectorExtension = {
     api.http.register({
       method: 'POST',
       path: '/pair-clear',
-      async handle() {
+      async handle(req) {
         await ensureLoaded();
         if (!active) return ok({ cleared: 0, status: statusPayload() });
-        const cleared = active.host.clearPairInvites();
+        const cleared = await req.remoteTransport.clearPairInvites();
         return ok({ cleared, status: statusPayload() });
       },
     });
@@ -378,10 +346,10 @@ export const hubConnectorExtension = {
     api.http.register({
       method: 'POST',
       path: '/rename-device',
-      async handle({ body }) {
+      async handle({ body, remoteTransport }) {
         if (!active) return fail('not_connected', 'Not connected.');
         if (typeof body?.alias !== 'string') return fail('invalid_alias', 'Invalid alias.');
-        const device = await active.host.renameDevice(body.deviceId, body.alias);
+        const device = await remoteTransport.renameDevice(body.deviceId, body.alias);
         return device
           ? ok({ device, status: statusPayload() })
           : fail('not_found', 'Device not found.');
@@ -395,7 +363,10 @@ export const hubConnectorExtension = {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId : '';
-        return ok({ revoked: await active.host.revokeDevice(deviceId), status: statusPayload() });
+        return ok({
+          revoked: await req.remoteTransport.revokeDevice(deviceId),
+          status: statusPayload(),
+        });
       },
     });
 
@@ -406,7 +377,7 @@ export const hubConnectorExtension = {
         await ensureLoaded();
         if (!active) return fail('not_connected', 'Not connected.');
         const ip = typeof req.body?.ip === 'string' ? req.body.ip : '';
-        return ok({ unblocked: active.host.unblockIp(ip), status: statusPayload() });
+        return ok({ unblocked: await req.remoteTransport.unblockIp(ip), status: statusPayload() });
       },
     });
 
