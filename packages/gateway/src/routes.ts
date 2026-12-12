@@ -331,7 +331,7 @@ export function createApplicationHandler(
         return;
       if (
         await routeRuntime(services, context, url, request, response, body, {
-          directAccess: options?.directAccess === true,
+          directAccess: Boolean(options?.directAccess || request.deviceSession),
         })
       )
         return;

@@ -18,7 +18,6 @@ import {
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
-  type ChatSnapshot,
   type JsonValue,
   type RequestContext,
   type Task,
@@ -26,27 +25,23 @@ import {
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
+import { redactDevicePayload } from './device-redaction.js';
 
-function redactDirectAccessValue(value: unknown): unknown {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const candidate = value as Partial<ChatSnapshot>;
-  if (typeof candidate.conversationId !== 'string' || !Array.isArray(candidate.messages)) {
-    return value;
+export function extractDeviceMessageAttachments(
+  message: Record<string, unknown>,
+): Record<string, unknown> {
+  const text = message['text'];
+  if (typeof text !== 'string' || !text.includes('/.hh-attachments/')) {
+    return message;
   }
-  const { fileRoots: _redactedFileRoots, ...rest } = candidate;
-  const messages = candidate.messages.map((message) => {
-    if (typeof message.text !== 'string' || !message.text.includes('/.hh-attachments/')) {
-      return message;
-    }
-    const extracted = extractAttachmentViews(message.text);
-    const attachments = message.attachments?.length ? message.attachments : extracted.attachments;
-    return {
-      ...message,
-      text: extracted.text,
-      ...(attachments.length ? { attachments } : {}),
-    };
-  });
-  return { ...rest, messages };
+  const extracted = extractAttachmentViews(text);
+  const existing = Array.isArray(message['attachments']) ? message['attachments'] : undefined;
+  const attachments = existing?.length ? existing : extracted.attachments;
+  return {
+    ...message,
+    text: extracted.text,
+    ...(attachments.length ? { attachments } : {}),
+  };
 }
 
 async function readBinaryBody(request: IncomingMessage, maxBytes: number): Promise<Uint8Array> {
@@ -75,7 +70,6 @@ function attachmentDispositionHeader(filename: string): string {
   );
   return `attachment; filename="${asciiFallback || 'attachment'}"; filename*=UTF-8''${encoded}`;
 }
-
 export async function routeRuntime(
   services: GatewayServices,
   context: RequestContext,
@@ -86,9 +80,19 @@ export async function routeRuntime(
   options?: { directAccess?: boolean },
 ): Promise<boolean> {
   const directAccess = options?.directAccess === true;
+  const workspaceRoot =
+    directAccess && services.workspaceRoot
+      ? await services.workspaceRoot(context).catch(() => undefined)
+      : undefined;
+  const redactionOptions = {
+    ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
+    transformMessage: extractDeviceMessageAttachments,
+  };
+  const sanitize = <T>(value: T): T =>
+    directAccess ? redactDevicePayload(value, redactionOptions) : value;
   const send = (value: unknown, status = 200) => {
     response.writeHead(status);
-    response.end(JSON.stringify(directAccess ? redactDirectAccessValue(value) : value));
+    response.end(JSON.stringify(sanitize(value)));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   const input = async () => {
@@ -1340,17 +1344,13 @@ export async function routeRuntime(
         : await conversations.get(context, id, limit);
     response.writeHead(value ? 200 : 404);
     const result = value && events === '0' ? { ...value, events: [] } : value;
-    response.end(
-      JSON.stringify(
-        result ? (directAccess ? redactDirectAccessValue(result) : result) : { error: 'not_found' },
-      ),
-    );
+    response.end(JSON.stringify(result ? sanitize(result) : { error: 'not_found' }));
     return true;
   }
   if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {
     const value = await conversations.run(context, id, parts[4]!);
     response.writeHead(value ? 200 : 404);
-    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    response.end(JSON.stringify(value ? sanitize(value) : { error: 'not_found' }));
     return true;
   }
   if (parts.length !== 4 || request.method !== 'POST') return false;

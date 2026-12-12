@@ -326,26 +326,32 @@ export async function startGateway(
       next();
     };
     const authHeader = request.headers.authorization;
+    if (isDirectAccess) {
+      request.deviceSession = true;
+      continueRequest();
+      return;
+    }
     if (
-      !isDirectAccess &&
       pathname.startsWith('/v1/') &&
       dependencies?.sessionDevice &&
       typeof authHeader === 'string' &&
-      authHeader.startsWith('Bearer ') &&
-      !isDirectAccessRouteAllowed(request.method ?? '', pathname)
+      authHeader.startsWith('Bearer ')
     ) {
       const check = dependencies
         .sessionDevice(authHeader.slice(7))
         .then((device) => {
           if (device) {
-            request.httpErrorCode = 'forbidden';
-            respond(response, 403, {
-              error: publicError(
-                new ApplicationError('forbidden', 'Device sessions cannot access this route'),
-                request.requestId,
-              ),
-            });
-            return;
+            request.deviceSession = true;
+            if (!isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
+              request.httpErrorCode = 'forbidden';
+              respond(response, 403, {
+                error: publicError(
+                  new ApplicationError('forbidden', 'Device sessions cannot access this route'),
+                  request.requestId,
+                ),
+              });
+              return;
+            }
           }
           continueRequest();
         })

@@ -58,6 +58,8 @@ import {
   type GatewayContext,
   type GatewayRequest,
 } from './nest-context.js';
+import { redactDevicePayload } from './device-redaction.js';
+import { extractDeviceMessageAttachments } from './runtime-routes.js';
 
 const log = createLogger('gateway', { prefix: 'http' });
 /** Finish/close listeners include denied, OPTIONS and unmatched requests; exactly one RT log. */
@@ -383,8 +385,18 @@ export class ConversationController {
       throw new ApplicationError('invalid_request', 'Invalid reply style setting');
     return this.deps.agents.changeReplyStyle(request.context, result.data);
   }
-  @Get('conversations/main') main(@Req() request: GatewayRequest) {
-    return this.deps.conversations.main(request.context);
+  private async redactIfDevice<T>(request: GatewayRequest, value: T): Promise<T> {
+    if (!request.deviceSession) return value;
+    const def = this.deps.agents
+      ? await this.deps.agents.getDefinition(request.context).catch(() => undefined)
+      : undefined;
+    return redactDevicePayload(value, {
+      ...(def?.workspace ? { workspaceRoots: [def.workspace] } : {}),
+      transformMessage: extractDeviceMessageAttachments,
+    });
+  }
+  @Get('conversations/main') async main(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(request, await this.deps.conversations.main(request.context));
   }
   @Post('agents/:agentId/name')
   @HttpCode(200)
@@ -404,40 +416,52 @@ export class ConversationController {
       title: string(input, 'title'),
     });
   }
-  @Get('conversations/:id') get(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.get(request.context, id);
+  @Get('conversations/:id') async get(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(request, await this.deps.conversations.get(request.context, id));
   }
   @Post('conversations/:id/artifacts')
   @HttpCode(200)
   async saveArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
     // Conversations validates the complete untrusted payload before opening its transaction.
-    return this.deps.conversations.saveArtifacts(
-      request.context,
-      id,
-      (await body(request)) as unknown as SaveConversationArtifactsInput,
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.saveArtifacts(
+        request.context,
+        id,
+        (await body(request)) as unknown as SaveConversationArtifactsInput,
+      ),
     );
   }
   @Get('conversations/:id/artifacts')
-  listArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.listArtifacts(request.context, id);
+  async listArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.listArtifacts(request.context, id),
+    );
   }
   @Get('conversations/:id/artifacts/:artifactId/preview')
-  previewArtifact(
+  async previewArtifact(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
     @Param('artifactId') artifactId: string,
   ) {
-    return this.deps.conversations.previewArtifact(request.context, id, artifactId);
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.previewArtifact(request.context, id, artifactId),
+    );
   }
-  @Get('conversations/:id/messages') history(
+  @Get('conversations/:id/messages') async history(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
   ) {
     const query = new URL(request.url!, 'http://localhost').searchParams;
-    return this.deps.conversations.history(request.context, id, {
-      afterSeq: Number(query.get('afterSeq') ?? '0'),
-      limit: Number(query.get('limit') ?? '100'),
-    });
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.history(request.context, id, {
+        afterSeq: Number(query.get('afterSeq') ?? '0'),
+        limit: Number(query.get('limit') ?? '100'),
+      }),
+    );
   }
   @Post('conversations/:id/messages')
   @HttpCode(202)
@@ -468,8 +492,8 @@ export class ConversationController {
   ) {
     return this.deps.conversations.reconcileTurn(request.context, id, turnId);
   }
-  @Get('runs/:id') run(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.getRun(request.context, id);
+  @Get('runs/:id') async run(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(request, await this.deps.conversations.getRun(request.context, id));
   }
   @Post('runs/:id/cancel')
   @HttpCode(202)
@@ -531,13 +555,16 @@ export class ConversationController {
     if (!input.success) throw new ApplicationError('invalid_request', 'Invalid output receipt');
     return this.outputs().receipt(request.context, id, input.data.deliveryId, input.data.state);
   }
-  @Get('sync/snapshot') snapshot(@Req() request: GatewayRequest) {
-    return this.deps.conversations.snapshot(request.context);
+  @Get('sync/snapshot') async snapshot(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(request, await this.deps.conversations.snapshot(request.context));
   }
-  @Get('sync/changes') changes(@Req() request: GatewayRequest) {
-    return this.deps.conversations.changes(
-      request.context,
-      new URL(request.url!, 'http://localhost').searchParams.get('cursor') ?? '',
+  @Get('sync/changes') async changes(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.changes(
+        request.context,
+        new URL(request.url!, 'http://localhost').searchParams.get('cursor') ?? '',
+      ),
     );
   }
   @Post('debug/external-message') async external(@Req() request: GatewayRequest) {
