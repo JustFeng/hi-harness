@@ -1,0 +1,71 @@
+{
+  "name": "@justfeng/hi-harness-hub-plugin",
+  "version": "0.1.0",
+  "description": "Outbound E2EE Hub connector and pairing UI for hi harness",
+  "license": "Apache-2.0",
+  "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "exports": {
+    ".": "./extension.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "configuration.mjs",
+    "extension.mjs",
+    "routes.mjs",
+    "vendor/",
+    "ui/index.js",
+    "ui/style.css"
+  ],
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "ws": "8.22.0"
+  },
+  "hhPlugin": {
+    "kind": "extension",
+    "entry": "extension.mjs",
+    "export": "hubConnectorExtension",
+    "exclusive": true,
+    "ui": {
+      "contractVersion": 1,
+      "defaultLocale": "zh-CN",
+      "entries": {
+        "desktop": "index.js"
+      },
+      "contributions": [
+        {
+          "id": "configure",
+          "label": "公网 Hub 接入",
+          "labels": {
+            "en": "Hub Relay Connector"
+          },
+          "kind": "page",
+          "target": "app.navigation",
+          "mode": "append",
+          "icon": "link"
+        }
+      ],
+      "files": [
+        {
+          "path": "index.js",
+          "sha256": "b5805cca1279a42c995a4cc09905f6c6a47c5e0b94b708a5bdbb69dd2c898c66"
+        },
+        {
+          "path": "style.css",
+          "sha256": "cf9fbe33c9be1e74e6a662f423bef19c72e0037bf2aeb3f5092f71917de649dd"
+        }
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "sync-vendor": "node sync-vendor.mjs"
+  }
+}

@@ -25,6 +25,7 @@ import {
   InitialAvatar,
   ListRow,
   SectionHeader,
+  StatusLabel,
 } from '../../ui';
 
 type SettingsView = 'root' | 'general' | 'account' | 'about' | 'output-rules';
@@ -202,11 +203,15 @@ export function SettingsScreen({
               <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
                 {t('settings.trust')}
               </Text>
-              <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
-                {session?.profile.trustMode === 'pin'
-                  ? t('connect.pasteTrustPin')
-                  : t('connect.pasteTrustCa')}
-              </Text>
+              {session?.profile.transportKind === 'hub' ? (
+                <StatusLabel tone="success" icon="shield-check" label={t('connect.hubE2ee')} />
+              ) : (
+                <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
+                  {session?.profile.trustMode === 'pin'
+                    ? t('connect.pasteTrustPin')
+                    : t('connect.pasteTrustCa')}
+                </Text>
+              )}
             </View>
           </View>
 

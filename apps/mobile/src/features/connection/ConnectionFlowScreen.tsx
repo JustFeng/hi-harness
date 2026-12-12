@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,6 +13,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
+import { detectQrFromImageUri } from '../../transport/hub-crypto';
+import {
+  isHubPairingUri,
+  parseHubPairingUri,
+  type HubPairingInvite,
+} from '@hi-harness/secure-transport/client';
 import { parsePairingUri, type ParsedPairingTicket } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
@@ -25,6 +33,7 @@ import {
   ListRow,
   MobileIcon,
   SectionHeader,
+  StatusLabel,
   TextField,
 } from '../../ui';
 import type { SavedRuntimeProfile } from '../../storage/profiles';
@@ -59,13 +68,15 @@ export function ConnectionFlowScreen({
   } = useConnection();
 
   const [step, setStep] = useState<ConnectStep>(
-    initialMode ?? (reloginProfile ? 'manual' : 'welcome'),
+    initialMode ??
+      (reloginProfile && reloginProfile.transportKind !== 'hub' ? 'manual' : 'welcome'),
   );
   const [pasteSheetOpen, setPasteSheetOpen] = useState(false);
   const [pasteValue, setPasteValue] = useState('');
   const [reconnectSheetOpen, setReconnectSheetOpen] = useState(false);
 
-  const targetRelogin = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
+  const candidate = reloginProfile ?? (phase === 'expired' ? activeProfile : null);
+  const targetRelogin = candidate?.transportKind === 'hub' ? null : candidate;
   const [runtimeUrl, setRuntimeUrl] = useState(targetRelogin?.endpoint ?? '');
   const [account, setAccount] = useState(targetRelogin?.accountEmail ?? '');
   const [password, setPassword] = useState('');
@@ -82,13 +93,23 @@ export function ConnectionFlowScreen({
     }
   }, [targetRelogin]);
 
-  const parsedPaste = useMemo<{ ticket?: ParsedPairingTicket; error?: string }>(() => {
+  const parsedPaste = useMemo<{
+    ticket?: ParsedPairingTicket | HubPairingInvite;
+    error?: string;
+  }>(() => {
     const trimmed = pasteValue.trim();
     if (!trimmed) return {};
     try {
-      return { ticket: parsePairingUri(trimmed) };
+      return {
+        ticket: isHubPairingUri(trimmed) ? parseHubPairingUri(trimmed) : parsePairingUri(trimmed),
+      };
     } catch (error) {
-      return { error: error instanceof Error ? error.message : t('connect.pasteInvalid') };
+      return {
+        error:
+          isHubPairingUri(trimmed) || !(error instanceof Error)
+            ? t('connect.pasteInvalid')
+            : error.message,
+      };
     }
   }, [pasteValue, t]);
 
@@ -121,17 +142,52 @@ export function ConnectionFlowScreen({
     if (!trimmed || !parsedPaste.ticket) return;
     setPasteSheetOpen(false);
     setPasteValue('');
-    await pairWithUri(trimmed);
+    if ((await pairWithUri(trimmed)) && isHubPairingUri(trimmed)) onCancelAdding?.();
+  };
+
+  const pairScannedCode = async (data: string) => {
+    const uri = data.trim();
+    if (!uri.startsWith('hhpair://') && !isHubPairingUri(uri)) return false;
+    setStep('welcome');
+    if ((await pairWithUri(uri)) && isHubPairingUri(uri)) onCancelAdding?.();
+    return true;
   };
 
   const handleBarcodeScanned = ({ data }: { data: string }) => {
     if (scanLockedRef.current) return;
-    if (!data.trim().startsWith('hhpair://')) return;
     scanLockedRef.current = true;
-    setStep('welcome');
-    void pairWithUri(data.trim()).finally(() => {
+    void pairScannedCode(data).finally(() => {
       scanLockedRef.current = false;
     });
+  };
+
+  const scanFromPhoto = async () => {
+    if (scanLockedRef.current) return;
+    scanLockedRef.current = true;
+    try {
+      const photo = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 1,
+      });
+      if (photo.canceled) return;
+      const uri = photo.assets[0]?.uri;
+      const data = uri && (await detectQrFromImageUri(uri));
+      if (!data || !(await pairScannedCode(data))) Alert.alert(t('connect.noPairingQr'));
+    } catch {
+      Alert.alert(t('connect.photoError'));
+    } finally {
+      scanLockedRef.current = false;
+    }
+  };
+
+  const pasteFromClipboard = async () => {
+    try {
+      const value = (await Clipboard.getStringAsync()).trim();
+      if (value) setPasteValue(value);
+      else Alert.alert(t('connect.clipboardEmpty'));
+    } catch {
+      Alert.alert(t('connect.clipboardError'));
+    }
   };
 
   // Screen 109 · Connecting
@@ -233,20 +289,22 @@ export function ConnectionFlowScreen({
               setPasteSheetOpen(true);
             }}
           />
-          <ListRow
-            title={t('connect.reloginTitle')}
-            subtitle={activeProfile?.endpoint}
-            icon="server"
-            showChevron
-            onPress={() => {
-              setReconnectSheetOpen(false);
-              if (activeProfile) {
-                setRuntimeUrl(activeProfile.endpoint);
-                setAccount(activeProfile.accountEmail);
-              }
-              setStep('manual');
-            }}
-          />
+          {activeProfile?.transportKind !== 'hub' && (
+            <ListRow
+              title={t('connect.reloginTitle')}
+              subtitle={activeProfile?.endpoint}
+              icon="server"
+              showChevron
+              onPress={() => {
+                setReconnectSheetOpen(false);
+                if (activeProfile) {
+                  setRuntimeUrl(activeProfile.endpoint);
+                  setAccount(activeProfile.accountEmail);
+                }
+                setStep('manual');
+              }}
+            />
+          )}
         </AppBottomSheet>
 
         {renderPasteSheet()}
@@ -368,6 +426,16 @@ export function ConnectionFlowScreen({
           </View>
 
           <View style={styles.scanFooter}>
+            {Platform.OS === 'ios' && (
+              <Pressable
+                onPress={scanFromPhoto}
+                style={styles.scanPasteButton}
+                accessibilityRole="button"
+              >
+                <MobileIcon name="photo" size={16} color="#FFFFFF" />
+                <Text style={styles.scanPasteLabel}>{t('connect.scanPhoto')}</Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={() => {
                 setStep('welcome');
@@ -521,11 +589,7 @@ export function ConnectionFlowScreen({
             style={[styles.pasteInput, { color: theme.colors.ink }]}
           />
           <Pressable
-            onPress={() => {
-              void Clipboard.getStringAsync().then((clip) => {
-                if (clip) setPasteValue(clip.trim());
-              });
-            }}
+            onPress={pasteFromClipboard}
             style={styles.clipboardButton}
             accessibilityRole="button"
           >
@@ -546,13 +610,19 @@ export function ConnectionFlowScreen({
                 {t('connect.pasteValidHost', { host: parsedPaste.ticket.hostName })}
               </Text>
               <Text style={[styles.ticketMeta, { color: theme.colors.inkSecondary }]}>
-                {parsedPaste.ticket.endpoints[0]}
+                {'relayUrl' in parsedPaste.ticket
+                  ? parsedPaste.ticket.relayUrl
+                  : parsedPaste.ticket.endpoints[0]}
               </Text>
-              <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
-                {parsedPaste.ticket.trustMode === 'pin'
-                  ? t('connect.pasteTrustPin')
-                  : t('connect.pasteTrustCa')}
-              </Text>
+              {'relayUrl' in parsedPaste.ticket ? (
+                <StatusLabel tone="neutral" icon="shield" label={t('connect.hubE2ee')} />
+              ) : (
+                <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>
+                  {parsedPaste.ticket.trustMode === 'pin'
+                    ? t('connect.pasteTrustPin')
+                    : t('connect.pasteTrustCa')}
+                </Text>
+              )}
             </View>
           ) : parsedPaste.error ? (
             <Text style={[styles.formError, { color: theme.colors.danger }]}>
@@ -620,7 +690,7 @@ export function ConnectionFlowScreen({
               <ListRow
                 key={profile.profileId}
                 title={profile.hostName}
-                subtitle={`${profile.accountEmail} · ${profile.endpoint}`}
+                subtitle={`${profile.transportKind === 'hub' ? t('connect.hubE2ee') + ' · ' : ''}${profile.accountEmail} · ${profile.endpoint}`}
                 icon="server"
                 showChevron
                 showDivider={idx < profiles.length - 1}
@@ -642,6 +712,18 @@ export function ConnectionFlowScreen({
             setStep('scan');
           }}
         />
+        {Platform.OS === 'ios' && (
+          <>
+            <View style={styles.buttonGap} />
+            <Button
+              label={t('connect.scanPhoto')}
+              leadingIcon="photo"
+              variant="outline"
+              fullWidth
+              onPress={scanFromPhoto}
+            />
+          </>
+        )}
         <View style={styles.buttonGap} />
         <Button
           label={t('connect.connectManually')}
@@ -856,6 +938,7 @@ const styles = StyleSheet.create({
     maxWidth: 280,
   },
   scanFooter: {
+    gap: 8,
     alignItems: 'center',
     paddingBottom: 24,
   },

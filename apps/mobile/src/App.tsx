@@ -30,12 +30,16 @@ import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { deletePreference, readPreference, writePreference } from './storage/profiles';
+import { isHubPairingUri } from '@hi-harness/secure-transport/client';
+import { ensureHubCryptoProvider } from './transport/hub-crypto';
 import { hashPairUrl } from './state/app-state';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
 
 const LEGACY_PAIR_URL_PREF_KEY = 'last_initial_pair_url';
 const HASHED_PAIR_URL_PREF_KEY = 'last_initial_pair_hash';
+
+ensureHubCryptoProvider();
 
 export interface MobileAppProps {
   readonly initialLanguage?: MobileLanguage;
@@ -435,7 +439,7 @@ function MobileShell({
 
     const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
-      if (url.startsWith('hhpair://')) {
+      if (url.startsWith('hhpair://') || isHubPairingUri(url)) {
         recordAndPairIfFresh(url, isInitialLaunch);
         return;
       }
