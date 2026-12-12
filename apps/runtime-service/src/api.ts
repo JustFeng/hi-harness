@@ -23,7 +23,7 @@ import type { StorageService } from '@hi-harness/storage';
 
 export interface RuntimeServiceHandle {
   /** In-process control only. */
-  hubAccess?: import('./bootstrap/hub-access.js').HubAccessManager;
+  hubAccess?: Pick<import('./bootstrap/hub-access.js').HubAccessManager, 'getStatus'>;
   url: string;
   storage?: Pick<
     import('@hi-harness/storage').SqliteStorageHandle,

@@ -538,6 +538,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       },
     };
     try {
+      deps.validateActivation?.(manifest);
       if (manifest.implementation === 'scaffold')
         throw new ApplicationError('not_implemented', 'Scaffold plugins cannot be enabled');
       if (
@@ -1358,7 +1359,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         return view(entry);
       });
     },
-    async handleHttp(context, id, method, path, input) {
+    async handleHttp(context, id, method, path, input, remoteTransport) {
       await initialize(context);
       const entry = instance(context, id);
       const route =
@@ -1368,7 +1369,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       return invoke(context, () =>
         tracked(entry, async () => {
           const response = await route.handle({
-            ...structuredClone(input),
+            query: structuredClone(input.query),
+            body: structuredClone(input.body),
+            ...(remoteTransport ? { remoteTransport } : {}),
             context: freeze(structuredClone(context)),
             signal: entry.abort.signal,
           });

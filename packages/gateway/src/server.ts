@@ -67,17 +67,20 @@ export async function startGateway(
 /** Internal Hub bridge. Its address and restricted surface cannot be overridden by configuration. */
 export function startHubLoopbackGateway(
   dependencies: GatewayDependencies,
-  token: string,
+  syncIntervalMs?: number,
 ): Promise<GatewayHandle> {
-  if (!token) throw new Error('Missing bridge credential');
-  return startListener({ host: '127.0.0.1', port: 0 }, dependencies, token);
+  return startListener(
+    { host: '127.0.0.1', port: 0, ...(syncIntervalMs ? { syncIntervalMs } : {}) },
+    dependencies,
+    true,
+  );
 }
 async function startListener(
   options: GatewayOptions,
   input?: GatewayDependencies | GatewayServices,
-  hubToken?: string,
+  encryptedTransport = false,
 ): Promise<GatewayHandle> {
-  const surface = hubToken ? 'direct_access' : (options.surface ?? 'default');
+  const surface = encryptedTransport ? 'direct_access' : (options.surface ?? 'default');
   const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
   const services = dependencies
@@ -229,7 +232,11 @@ async function startListener(
     }
   }
   const controllers = isDirectAccess
-    ? [ConversationController, AccountController, ...(hubToken ? [] : [DeviceOnboardingController])]
+    ? [
+        ConversationController,
+        AccountController,
+        ...(encryptedTransport ? [] : [DeviceOnboardingController]),
+      ]
     : [
         HealthController,
         AccountController,
@@ -291,10 +298,6 @@ async function startListener(
       response.setHeader('Access-Control-Allow-Origin', request.headers.origin);
       response.setHeader('Vary', 'Origin');
     }
-    if (hubToken && request.headers.authorization !== 'Bearer ' + hubToken) {
-      respond(response, 401, { error: 'unauthenticated' });
-      return;
-    }
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -307,7 +310,13 @@ async function startListener(
       return;
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (isDirectAccess && !isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
+    const deviceProfile =
+      encryptedTransport && request.method === 'POST' && pathname === '/v1/client/device-profile';
+    if (
+      isDirectAccess &&
+      !deviceProfile &&
+      !isDirectAccessRouteAllowed(request.method ?? '', pathname)
+    ) {
       respond(response, 404, { error: 'not_found' });
       return;
     }

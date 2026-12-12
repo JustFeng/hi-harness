@@ -728,6 +728,10 @@ async function startWithProvider(
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
+    validateActivation({ id, version }) {
+      if ((id === 'hub-connector' || id === 'direct-lan-connector') && /^0\.[01]\./.test(version))
+        throw new ApplicationError('forbidden', 'Update the remote connector before enabling it');
+    },
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
       install: dependencies.installPluginPackage ?? installPluginPackage,
@@ -2952,6 +2956,15 @@ async function startWithProvider(
             },
             accounts: {
               ...accounts,
+              async revokeDevice(owner, id) {
+                const revoked = await accounts.revokeDevice(owner, id);
+                await hubAccessManager?.forget(owner, id);
+                return revoked;
+              },
+              async clearPairing(owner) {
+                await accounts.clearPairing(owner);
+                await hubAccessManager?.clear(owner);
+              },
               async account(context) {
                 const account = await resolveAccount(context);
                 if (!account?.providerId || account.avatarDataUrl) return account;
@@ -3046,32 +3059,31 @@ async function startWithProvider(
         createDirectGatewayDependencies,
       });
       const hubConfig = config.gateway.hubAccess;
-      if (hubConfig && (hubConfig.enabled ?? hubConfig.relayUrl)) {
-        const account = config.accounts.length === 1 ? config.accounts[0] : undefined;
-        if (!account) throw new Error('Hub access requires an unambiguous local account');
-        if (hubConfig.relayToken && sameToken(hubConfig.relayToken, account.token))
-          throw new Error('Use a separate Hub credential');
-        // Never carry an existing device grant into a different account after a local space is claimed.
-        const owner = await activeLocalAccount(account);
-        const ownerKey = createHash('sha256')
-          .update(JSON.stringify([owner.tenantId, owner.accountId]))
-          .digest('hex');
-        hubAccessManager = createHubAccessManager({
-          ownerKey,
-          dataRoot: config.storage.dataRoot,
-          initialConfig: hubConfig,
-          createDirectGatewayDependencies,
-          async resolveContext(agentId) {
-            const active = await activeLocalAccount(account);
-            if (active.accountId !== owner.accountId)
-              throw new ApplicationError('unauthenticated', 'Hub account changed');
-            return authenticateResolved(accountContext(active), undefined, agentId);
-          },
-        });
-      }
+      if (
+        hubConfig?.enabled &&
+        hubConfig.relayToken &&
+        config.accounts.some((account) => sameToken(hubConfig.relayToken!, account.token))
+      )
+        throw new Error('Use a separate Hub credential');
+      hubAccessManager = createHubAccessManager({
+        dataRoot: config.storage.dataRoot,
+        ...(hubConfig ? { config: hubConfig } : {}),
+        ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
+        accounts,
+        checkDeviceSession: authenticateAccountDetailed,
+        createDirectGatewayDependencies,
+      });
     }
     gateway = await startGateway(config.gateway, {
       ...baseGatewayDeps,
+      ...(hubAccessManager
+        ? {
+            remoteTransport: hubAccessManager.remoteTransport,
+            ...(config.gateway.hubAccess?.enabled
+              ? { hubAccess: hubAccessManager.management }
+              : {}),
+          }
+        : {}),
       ...(directAccessManager ? { directAccess: directAccessManager } : {}),
     });
     if (directAccessManager) {
@@ -3172,7 +3184,9 @@ async function startWithProvider(
     }
     return {
       url: gateway.url,
-      ...(hubAccessManager ? { hubAccess: hubAccessManager } : {}),
+      ...(hubAccessManager && config.gateway.hubAccess?.enabled
+        ? { hubAccess: { getStatus: hubAccessManager.getStatus } }
+        : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
       beginStorageRestart() {

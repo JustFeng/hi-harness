@@ -1,183 +1,173 @@
-import { randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
-import { ApplicationError, type RequestContext } from '@hi-harness/contracts';
-import { readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import {
-  startHubLoopbackGateway,
-  redactDevicePayload,
-  type GatewayDependencies,
-  type GatewayHandle,
-} from '@hi-harness/gateway';
+  ApplicationError,
+  dataScopeKey,
+  type RequestContext,
+  type AccountRequestContext,
+} from '@hi-harness/contracts';
+import type { RemoteTransport } from '@hi-harness/plugin-sdk';
 import {
-  createSecureHost,
   connectHostToHub,
+  formatHubPairingUri,
   relayOrigin,
   type HubState,
-  type SecureHost,
-  type HostOptions,
 } from '@hi-harness/secure-transport';
+import { createRemoteHost, type RemoteHost, type RemoteHostOptions } from './remote-host.js';
 import type { HubAccessFileConfig } from '../api.js';
 
-interface HubAccessOptions {
-  ownerKey: string;
-  dataRoot: string;
-  initialConfig: HubAccessFileConfig;
-  createDirectGatewayDependencies(): GatewayDependencies;
-  resolveContext(agentId?: string): Promise<RequestContext>;
-}
-
-function bridge(
-  origin: string,
-  token: string,
-): Pick<HostOptions, 'dispatchRpc' | 'openUpstreamSync'> {
-  return {
-    async dispatchRpc(input) {
-      // Only the fixed listener receives the local credential. Never inherit caller auth, Host or redirects.
-      if (
-        typeof input.path !== 'string' ||
-        !input.path.startsWith('/v1/') ||
-        !['GET', 'POST'].includes(input.method)
-      )
-        throw Object.assign(new Error('invalid_request'), { status: 400 });
-      const url = new URL(input.path, origin);
-      if (url.origin !== origin) throw new Error('invalid_origin');
-      const headers = new Headers({ authorization: 'Bearer ' + token });
-      for (const [name, value] of Object.entries(input.headers ?? {})) {
-        if (['content-type', 'x-agent-id', 'x-attachment-name'].includes(name.toLowerCase()))
-          headers.set(name, value);
-      }
-      const body =
-        input.bodyBase64 !== undefined
-          ? Buffer.from(input.bodyBase64, 'base64')
-          : (input.bodyText ?? JSON.stringify(input.body));
-      if (input.body !== undefined) headers.set('content-type', 'application/json');
-      const response = await fetch(url, {
-        method: input.method,
-        headers,
-        redirect: 'error',
-        ...(body !== undefined ? { body } : {}),
-      });
-      const status = response.status;
-      if (
-        input.raw ||
-        input.responseType ||
-        input.bodyBase64 !== undefined ||
-        input.bodyText !== undefined
-      ) {
-        const headers: Record<string, string> = {};
-        for (const name of ['content-type', 'content-disposition', 'content-length']) {
-          const value = response.headers.get(name);
-          if (value) headers[name] = value;
-        }
-        return {
-          status,
-          headers,
-          ...(input.responseType === 'base64'
-            ? { bodyBase64: Buffer.from(await response.arrayBuffer()).toString('base64') }
-            : { bodyText: await response.text() }),
-        };
-      }
-      const text = await response.text();
-      if (!response.ok) throw Object.assign(new Error('gateway_http_' + status), { status });
-      return text ? JSON.parse(text) : null;
-    },
-    openUpstreamSync({ cursor, agentId, mode, onEvent, onClose }) {
-      const socket = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/sync');
-      socket.onopen = () =>
-        socket.send(JSON.stringify({ type: 'auth', token, cursor, agentId, mode }));
-      socket.onmessage = (event) => {
-        try {
-          onEvent(redactDevicePayload(JSON.parse(String(event.data))));
-        } catch {
-          socket.close();
-        }
-      };
-      socket.onclose = onClose;
-      socket.onerror = onClose;
-      return { close: () => socket.close() };
-    },
-  };
-}
-
 export type HubAccessManager = ReturnType<typeof createHubAccessManager>;
-export function createHubAccessManager(options: HubAccessOptions) {
-  const config = options.initialConfig;
-  const enabled = config.enabled ?? !!config.relayUrl;
-  let host: SecureHost | undefined;
-  let gateway: GatewayHandle | undefined;
+export function createHubAccessManager(
+  options: RemoteHostOptions & { dataRoot: string; config?: HubAccessFileConfig },
+) {
+  const { config } = options;
+  const root = join(options.dataRoot, 'auth', 'remote-hosts');
+  let builtin: RemoteHost | undefined;
   let agent: ReturnType<typeof connectHostToHub> | undefined;
   let state: HubState = 'disconnected';
-  let starting: Promise<void> | undefined;
-  async function start() {
-    if (!config.relayUrl) throw new Error('Missing Hub relay URL');
+  const plugins = new Map<string, Promise<{ remote: RemoteHost; refs: number }>>();
+  const closing = new Map<string, Promise<void>>();
+  let stopped = false;
+
+  async function startIfEnabled() {
+    if (!config?.relayUrl || config.enabled === false) return;
     const relayUrl = relayOrigin(config.relayUrl, config);
-    const token = randomBytes(32).toString('base64url');
-    const dir = join(options.dataRoot, 'hub-access', options.ownerKey);
-    gateway = await startHubLoopbackGateway(
-      {
-        ...options.createDirectGatewayDependencies(),
-        debug: false,
-        async authenticate(value, agentId) {
-          if (value !== token)
-            throw new ApplicationError('unauthenticated', 'Bridge credential required');
-          return options.resolveContext(agentId);
-        },
+    builtin = await createRemoteHost(join(root, 'builtin'), options);
+    agent = connectHostToHub({
+      relayUrl,
+      secureHost: builtin.host,
+      ...(config.relayToken ? { relayAuthToken: config.relayToken } : {}),
+      allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
+      onState: (value) => {
+        state = value;
       },
-      token,
-    );
-    try {
-      host = await createSecureHost({
-        ...bridge(gateway.url, token),
-        storage: {
-          read: (name) => readOptionalTextFile(join(dir, name)),
-          writePrivate: (name, text) => writePrivateTextFile(join(dir, name), text),
-        },
+    });
+  }
+  function active() {
+    if (!builtin || stopped) throw new ApplicationError('unavailable', 'Hub is inactive');
+    return builtin;
+  }
+  const management = {
+    async invite(owner: RequestContext) {
+      const invite = await active().invite(owner, {
+        relayUrl: config!.relayUrl!,
+        hostName: hostname(),
       });
-      agent = connectHostToHub({
-        relayUrl,
-        secureHost: host,
-        ...(config.relayToken ? { relayAuthToken: config.relayToken } : {}),
-        allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
-        onState: (value) => {
-          state = value;
-        },
-      });
-    } catch (error) {
-      await gateway.close();
-      gateway = undefined;
-      host = undefined;
-      throw error;
+      const pairingUri = formatHubPairingUri(invite, config);
+      return { invite, pairingUri, expiresAt: invite.expiresAt };
+    },
+    list: (owner: RequestContext) => active().list(owner),
+    rename: (owner: RequestContext, id: string, alias: string) => active().rename(owner, id, alias),
+  };
+  function remoteTransport(
+    owner: RequestContext,
+    id: string,
+    path: string,
+    signal: AbortSignal,
+  ): RemoteTransport {
+    if (
+      !['hub-connector', 'direct-lan-connector'].includes(id) ||
+      owner.principalId !== owner.scope.accountId
+    )
+      throw new ApplicationError('forbidden', 'Connector owner required');
+    const key = createHash('sha256')
+      .update(JSON.stringify([id, dataScopeKey(owner.scope), owner.principalId]))
+      .digest('hex');
+    function requirePath(...paths: string[]) {
+      if (stopped || signal.aborted || !paths.includes(path))
+        throw new ApplicationError('forbidden', 'Inactive connector request');
     }
+    async function current(expected: string) {
+      requirePath(expected);
+      const entry = await plugins.get(key);
+      if (!entry?.refs) throw new ApplicationError('unavailable', 'Connector is inactive');
+      return entry.remote;
+    }
+    return {
+      async open() {
+        requirePath('/connect', '/configure', '/tls', '/tls-generate');
+        let loading = plugins.get(key);
+        if (!loading) {
+          loading = Promise.resolve(closing.get(key))
+            .then(() => createRemoteHost(join(root, key), options, owner))
+            .then((remote) => ({ remote, refs: 0 }))
+            .catch((error) => {
+              plugins.delete(key);
+              throw error;
+            });
+          plugins.set(key, loading);
+        }
+        const entry = await loading;
+        entry.refs++;
+        const host = entry.remote.host;
+        let closed = false;
+        return {
+          hostId: host.hostId,
+          handleRpcEnvelope: host.handleRpcEnvelope,
+          attachSyncStream: host.attachSyncStream,
+          listDevices: host.listDevices,
+          blockedList: host.blockedList,
+          closeAll() {
+            if (closed) return;
+            closed = true;
+            if (--entry.refs === 0 && plugins.get(key) === loading) {
+              plugins.delete(key);
+              const task = entry.remote.close();
+              closing.set(key, task);
+              void task.then(
+                () => closing.delete(key),
+                () => {},
+              );
+            }
+          },
+        };
+      },
+      async createPairInvite(input) {
+        const remote = await current('/pair-invite');
+        return remote.invite(owner, { relayUrl: input.relayUrl, hostName: input.hostName });
+      },
+      async clearPairInvites() {
+        return (await current('/pair-clear')).clear(owner);
+      },
+      async renameDevice(deviceId, alias) {
+        return (await current('/rename-device')).host.renameDevice(deviceId, alias);
+      },
+      async revokeDevice(deviceId) {
+        return (await current('/revoke')).revoke(owner, deviceId);
+      },
+      async unblockIp(ip) {
+        return (await current('/unblock')).host.unblockIp(ip);
+      },
+    };
+  }
+  async function each(operation: (remote: RemoteHost) => Promise<unknown>) {
+    const tasks: Promise<unknown>[] = [];
+    if (builtin) tasks.push(operation(builtin));
+    for (const loading of plugins.values())
+      tasks.push(loading.then(({ remote }) => operation(remote)));
+    await Promise.all(tasks);
   }
   return {
-    async startIfEnabled() {
-      if (enabled && !agent)
-        await (starting ??= start().finally(() => {
-          starting = undefined;
-        }));
-    },
-    getStatus() {
-      return { enabled, state, connected: state === 'connected', hostId: host?.hostId };
-    },
-    createPairingInvite() {
-      if (!host || !config.relayUrl) throw new Error('Hub access inactive');
-      return host.createPairInvite({ relayUrl: config.relayUrl, hostName: hostname() });
-    },
-    listDevices() {
-      return host?.listDevices() ?? [];
-    },
-    async revokeDevice(deviceId: string) {
-      return host?.revokeDevice(deviceId) ?? false;
-    },
+    startIfEnabled,
+    management,
+    remoteTransport,
+    getStatus: () => ({
+      enabled: !!builtin,
+      state,
+      connected: state === 'connected',
+      hostId: builtin?.host.hostId,
+    }),
+    forget: (owner: AccountRequestContext, id: string) =>
+      each((remote) => remote.forget(owner, id)),
+    clear: (owner: AccountRequestContext) => each((remote) => remote.clear(owner)),
     async close() {
-      if (starting) await starting;
+      stopped = true;
       agent?.close();
-      agent = undefined;
-      host?.closeAll();
-      host = undefined;
-      await gateway?.close();
-      gateway = undefined;
+      await each((remote) => remote.close());
+      builtin = undefined;
+      plugins.clear();
+      await Promise.all(closing.values());
     },
   };
 }

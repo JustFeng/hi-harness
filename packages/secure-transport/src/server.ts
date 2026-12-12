@@ -95,7 +95,7 @@ export async function createSecureHost({
     writing = task.catch(() => {});
     return task;
   }
-  const pairCodes = new Map<string, { expiresAt: number }>();
+  const pairCodes = new Map<string, { expiresAt: number; group: string }>();
   const sessions = new Map<string, HostSession>();
   const activeStreamsByDevice = new Map<string, Set<() => void>>();
   const failuresByIp = new Map<
@@ -147,23 +147,26 @@ export async function createSecureHost({
     return failuresByIp.delete(ip);
   }
 
-  function createPairInvite({
-    relayUrl,
-    directUrl,
-    tlsFingerprintSha256,
-    hostName,
-  }: {
-    relayUrl?: string;
-    directUrl?: string;
-    tlsFingerprintSha256?: string;
-    hostName?: string;
-  }): HubPairingInvite {
+  function createPairInvite(
+    {
+      relayUrl,
+      directUrl,
+      tlsFingerprintSha256,
+      hostName,
+    }: {
+      relayUrl?: string;
+      directUrl?: string;
+      tlsFingerprintSha256?: string;
+      hostName?: string;
+    },
+    group = '',
+  ): HubPairingInvite {
     const t = now();
     // Immediately invalidate any previously issued pairing codes on re-issue.
-    pairCodes.clear();
+    clearPairInvites(group);
     const pairCode = toBase64Url(randomBytes(24));
     const expiresAt = t + PAIR_TTL_MS;
-    pairCodes.set(pairCode, { expiresAt });
+    pairCodes.set(pairCode, { expiresAt, group });
     const cleanHostName = typeof hostName === 'string' ? hostName.trim().slice(0, 64) : '';
     return {
       v: 1,
@@ -179,9 +182,12 @@ export async function createSecureHost({
     };
   }
 
-  function clearPairInvites() {
-    const cleared = pairCodes.size;
-    pairCodes.clear();
+  function clearPairInvites(group = '') {
+    let cleared = 0;
+    for (const [code, entry] of pairCodes) {
+      if (entry.group === group) cleared++;
+      if (entry.group === group || entry.expiresAt <= now()) pairCodes.delete(code);
+    }
     return cleared;
   }
 
