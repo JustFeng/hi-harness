@@ -61,7 +61,23 @@ export async function startGateway(
   options: GatewayOptions,
   input?: GatewayDependencies | GatewayServices,
 ): Promise<GatewayHandle> {
-  const surface = options.surface ?? 'default';
+  return startListener(options, input);
+}
+
+/** Internal Hub bridge. Its address and restricted surface cannot be overridden by configuration. */
+export function startHubLoopbackGateway(
+  dependencies: GatewayDependencies,
+  token: string,
+): Promise<GatewayHandle> {
+  if (!token) throw new Error('Missing bridge credential');
+  return startListener({ host: '127.0.0.1', port: 0 }, dependencies, token);
+}
+async function startListener(
+  options: GatewayOptions,
+  input?: GatewayDependencies | GatewayServices,
+  hubToken?: string,
+): Promise<GatewayHandle> {
+  const surface = hubToken ? 'direct_access' : (options.surface ?? 'default');
   const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
   const services = dependencies
@@ -213,7 +229,7 @@ export async function startGateway(
     }
   }
   const controllers = isDirectAccess
-    ? [ConversationController, AccountController, DeviceOnboardingController]
+    ? [ConversationController, AccountController, ...(hubToken ? [] : [DeviceOnboardingController])]
     : [
         HealthController,
         AccountController,
@@ -274,6 +290,10 @@ export async function startGateway(
     if (request.headers.origin) {
       response.setHeader('Access-Control-Allow-Origin', request.headers.origin);
       response.setHeader('Vary', 'Origin');
+    }
+    if (hubToken && request.headers.authorization !== 'Bearer ' + hubToken) {
+      respond(response, 401, { error: 'unauthenticated' });
+      return;
     }
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {

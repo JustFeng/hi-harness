@@ -1,3 +1,4 @@
+import { createHubAccessManager, type HubAccessManager } from './hub-access.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
@@ -384,6 +385,7 @@ export async function startRuntimeService(
     let stopping: Promise<void> | undefined;
     return {
       url: service.url,
+      ...(service.hubAccess ? { hubAccess: service.hubAccess } : {}),
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
@@ -1057,6 +1059,7 @@ async function startWithProvider(
       )
     : undefined;
   let gateway: GatewayHandle | undefined;
+  let hubAccessManager: HubAccessManager | undefined;
   let directAccessManager: DirectAccessManager | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
@@ -3006,6 +3009,25 @@ async function startWithProvider(
       },
     };
     if (!dependencies.authenticate) {
+      const createDirectGatewayDependencies = () => {
+        const {
+          hostStorage: _hostStorage,
+          pets: _pets,
+          plugins: _plugins,
+          canManageInstallations: _canManageInstallations,
+          canManageHost: _canManageHost,
+          authorizePluginManagement: _authorizePluginManagement,
+          localGuestForToken: _localGuestForToken,
+          externalLogin: _externalLogin,
+          ...directDeps
+        } = baseGatewayDeps;
+        return {
+          ...directDeps,
+          authenticate: directAuthenticate,
+          ...(directAccessManager ? { directAccess: directAccessManager } : {}),
+          debug: false,
+        };
+      };
       directAccessManager = await createDirectAccessManager({
         dataRoot: config.storage.dataRoot,
         ...(config.gateway.directAccess ? { initialConfig: config.gateway.directAccess } : {}),
@@ -3021,26 +3043,32 @@ async function startWithProvider(
         ...(dependencies.discoverLocalIps
           ? { discoverLocalIps: dependencies.discoverLocalIps }
           : {}),
-        createDirectGatewayDependencies: () => {
-          const {
-            hostStorage: _hostStorage,
-            pets: _pets,
-            plugins: _plugins,
-            canManageInstallations: _canManageInstallations,
-            canManageHost: _canManageHost,
-            authorizePluginManagement: _authorizePluginManagement,
-            localGuestForToken: _localGuestForToken,
-            externalLogin: _externalLogin,
-            ...directDeps
-          } = baseGatewayDeps;
-          return {
-            ...directDeps,
-            authenticate: directAuthenticate,
-            ...(directAccessManager ? { directAccess: directAccessManager } : {}),
-            debug: false,
-          };
-        },
+        createDirectGatewayDependencies,
       });
+      const hubConfig = config.gateway.hubAccess;
+      if (hubConfig && (hubConfig.enabled ?? hubConfig.relayUrl)) {
+        const account = config.accounts.length === 1 ? config.accounts[0] : undefined;
+        if (!account) throw new Error('Hub access requires an unambiguous local account');
+        if (hubConfig.relayToken && sameToken(hubConfig.relayToken, account.token))
+          throw new Error('Use a separate Hub credential');
+        // Never carry an existing device grant into a different account after a local space is claimed.
+        const owner = await activeLocalAccount(account);
+        const ownerKey = createHash('sha256')
+          .update(JSON.stringify([owner.tenantId, owner.accountId]))
+          .digest('hex');
+        hubAccessManager = createHubAccessManager({
+          ownerKey,
+          dataRoot: config.storage.dataRoot,
+          initialConfig: hubConfig,
+          createDirectGatewayDependencies,
+          async resolveContext(agentId) {
+            const active = await activeLocalAccount(account);
+            if (active.accountId !== owner.accountId)
+              throw new ApplicationError('unauthenticated', 'Hub account changed');
+            return authenticateResolved(accountContext(active), undefined, agentId);
+          },
+        });
+      }
     }
     gateway = await startGateway(config.gateway, {
       ...baseGatewayDeps,
@@ -3055,6 +3083,7 @@ async function startWithProvider(
         });
       }
     }
+    await hubAccessManager?.startIfEnabled();
     void browserConnection?.restore().catch((error) =>
       log.warn('browser_companion_restore_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
@@ -3143,6 +3172,7 @@ async function startWithProvider(
     }
     return {
       url: gateway.url,
+      ...(hubAccessManager ? { hubAccess: hubAccessManager } : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
       beginStorageRestart() {
@@ -3163,6 +3193,7 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
+            ['hub_access', () => hubAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['background_local_runtimes', () => backgroundLocalStart ?? Promise.resolve()],
@@ -3214,6 +3245,7 @@ async function startWithProvider(
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),
+      () => hubAccessManager?.close() ?? Promise.resolve(),
       () => directAccessManager?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => backgroundLocalStart ?? Promise.resolve(),
