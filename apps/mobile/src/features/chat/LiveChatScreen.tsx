@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import * as Clipboard from 'expo-clipboard';
 import type {
   ChatMessage,
+  ChatProfile,
   ConversationArtifact,
   ConversationRun,
   MessageQuoteInput,
@@ -23,12 +24,14 @@ import {
   derivePendingApprovals,
   deriveRunSteps,
   deriveStreamingText,
+  harnessSubtitle,
   visibleChatMessages,
 } from './chat-projection';
 
 export type { PendingAttachmentChip } from './Composer';
 
 export function LiveChatScreen({
+  covered,
   onOpenDrawer,
   onOpenSchedules,
   onOpenArtifact,
@@ -39,6 +42,7 @@ export function LiveChatScreen({
   uploadingAttachment = false,
   uploadError = null,
 }: {
+  covered: boolean;
   onOpenDrawer(): void;
   onOpenSchedules?(): void;
   onOpenArtifact?(conversationId: string, artifact: ConversationArtifact): void;
@@ -53,6 +57,7 @@ export function LiveChatScreen({
   const { t } = useLocale();
   const { session, isOfflineBrowsing, isNetworkOnline, retryLastConnection } = useConnection();
   const {
+    client,
     target,
     snapshot,
     loading,
@@ -94,11 +99,14 @@ export function LiveChatScreen({
   const [optionsSheetOpen, setOptionsSheetOpen] = useState(false);
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
   const [harnessSheetOpen, setHarnessSheetOpen] = useState(false);
+  const [switchingProfile, setSwitchingProfile] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [permissionSheetOpen, setPermissionSheetOpen] = useState(false);
   const [artifactsSheetOpen, setArtifactsSheetOpen] = useState(false);
 
   const [stepsSheetOpen, setStepsSheetOpen] = useState(false);
   const [stepsRunId, setStepsRunId] = useState<string | undefined>(undefined);
+  const [stepsConversationId, setStepsConversationId] = useState<string | undefined>(undefined);
   const [runDetail, setRunDetail] = useState<ConversationRun | null>(null);
   const [loadingRunDetail, setLoadingRunDetail] = useState(false);
 
@@ -144,20 +152,48 @@ export function LiveChatScreen({
   const activeProfileKind = snapshot?.kind ?? profiles[0]?.kind ?? 'codex';
 
   const openRunSteps = useCallback(
-    (runId?: string) => {
+    (runId?: string, conversationId?: string) => {
       const rid = runId ?? snapshot?.runId ?? snapshot?.runs?.[snapshot.runs.length - 1]?.runId;
       setStepsRunId(rid);
+      setStepsConversationId(conversationId);
       setRunDetail(null);
       setStepsSheetOpen(true);
-      if (rid) {
-        setLoadingRunDetail(true);
-        void fetchRunDetail(rid)
-          .then((detail) => setRunDetail(detail))
-          .finally(() => setLoadingRunDetail(false));
-      }
+      setLoadingRunDetail(Boolean(rid));
     },
-    [fetchRunDetail, snapshot?.runId, snapshot?.runs],
+    [snapshot?.runId, snapshot?.runs],
   );
+
+  useEffect(() => {
+    if (!stepsSheetOpen || !stepsRunId) return;
+    let current = true;
+    void fetchRunDetail(stepsRunId, stepsConversationId).then((detail) => {
+      if (!current) return;
+      setRunDetail(detail);
+      setLoadingRunDetail(false);
+    });
+    return () => {
+      current = false;
+    };
+  }, [stepsSheetOpen, stepsRunId, stepsConversationId, fetchRunDetail]);
+
+  const conversationId = snapshot?.conversationId;
+  const markRead = useCallback(
+    async (ids: string[]) => {
+      if (client && conversationId) await client.markNotificationsRead(conversationId, ids);
+    },
+    [client, conversationId],
+  );
+  const chatVisible =
+    !covered &&
+    !actionMessage &&
+    !addSheetOpen &&
+    !refSheetOpen &&
+    !optionsSheetOpen &&
+    !modelSheetOpen &&
+    !harnessSheetOpen &&
+    !permissionSheetOpen &&
+    !artifactsSheetOpen &&
+    !stepsSheetOpen;
 
   const derivedSteps = useMemo(
     () => deriveRunSteps(snapshot, runDetail, stepsRunId, t),
@@ -229,13 +265,42 @@ export function LiveChatScreen({
     if (!snapshot) return;
     setPermissionSheetOpen(false);
     try {
-      await selectRuntime({
+      const ok = await selectRuntime({
         profileId: snapshot.profileId,
         model: snapshot.model ?? null,
         permission,
       });
+      if (!ok) showToast(t('connect.failedGeneric'));
     } catch {
       showToast(t('connect.failedGeneric'));
+    }
+  };
+
+  const handleHarnessPick = async (profile: ChatProfile) => {
+    if (switchingProfile) return;
+    setSwitchError(null);
+    const harness = profile.profileId;
+    if (profile.profileId === snapshot?.profileId) {
+      setHarnessSheetOpen(false);
+      showToast(t('chat.harnessCurrent', { harness }));
+      return;
+    }
+    setSwitchingProfile(profile.profileId);
+    try {
+      const ok = await selectRuntime({
+        profileId: profile.profileId,
+        permission: snapshot?.permission ?? null,
+      });
+      if (!ok) {
+        setSwitchError(t('chat.harnessFailed', { harness }));
+        return;
+      }
+      setHarnessSheetOpen(false);
+      showToast(t('chat.harnessSwitched', { harness }));
+    } catch {
+      setSwitchError(t('chat.harnessFailed', { harness }));
+    } finally {
+      setSwitchingProfile(null);
     }
   };
 
@@ -293,6 +358,13 @@ export function LiveChatScreen({
   return (
     <Screen edges={['top', 'bottom']} keyboardAvoiding header={header}>
       <MessageList
+        key={conversationId}
+        activeRunId={isRunning ? snapshot?.runId : undefined}
+        onRead={
+          chatVisible && client && conversationId && !isOfflineBrowsing && isNetworkOnline
+            ? markRead
+            : undefined
+        }
         listRef={messageListRef}
         messages={visibleMessages}
         artifacts={snapshot?.artifacts ?? []}
@@ -339,7 +411,7 @@ export function LiveChatScreen({
         onOpenArtifact={(artifact) => {
           if (snapshot) onOpenArtifact?.(snapshot.conversationId, artifact);
         }}
-        onViewSteps={(runId) => openRunSteps(runId)}
+        onViewSteps={openRunSteps}
         onRetryFailedSend={(id) => void retryFailedSend(id)}
         onDismissFailedSend={dismissFailedSend}
       />
@@ -487,6 +559,7 @@ export function LiveChatScreen({
           showDivider
           onPress={() => {
             setOptionsSheetOpen(false);
+            setSwitchError(null);
             setHarnessSheetOpen(true);
           }}
         />
@@ -564,17 +637,22 @@ export function LiveChatScreen({
               subtitle={m.provider}
               selected={snapshot?.model?.id === m.id}
               showDivider={idx < models.length - 1}
-              onPress={() => {
+              onPress={async () => {
                 if (!snapshot) return;
                 setModelSheetOpen(false);
-                void selectRuntime({
-                  profileId: snapshot.profileId,
-                  model: {
-                    id: m.id,
-                    ...(m.provider ? { provider: m.provider } : {}),
-                  },
-                  permission: snapshot.permission ?? null,
-                });
+                try {
+                  const ok = await selectRuntime({
+                    profileId: snapshot.profileId,
+                    model: {
+                      id: m.id,
+                      ...(m.provider ? { provider: m.provider } : {}),
+                    },
+                    permission: snapshot.permission ?? null,
+                  });
+                  if (!ok) showToast(t('connect.failedGeneric'));
+                } catch {
+                  showToast(t('connect.failedGeneric'));
+                }
               }}
             />
           ))
@@ -585,23 +663,39 @@ export function LiveChatScreen({
       <AppBottomSheet
         visible={harnessSheetOpen}
         title={t('chat.sheet.selectHarness')}
-        onClose={() => setHarnessSheetOpen(false)}
+        onClose={() => {
+          if (!switchingProfile) setHarnessSheetOpen(false);
+        }}
       >
+        {switchError ? (
+          <Text
+            accessibilityRole="alert"
+            style={[
+              theme.typography.subtext,
+              { color: theme.colors.danger, paddingVertical: theme.spacing.sm },
+            ]}
+          >
+            {switchError}
+          </Text>
+        ) : null}
         {profiles.map((prof, idx) => (
           <ListRow
             key={prof.profileId}
             title={prof.kind}
-            subtitle={prof.availability === 'ready' ? prof.profileId : prof.unavailableReason}
+            subtitle={
+              switchingProfile === prof.profileId
+                ? t('chat.harnessSwitching')
+                : harnessSubtitle(prof)
+            }
+            trailing={
+              switchingProfile === prof.profileId ? (
+                <ActivityIndicator color={theme.colors.inkMuted} />
+              ) : null
+            }
             icon="harness"
             selected={snapshot?.profileId === prof.profileId}
             showDivider={idx < profiles.length - 1}
-            onPress={() => {
-              setHarnessSheetOpen(false);
-              void selectRuntime({
-                profileId: prof.profileId,
-                permission: snapshot?.permission ?? null,
-              });
-            }}
+            onPress={switchingProfile ? undefined : () => void handleHarnessPick(prof)}
           />
         ))}
       </AppBottomSheet>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type {
   ChatMessage,
   ConversationArtifact,
@@ -28,9 +28,11 @@ export interface OptimisticUserMessageItem {
  */
 export function UserMessageBubble({
   message,
+  onViewSteps,
   onLongPress,
 }: {
   message: ChatMessage;
+  onViewSteps?: (() => void) | undefined;
   onLongPress?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
@@ -124,6 +126,14 @@ export function UserMessageBubble({
           </Pressable>
         ) : null}
       </Pressable>
+      {onViewSteps ? (
+        <Pressable onPress={onViewSteps} style={styles.viewStepsBtn} accessibilityRole="button">
+          <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
+            {t('chat.viewSteps')}
+          </Text>
+          <MobileIcon name="chevron-down" size={13} color={theme.colors.inkMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -133,6 +143,7 @@ export function UserMessageBubble({
  */
 export function AssistantMessage({
   message,
+  onLayout,
   assistantName,
   artifacts = [],
   onOpenArtifact,
@@ -141,6 +152,7 @@ export function AssistantMessage({
   onLongPress,
 }: {
   message: ChatMessage;
+  onLayout?: (event: LayoutChangeEvent) => void;
   assistantName: string;
   artifacts?: readonly ConversationArtifact[];
   onOpenArtifact?: ((artifact: ConversationArtifact) => void) | undefined;
@@ -152,7 +164,11 @@ export function AssistantMessage({
   const { t } = useLocale();
 
   return (
-    <Pressable onLongPress={onLongPress} style={[styles.assistantBlock, { gap: theme.spacing.xs }]}>
+    <Pressable
+      onLayout={onLayout}
+      onLongPress={onLongPress}
+      style={[styles.assistantBlock, { gap: theme.spacing.xs }]}
+    >
       <View style={[styles.assistantMeta, { gap: theme.spacing.xs }]}>
         <HaiAvatar size={22} />
         <Text

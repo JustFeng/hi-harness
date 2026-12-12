@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme/theme';
 import { MobileIcon, type MobileIconName } from './Icon';
 
@@ -34,7 +34,11 @@ export function StatusLabel({
 
   return (
     <View style={styles.row}>
-      <MobileIcon name={icon ?? defaultIcon[tone]} size={15} color={color} />
+      {(icon ?? defaultIcon[tone]) === 'spinner' ? (
+        <ActivityIndicator size="small" color={color} />
+      ) : (
+        <MobileIcon name={icon ?? defaultIcon[tone]} size={15} color={color} />
+      )}
       <Text style={[theme.typography.meta, { color, fontWeight: '500' }]}>{label}</Text>
       {meta ? (
         <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>{meta}</Text>

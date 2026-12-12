@@ -20,7 +20,7 @@ import {
   SearchField,
   TextField,
 } from '../../ui';
-import { sanitizeReferenceTitle } from './chat-projection';
+import { harnessSubtitle, sanitizeReferenceTitle } from './chat-projection';
 
 export function NewSidechatSheet({
   visible,
@@ -74,9 +74,7 @@ export function NewSidechatSheet({
             <ListRow
               key={profile.profileId}
               title={profile.kind}
-              subtitle={
-                profile.availability === 'ready' ? profile.profileId : profile.unavailableReason
-              }
+              subtitle={harnessSubtitle(profile)}
               icon="harness"
               selected={selectedId === profile.profileId}
               showDivider={idx < profiles.length - 1}

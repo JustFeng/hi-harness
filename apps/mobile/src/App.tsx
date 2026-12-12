@@ -331,6 +331,7 @@ function AuthenticatedWorkspace({
       ) : (
         <LiveChatScreen
           key={composerKey}
+          covered={drawerOpen || newSidechatOpen || Boolean(selectedSidechat)}
           onOpenDrawer={openDrawer}
           onOpenSchedules={() => setRoute({ kind: 'schedules', returnTo: 'main-chat' })}
           onOpenArtifact={(conversationId, artifact) =>

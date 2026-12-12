@@ -1,5 +1,6 @@
 import type {
   ChatMessage,
+  ChatProfile,
   ChatSnapshot,
   ConversationRun,
   JsonValue,
@@ -95,6 +96,40 @@ export function visibleChatMessages(chat: ChatSnapshot | null | undefined): Chat
       msg.text.trim() || msg.quote || msg.references?.length || msg.attachments?.length || msg.card,
     );
   });
+}
+
+export function harnessSubtitle(profile: ChatProfile): string | undefined {
+  if (profile.availability !== 'ready' && profile.unavailableReason)
+    return profile.unavailableReason;
+  return profile.profileId.toLowerCase() === profile.kind.toLowerCase()
+    ? undefined
+    : profile.profileId;
+}
+
+/** Several replies can be delivered by a single run. Place its actions on the final reply. */
+export function runLinks(messages: readonly ChatMessage[]) {
+  const last = new Map<string, ChatMessage>();
+  for (const message of messages) {
+    const id = message.runId ?? message.source?.runId;
+    if (id && (message.role === 'assistant' || !last.has(id))) last.set(id, message);
+  }
+  const links = new Map<string, string>();
+  for (const [runId, message] of last) links.set(message.id, runId);
+  return links;
+}
+
+export function visibleReplyIds(
+  frames: ReadonlyMap<string, { y: number; height: number }>,
+  top: number,
+  height: number,
+) {
+  const ids: string[] = [];
+  if (height <= 0) return ids;
+  for (const [id, row] of frames) {
+    const overlap = Math.min(top + height, row.y + row.height) - Math.max(top, row.y);
+    if (row.height > 0 && overlap >= Math.min(height, row.height) / 2) ids.push(id);
+  }
+  return ids;
 }
 
 /**

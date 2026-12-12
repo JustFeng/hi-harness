@@ -1,5 +1,21 @@
-import { useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import type {
   ChatMessage,
   ConversationArtifact,
@@ -11,6 +27,7 @@ import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { EmptyState, ErrorState, HaiAvatar, LoadingState, MobileIcon } from '../../ui';
 import type { FailedSendItem } from '../../state/app-state';
+import { runLinks, visibleReplyIds } from './chat-projection';
 import {
   AssistantMessage,
   FailedSendBubble,
@@ -57,6 +74,8 @@ export function MessageList({
   onCopyMessage,
   onOpenArtifact,
   onViewSteps,
+  onRead,
+  activeRunId,
   onRetryFailedSend,
   onDismissFailedSend,
 }: {
@@ -84,7 +103,9 @@ export function MessageList({
   onLongPressMessage?: ((message: ChatMessage) => void) | undefined;
   onCopyMessage?: ((message: ChatMessage) => void) | undefined;
   onOpenArtifact?: ((artifact: ConversationArtifact) => void) | undefined;
-  onViewSteps?: ((runId?: string) => void) | undefined;
+  onViewSteps?: ((runId?: string, conversationId?: string) => void) | undefined;
+  onRead?: ((ids: string[]) => Promise<void>) | undefined;
+  activeRunId?: string | undefined;
   onRetryFailedSend?: ((clientMessageId: string) => void) | undefined;
   onDismissFailedSend?: ((clientMessageId: string) => void) | undefined;
 }) {
@@ -93,6 +114,50 @@ export function MessageList({
   const scrollRef = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const links = useMemo(() => runLinks(messages), [messages]);
+  const frames = useRef(new Map<string, { y: number; height: number }>());
+  const acknowledged = useRef(new Set<string>());
+  const viewport = useRef({ top: 0, height: 0 });
+  const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const scheduleRead = useCallback(() => {
+    if (readTimer.current !== undefined) clearTimeout(readTimer.current);
+    if (!onRead || AppState.currentState !== 'active') return;
+    // Wait for scrolling and the initial scroll-to-end to settle.
+    readTimer.current = setTimeout(() => {
+      if (AppState.currentState !== 'active') return;
+      const { top, height } = viewport.current;
+      const ids = visibleReplyIds(frames.current, top, height).filter(
+        (id) => !acknowledged.current.has(id),
+      );
+      if (!ids.length) return;
+      for (const id of ids) acknowledged.current.add(id);
+      void onRead(ids).catch(() => {
+        // Leave failed receipts unread and retry the next time they enter view.
+        for (const id of ids) acknowledged.current.delete(id);
+      });
+    }, 350);
+  }, [onRead]);
+
+  useEffect(() => {
+    if (!onRead) return;
+    scheduleRead();
+    const subscription = AppState.addEventListener('change', scheduleRead);
+    return () => {
+      subscription.remove();
+      if (readTimer.current !== undefined) clearTimeout(readTimer.current);
+    };
+  }, [onRead, scheduleRead]);
+
+  useEffect(() => {
+    const current = new Set(messages.map((message) => message.id));
+    for (const id of frames.current.keys()) {
+      if (!current.has(id)) {
+        frames.current.delete(id);
+        acknowledged.current.delete(id);
+      }
+    }
+  }, [messages]);
 
   useImperativeHandle(listRef, () => ({
     scrollToBottom(animated = true) {
@@ -119,8 +184,14 @@ export function MessageList({
         ]}
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={100}
+        onLayout={({ nativeEvent }) => {
+          viewport.current.height = nativeEvent.layout.height;
+          scheduleRead();
+        }}
         onScroll={(event) => {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          viewport.current = { top: contentOffset.y, height: layoutMeasurement.height };
+          scheduleRead();
           const distanceFromBottom =
             contentSize.height - (contentOffset.y + layoutMeasurement.height);
           nearBottomRef.current = distanceFromBottom < 120;
@@ -165,24 +236,34 @@ export function MessageList({
         ) : null}
 
         {messages.map((msg) => {
+          const runId = links.get(msg.id);
+          const viewSteps =
+            runId && runId !== activeRunId && onViewSteps
+              ? () => onViewSteps(runId, msg.source?.conversationId)
+              : undefined;
           if (msg.role === 'user') {
             return (
               <UserMessageBubble
                 key={msg.id}
                 message={msg}
+                onViewSteps={viewSteps}
                 onLongPress={onLongPressMessage ? () => onLongPressMessage(msg) : undefined}
               />
             );
           }
-          const msgArtifacts = artifacts.filter((art) => msg.runId && art.runId === msg.runId);
+          const msgArtifacts = runId ? artifacts.filter((art) => art.runId === runId) : [];
           return (
             <AssistantMessage
               key={msg.id}
               message={msg}
+              onLayout={({ nativeEvent }) => {
+                frames.current.set(msg.id, nativeEvent.layout);
+                scheduleRead();
+              }}
               assistantName={assistantName}
               artifacts={msgArtifacts}
               onOpenArtifact={onOpenArtifact}
-              onViewSteps={msg.runId && onViewSteps ? () => onViewSteps(msg.runId) : undefined}
+              onViewSteps={viewSteps}
               onCopy={onCopyMessage ? () => onCopyMessage(msg) : undefined}
               onLongPress={onLongPressMessage ? () => onLongPressMessage(msg) : undefined}
             />

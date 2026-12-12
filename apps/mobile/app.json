@@ -3,6 +3,7 @@
     "name": "hi harness",
     "slug": "hi-harness",
     "version": "1.0.0",
+    "icon": "../desktop/branding/hi-harness-logo-source.png",
     "scheme": ["hiharness", "hhpair"],
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",

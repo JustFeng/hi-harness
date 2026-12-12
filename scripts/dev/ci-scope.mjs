@@ -80,7 +80,13 @@ export function checksFor(paths) {
       selected.add('codex');
     if (path === 'tests/fixtures/pi-cli.mjs') selected.add('pi');
 
-    if (matches('apps/mobile/**', 'packages/{contracts,client-sdk,design-tokens}/**')) {
+    if (
+      matches(
+        'apps/mobile/**',
+        'apps/desktop/branding/hi-harness-logo-source.png',
+        'packages/{contracts,client-sdk,design-tokens}/**',
+      )
+    ) {
       checks.mobile = true;
     }
 

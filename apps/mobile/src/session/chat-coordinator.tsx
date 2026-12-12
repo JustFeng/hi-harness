@@ -102,10 +102,10 @@ export interface ChatCoordinatorValue {
     profileId: string;
     model?: RuntimeModelSelection | null | undefined;
     permission?: RuntimePermission | null | undefined;
-  }): Promise<void>;
+  }): Promise<boolean>;
   createSidechat(profileId: string): Promise<string | null>;
   manageSidechats(command: SidechatCommand): Promise<void>;
-  fetchRunDetail(runId: string): Promise<ConversationRun | null>;
+  fetchRunDetail(runId: string, conversationId?: string): Promise<ConversationRun | null>;
   loadReferenceSources(): Promise<SessionReferenceSource[]>;
   listReferenceSessions(sourceId: string, query?: string): Promise<SessionReferenceItem[]>;
   prepareReference(sourceId: string, id: string): Promise<MessageReference | null>;
@@ -327,17 +327,24 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     [handleAuthInvalidated],
   );
 
-  const refreshModelsForProfile = useCallback(async (profileId: string, expectedEpoch: number) => {
-    const c = clientRef.current;
-    if (!c || !profileId) return;
-    try {
-      const list = await c.models(profileId);
-      if (!scopeGuardRef.current.isEpochActive(expectedEpoch)) return;
-      setModels(list);
-    } catch {
-      // Non-fatal: some profiles may not expose dynamic model lists
-    }
-  }, []);
+  // Model discovery follows the acknowledged profile, including switches on other clients.
+  const activeProfileId = snapshot?.profileId;
+  useEffect(() => {
+    setModels([]);
+    if (!client || !activeProfileId) return;
+    let active = true;
+    void client.models(activeProfileId).then(
+      (list) => {
+        if (active) setModels(list);
+      },
+      (error) => {
+        if (active) checkError(error);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId, client, checkError]);
 
   const refreshWorkspaceLists = useCallback(async () => {
     const c = clientRef.current;
@@ -532,9 +539,6 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
 
         if (!scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) return;
         applyLiveSnapshot(initialSnap, epoch, reqSeq);
-        if (initialSnap.profileId) {
-          void refreshModelsForProfile(initialSnap.profileId, epoch);
-        }
 
         // Open real-time WSS invalidation subscription via @hi-harness/client-sdk watchChat
         const subscription = c.watch(initialSnap.conversationId, {
@@ -569,14 +573,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         if (scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) setLoading(false);
       }
     },
-    [
-      applyLiveSnapshot,
-      checkError,
-      handleAuthInvalidated,
-      isOfflineBrowsing,
-      refreshModelsForProfile,
-      session,
-    ],
+    [applyLiveSnapshot, checkError, handleAuthInvalidated, isOfflineBrowsing, session],
   );
 
   // Hydrate cached workspace lists immediately for instant startup & offline browsing
@@ -857,7 +854,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       const c = clientRef.current;
       const current = snapshotRef.current;
       const activeSession = session;
-      if (!c || !current || !activeSession) return;
+      if (!c || !current || !activeSession) return false;
       const seq = scopeGuardRef.current.currentTargetRequest();
       try {
         const updated = await c.selectRuntime(current.conversationId, {
@@ -865,15 +862,15 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
           ...(input.model !== undefined ? { model: input.model } : {}),
           ...(input.permission !== undefined ? { permission: input.permission } : {}),
         });
-        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return;
+        if (!scopeGuardRef.current.isTargetRequestCurrent(activeSession.epoch, seq)) return false;
         applyLiveSnapshot(updated, activeSession.epoch, seq);
-        void refreshModelsForProfile(updated.profileId, activeSession.epoch);
+        return updated.profileId === input.profileId;
       } catch (error) {
         if (scopeGuardRef.current.isEpochActive(activeSession.epoch)) checkError(error);
         throw error;
       }
     },
-    [applyLiveSnapshot, checkError, refreshModelsForProfile, session],
+    [applyLiveSnapshot, checkError, session],
   );
 
   const createSidechat = useCallback(
@@ -931,12 +928,12 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   );
 
   const fetchRunDetail = useCallback(
-    async (runId: string): Promise<ConversationRun | null> => {
+    async (runId: string, conversationId?: string): Promise<ConversationRun | null> => {
       const c = clientRef.current;
       const current = snapshotRef.current;
       if (!c || !current) return null;
       try {
-        return await c.run(current.conversationId, runId);
+        return await c.run(conversationId ?? current.conversationId, runId);
       } catch (error) {
         checkError(error);
         return null;

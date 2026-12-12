@@ -5,12 +5,56 @@ import {
   deriveRunSteps,
   deriveStreamingText,
   formatRuntimeApproval,
+  harnessSubtitle,
+  runLinks,
+  visibleReplyIds,
   mergeEarlierMessages,
   sanitizeReferenceTitle,
   selectHistoryPageCursor,
   visibleChatMessages,
 } from '../dist/features/chat/chat-projection.js';
 import { resolveComposerAction } from '../dist/features/chat/composer-action.js';
+
+test('one detail link per run uses the last delivered reply or the unanswered question', () => {
+  const links = runLinks([
+    { id: 'q', role: 'user', runId: 'one' },
+    { id: 'draft', role: 'assistant', source: { runId: 'one' } },
+    { id: 'answer', role: 'assistant', source: { runId: 'one' } },
+    { id: 'side', role: 'assistant', runId: 'two' },
+    { id: 'stopped', role: 'user', runId: 'three' },
+    { id: 'unrelated', role: 'assistant' },
+  ]);
+  assert.deepEqual(
+    [...links],
+    [
+      ['answer', 'one'],
+      ['side', 'two'],
+      ['stopped', 'three'],
+    ],
+  );
+});
+
+test('only replies at least half in view count, including a reply taller than the screen', () => {
+  const frames = new Map([
+    ['above', { y: 0, height: 105 }],
+    ['short', { y: 105, height: 32 }],
+    ['long', { y: 137, height: 600 }],
+    ['below', { y: 737, height: 90 }],
+  ]);
+  assert.deepEqual(visibleReplyIds(frames, 100, 300), ['short', 'long']);
+  assert.deepEqual(visibleReplyIds(frames, 0, 0), []);
+});
+
+test('Harness subtitle omits a duplicate ID and keeps distinct accounts and errors', () => {
+  const p = { kind: 'codex', profileId: 'codex', availability: 'ready' };
+  assert.equal(harnessSubtitle(p), undefined);
+  assert.equal(harnessSubtitle({ ...p, profileId: 'work' }), 'work');
+  assert.equal(harnessSubtitle({ ...p, profileId: 'work', availability: 'unavailable' }), 'work');
+  assert.equal(
+    harnessSubtitle({ ...p, availability: 'unavailable', unavailableReason: 'offline' }),
+    'offline',
+  );
+});
 
 test('derivePendingApprovals tracks unresolved approval_required events for active run only', () => {
   const snapshot = {
