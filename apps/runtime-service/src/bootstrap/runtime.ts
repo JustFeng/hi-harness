@@ -907,9 +907,10 @@ export async function assembleRuntime(
           runtime.systemPrompt = [runtime.systemPrompt, guidance.text].filter(Boolean).join('\n\n');
         }
 
-        // Each conversation gets its own native directory unless hh.json names one.
+        // Each managed conversation gets its own native directory unless hh.json names one.
+        // Native side chats run in their profile's working directory rather than the main chat workspace.
         const workspace = pack.agentDefinition?.workspace;
-        if (workspace && runtime.cwd === undefined) {
+        if (!nativeSidechat && workspace && runtime.cwd === undefined) {
           const cwd = input.conversation.goalId
             ? goalWorkspaceDirectory(goalsRoot, input.conversation.goalId)
             : join(workspace, 'main');
