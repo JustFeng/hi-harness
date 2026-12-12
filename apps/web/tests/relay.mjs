@@ -196,6 +196,8 @@ export async function relay(t, { onPing, onRequest } = {}) {
   });
   const invite = {
     v: 1,
+    transport: 'hub',
+    expiresAt: new Date(Date.now() + 180000).toISOString(),
     hostId,
     hostName: 'Studio',
     hostSignPublic: pub(signer),

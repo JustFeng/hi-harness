@@ -9,7 +9,7 @@ for (const connector of ['plugin', 'direct-plugin']) {
     absWorkingDir: directory,
     stdin: {
       contents: direct
-        ? "export {cleanLabel} from './crypto.js'; export {formatDirectPairingUri, formatHubPairingUri} from './pairing.js';"
+        ? "export {cleanLabel} from './crypto.js'; export {formatHubPairingUri} from './pairing.js';"
         : "export {connectHostToHub} from './hub-agent.js'; export {relayOrigin, formatHubPairingUri} from './pairing.js';",
       resolveDir: directory,
     },

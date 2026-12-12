@@ -124,6 +124,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   invalid_request: 400,
   unauthenticated: 401,
   pairing_invalid: 401,
+  plugin_upgrade_required: 403,
   forbidden: 403,
   not_found: 404,
   background_target_mismatch: 404,
@@ -1416,7 +1417,20 @@ export class PluginController {
         },
         deps?.remoteTransport?.(request.context, id, path, lifetime.signal),
       );
-      respond(response, result.status ?? 200, result.body);
+      // This display hint never authorizes a request or exposes host credentials to a plugin.
+      if (
+        connector &&
+        request.method === 'GET' &&
+        path === '/status' &&
+        result.body &&
+        typeof result.body === 'object' &&
+        !Array.isArray(result.body)
+      ) {
+        const pairingAccount =
+          (await this.gateway.dependencies?.accounts?.pairingEligibility(request.context)) ??
+          'unavailable';
+        respond(response, result.status ?? 200, { ...result.body, pairingAccount });
+      } else respond(response, result.status ?? 200, result.body);
     } finally {
       lifetime.abort();
     }

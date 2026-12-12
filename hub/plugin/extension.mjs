@@ -27,6 +27,8 @@ function normalizeClientAppUrl(value) {
   if (
     parsed.username ||
     parsed.password ||
+    raw.includes('?') ||
+    /[\s\\]/.test(raw) ||
     (parsed.protocol !== 'https:' &&
       !(
         parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
@@ -122,12 +124,15 @@ export async function startHubConnector({
     // Runtime Service issues a one-time pairCode; hostToken is NEVER embedded in QR invites.
     // hostName is placed ONLY in the client QR invite and is NEVER sent to the Hub.
     const invite = await management.createPairInvite({ relayUrl, hostName: effectiveHostName });
-    const hhhubUri = formatHubPairingUri(invite, { allowInsecureLoopbackHttp: true });
+    const pairingUri = formatHubPairingUri(invite, { allowInsecureLoopbackHttp: true });
     const pairUrl = clientAppUrl
-      ? clientAppUrl + '#/pair?d=' + hhhubUri.slice('hhhub://v1?d='.length)
+      ? clientAppUrl + '#/pair?d=' + pairingUri.slice('hhpair://v1?d='.length)
       : null;
-    const qrDataUrl = await QRCode.toDataURL(pairUrl ?? hhhubUri, { width: 512, margin: 4 });
-    return { invite, hhhubUri, pairUrl, qrDataUrl };
+    const qrDataUrl = await QRCode.toDataURL(
+      pairUrl?.startsWith('https://') ? pairUrl : pairingUri,
+      { width: 512, margin: 4 },
+    );
+    return { invite, pairingUri, pairUrl, qrDataUrl };
   }
 
   return {
@@ -169,7 +174,7 @@ export const hubConnectorExtension = {
       },
     },
     kind: 'extension',
-    version: '0.2.0',
+    version: '0.3.0-dev.0',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],

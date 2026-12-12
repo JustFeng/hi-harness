@@ -6,17 +6,19 @@ Use **Hub** when the Runtime host can make an outbound connection to a relay but
 
 | Connection | Install on the host | Pair on the client |
 | --- | --- | --- |
-| Hub over HTTPS/WSS | [Hub Relay Connector](plugin/README.md) | iOS or [Web](../apps/web/README.md) with a `hhhub://` invitation |
-| Self-Hosted Direct over HTTPS/WSS | [Self-Hosted Direct](direct-plugin/README.md) | iOS or Web with a compatible `hhhub://` invitation by default, or `hhdirect://` on supported clients |
+| Hub over HTTPS/WSS | [Hub Relay Connector](plugin/README.md) | iOS or [Web](../apps/web/README.md) with a `hhpair://` invitation |
+| Self-Hosted Direct over HTTPS/WSS | [Self-Hosted Direct](direct-plugin/README.md) | iOS or Web with a `hhpair://` invitation |
 | Existing mobile Direct TLS | Built-in multi-device access | [Mobile](../apps/mobile/README.md) with a `hhpair://` invitation |
 
 ## Upgrade and pair again
 
-Version 0.2.0 requires **Desktop with host-authorized connector management** and **Runtime with the request-scoped `remoteTransport` API**, account-bound device sessions and the restricted device Gateway. Node.js 22 alone is insufficient.
+This source tree uses **0.3.0-dev.0** connectors with `hhpair://v1?d=…`. The published 0.2.0 packages cannot encode these invitations. Use matching development builds of Desktop, Runtime, the installed connectors and Mobile or Web. The relay service needs no protocol change.
+
+Pairing requires **Desktop with host-authorized connector management** and **Runtime with the request-scoped `remoteTransport` API**, account-bound device sessions and the restricted device Gateway. Node.js 22 alone is insufficient.
 
 1. Disconnect and disable both legacy connectors on every host before upgrading. The 0.1.x plugins could read local Desktop credentials. Stop any old Runtime processes that still serve them.
-2. Update Desktop and Runtime together. Upgrade each installed connector to 0.2.0 before enabling it. An upgrade on just one side is insufficient. The updated Runtime blocks legacy connector activation.
-3. Sign in to a registered or external account on the Desktop that owns the host. Guests cannot issue invitations. Check the saved settings, reconnect and generate a new QR for **each** device. Legacy transport trust does not create a device grant.
+2. Update Desktop and Runtime together. Replace each installed connector with the matching build before enabling it. An upgrade on just one side is insufficient. The updated Runtime blocks legacy connector activation.
+3. Sign in to a registered or external account on the Desktop that owns the host. Guests cannot issue invitations even when the connector is running. Choose **Register or sign in** on the connector page to open the same Desktop dialog as **Settings → Multi-device**. Cancel to stay on the page. Transferring local data is optional. After signing in, Desktop returns to the connector and checks access for the current account. Install or enable the connector for that account and reconnect if prompted. If host authorization is missing, use the desktop that manages this Runtime. Check the saved settings, reconnect and generate a new QR for **each** device. Legacy transport trust does not create a device grant.
 4. Verify the account and main conversation. Revoke access from the connector or Desktop multi-device settings. Revocation closes live sync and blocks reconnection. After logout or session expiry, scan a fresh invitation.
 
 Both connectors can run together with distinct host keys. Runtime enforces the same account eligibility, grants, sessions and revocation for built-in Hub and both plugins. Only one invitation is valid per account across all transports, including Direct TLS. Switching accounts does not transfer paired devices. Platform labels are for display only. For legacy clients without a platform field, the fixed names `iPhone` and `Android Device` indicate iOS and Android. Other names display as Web.
@@ -67,14 +69,14 @@ The relay sees routing IDs, timing, traffic volumes and unverified User-Agent hi
 
 In the Runtime plugin manager, install and enable the package for your path.
 
-- **Hub** — Install `@justfeng/hi-harness-hub-plugin@0.2.0`. Open **Hub Relay Connector**, enter the relay's public HTTPS origin and the host token, then choose **Connect to Hub**. Wait for **Connected**. If registration returns HTTP 401, check the host token against the relay's environment.
-- **Self-Hosted Direct** — Install `@justfeng/hi-harness-direct-plugin@0.2.0`. Open **Self-Hosted Direct**, enter the HTTPS origin clients reach (for example `https://direct.example.com`) and choose the local listener address and port (default `7444`). Choose one of the following modes, then select **Start Service**.
+- **Hub** — Install the matching development build of `@justfeng/hi-harness-hub-plugin`. Open **Hub Relay Connector**, enter the relay's public HTTPS origin and the host token, then choose **Connect to Hub**. Wait for **Connected**. If registration returns HTTP 401, check the host token against the relay's environment.
+- **Self-Hosted Direct** — Install the matching development build of `@justfeng/hi-harness-direct-plugin`. Open **Self-Hosted Direct**, enter the HTTPS origin clients reach (for example `https://direct.example.com`) and choose the local listener address and port (default `7444`). Choose one of the following modes, then select **Start Service**.
   - **HTTPS** — Generate a local CA and server certificate, paste a PEM certificate chain and matching private key, or provide file paths on the Runtime host.
-  - **HTTP behind a TLS proxy** — For a proxy on the same machine, bind to `127.0.0.1:7444`. Serve HTTPS at the external origin. Follow the [Direct forwarding table](direct-plugin/README.md) to preserve paths, query strings and both WebSocket upgrades.
+  - **HTTP behind a TLS proxy** — For a proxy on the same machine, bind to `127.0.0.1:7444`. Serve HTTPS at the external origin. Follow the [Direct forwarding table](direct-plugin/README.md) to preserve paths, query strings and the WebSocket upgrade.
 
-Direct uses `hhhub://` by default so older apps and Web V4 can pair. Even if the client displays **Hub E2EE**, the invitation points to your plugin. Traffic goes directly to it without a Hub relay or Hub token.
+Built-in Hub and Hub Connector use `transport: "hub"` with `relayUrl`. Direct uses `transport: "direct-e2ee"` with `directUrl` and no relay. Mixed, untagged E2EE and expired invitations are rejected. Native Direct TLS keeps its original ticket and pin or CA validation.
 
-**Check certificate trust before pairing.** The compatible code carries no TLS pin. Use a certificate trusted by the client and valid for the external hostname. For a local CA, compare its SHA-256 fingerprint with Desktop before installing and trusting it on the client. Scanning a QR code cannot establish certificate trust.
+**Check certificate trust before pairing.** Use a certificate trusted by the client and valid for the external hostname. For a local CA, compare its SHA-256 fingerprint with Desktop before installing and trusting it on the client. Scanning a QR code cannot establish certificate trust.
 
 For a QR code that opens a browser, set the optional client Web URL before connecting. Enter the full trusted HTTPS deployment URL, ending directory paths with a slash. The Web client and relay have different URLs.
 
@@ -84,7 +86,7 @@ For a QR code that opens a browser, set the optional client Web URL before conne
 2. For either connector on iOS, scan the QR code, choose a QR image from Photos or open the native link. For Web, open the Web QR link or paste the invitation into the connection page.
 3. Confirm that the host lists the device. Open a conversation and check that a new message arrives on both ends. **Revoke** on the host terminates the device's access. Removing a browser profile only clears the local copy.
 
-For clients that support `hhdirect://`, choose **Show hhdirect code** in Self-Hosted Direct. With a locally generated or self-signed certificate, this code includes a public-key pin for the app. Browsers still require a trusted certificate chain. Both code formats share one invitation. Generate a new one for each device.
+Direct includes a public-key pin for the app with locally generated or self-signed certificates. Browsers still require a trusted certificate chain.
 
 ## Deploy the static Web client
 

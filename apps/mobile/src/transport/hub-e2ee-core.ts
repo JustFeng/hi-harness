@@ -38,6 +38,8 @@ function openChannel(
   options: ChannelOptions,
 ) {
   const { hostId, directUrl, relayUrl, tlsFingerprintSha256 } = endpoint;
+  if (directUrl !== undefined && (relayUrl !== undefined || !directUrl.startsWith('https://')))
+    throw new Error('invalid_direct_origin');
   const baseUrl = relayOrigin(directUrl ?? relayUrl ?? '', options).replace(/^ws/, 'http');
   if (directUrl && options.directChannel) {
     return {

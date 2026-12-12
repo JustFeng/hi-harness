@@ -16,7 +16,7 @@ import './style.css';
 import { deviceProfile } from './device-info';
 import { DeviceField, StatusPill } from './Connection';
 
-let invite = /^#(?:\/pair\?d=|pair=|d=)/.test(location.hash) ? location.hash : '';
+let invite = /^#\/pair\?d=/.test(location.hash) ? location.hash : '';
 if (invite) history.replaceState(history.state, '', location.pathname + location.search);
 
 export interface Session {
@@ -185,7 +185,7 @@ function Connect({
             id="uri"
             autoComplete="off"
             type="password"
-            placeholder="hhhub://… / hhdirect://… / https://…"
+            placeholder="hhpair://… / https://…#/pair?d=…"
             value={uri}
             onChange={(e) => setUri(e.target.value)}
           />

@@ -166,22 +166,10 @@ function resolveTrustFetch(options: {
  */
 export function parsePairingUri(uri: string): ParsedPairingTicket {
   const trimmed = uri.trim();
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error('Invalid pairing URI');
-  }
-  const isV1Scheme =
-    parsed.protocol === 'hhpair:' &&
-    (parsed.host === 'v1' || (parsed.host === '' && parsed.pathname === '//v1'));
-  if (!isV1Scheme) {
+  if (!trimmed.startsWith('hhpair://v1?'))
     throw new Error('Unsupported pairing URI scheme or version');
-  }
-  const encoded = parsed.searchParams.get('d');
-  if (!encoded) {
-    throw new Error('Missing pairing payload');
-  }
+  const encoded = /^hhpair:\/\/v1\?d=([A-Za-z0-9_-]+)$/.exec(trimmed)?.[1];
+  if (!encoded) throw new Error('Invalid pairing URI');
   let raw: unknown;
   try {
     raw = JSON.parse(decodeBase64UrlToUtf8(encoded));
@@ -193,6 +181,12 @@ export function parsePairingUri(uri: string): ParsedPairingTicket {
   }
   const payload = raw as Record<string, unknown>;
   if (payload['v'] !== 1) throw new Error('Unsupported pairing payload version');
+  if (
+    Object.keys(payload).some(
+      (key) => !['v', 'rid', 'name', 'code', 'trustMode', 'fp', 'eps', 'exp'].includes(key),
+    )
+  )
+    throw new Error('Unexpected pairing field');
   const runtimeId = payload['rid'];
   const hostName = payload['name'];
   const pairingCode = payload['code'];

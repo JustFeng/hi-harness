@@ -125,7 +125,15 @@ export function createHubAccessManager(
       },
       async createPairInvite(input) {
         const remote = await current('/pair-invite');
-        return remote.invite(owner, { relayUrl: input.relayUrl, hostName: input.hostName });
+        if (
+          id === 'direct-lan-connector'
+            ? !input.directUrl || input.relayUrl !== undefined
+            : !input.relayUrl ||
+              input.directUrl !== undefined ||
+              input.tlsFingerprintSha256 !== undefined
+        )
+          throw new ApplicationError('invalid_request', 'Connector transport mismatch');
+        return remote.invite(owner, input);
       },
       async clearPairInvites() {
         return (await current('/pair-clear')).clear(owner);

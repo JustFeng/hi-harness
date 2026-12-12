@@ -7,6 +7,7 @@ import {
 } from '@hi-harness/contracts';
 import { readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import { startHubLoopbackGateway, type GatewayDependencies } from '@hi-harness/gateway';
+import type { RemotePairingTarget } from '@hi-harness/plugin-sdk';
 import type { AccountAuthentication } from '@hi-harness/identity';
 import {
   createSecureHost,
@@ -304,7 +305,7 @@ export async function createRemoteHost(
   return {
     host,
     forget,
-    invite(owner: RequestContext, input: { relayUrl: string; hostName: string }) {
+    invite(owner: RequestContext, input: RemotePairingTarget) {
       return serialize(async () => {
         if (stopped) denied();
         const issued = await accounts.createPairing(owner);

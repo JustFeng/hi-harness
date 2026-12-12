@@ -16,11 +16,11 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { detectQrFromImageUri } from '../../transport/hub-crypto';
 import {
-  isHubPairingUri,
-  parseHubPairingUri,
+  isPairingLink,
+  parseMobilePairingUri,
   type HubPairingInvite,
 } from '@hi-harness/secure-transport/client';
-import { parsePairingUri, type ParsedPairingTicket } from '@hi-harness/client-sdk';
+import type { ParsedPairingTicket } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
@@ -99,16 +99,9 @@ export function ConnectionFlowScreen({
     const trimmed = pasteValue.trim();
     if (!trimmed) return {};
     try {
-      return {
-        ticket: isHubPairingUri(trimmed) ? parseHubPairingUri(trimmed) : parsePairingUri(trimmed),
-      };
-    } catch (error) {
-      return {
-        error:
-          isHubPairingUri(trimmed) || !(error instanceof Error)
-            ? t('connect.pasteInvalid')
-            : error.message,
-      };
+      return { ticket: parseMobilePairingUri(trimmed) };
+    } catch {
+      return { error: t('connect.pasteInvalid') };
     }
   }, [pasteValue, t]);
 
@@ -141,14 +134,14 @@ export function ConnectionFlowScreen({
     if (!trimmed || !parsedPaste.ticket) return;
     setPasteSheetOpen(false);
     setPasteValue('');
-    if ((await pairWithUri(trimmed)) && isHubPairingUri(trimmed)) onCancelAdding?.();
+    if (await pairWithUri(trimmed)) onCancelAdding?.();
   };
 
   const pairScannedCode = async (data: string) => {
     const uri = data.trim();
-    if (!uri.startsWith('hhpair://') && !isHubPairingUri(uri)) return false;
+    if (!isPairingLink(uri)) return false;
     setStep('welcome');
-    if ((await pairWithUri(uri)) && isHubPairingUri(uri)) onCancelAdding?.();
+    if (await pairWithUri(uri)) onCancelAdding?.();
     return true;
   };
 

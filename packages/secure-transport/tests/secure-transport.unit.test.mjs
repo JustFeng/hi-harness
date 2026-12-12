@@ -9,13 +9,13 @@ import {
   generateIdentity,
   pairDevice,
   formatHubPairingUri,
-  formatDirectPairingUri,
+  parseMobilePairingUri,
   parseHubPairingUri,
   createHubRelayChannel,
   createAutoChannel,
   ReplayWindow,
   setCryptoProvider,
-  isHubPairingUri,
+  isPairingLink,
 } from '../dist/index.js';
 
 async function setup(now = Date.now, authority) {
@@ -83,12 +83,12 @@ test('strict Hub URI, origin and expiry policy', async () => {
   assert.equal(parseHubPairingUri(local, dev).hostId, invite.hostId);
   assert.throws(() => formatHubPairingUri({ ...invite, relayUrl: 'http://external.example' }, dev));
 });
-test('Web QR fragments follow the same ticket and relay rules as hhhub URIs', async () => {
+test('Web QR fragments follow the same ticket and relay rules as hhpair URIs', async () => {
   const { invite } = await setup();
   const data = formatHubPairingUri(invite).split('?d=')[1];
-  for (const base of ['https://example.org/mobile/#/pair?d=', 'https://example.org/#d=']) {
+  for (const base of ['https://example.org/mobile/#/pair?d=', 'https://example.org/#/pair?d=']) {
     const url = base + data;
-    assert.ok(isHubPairingUri(url));
+    assert.ok(isPairingLink(url));
     assert.deepEqual(parseHubPairingUri(url), invite);
     for (const bad of [
       url.replace('https:', 'http:'),
@@ -104,7 +104,7 @@ test('Web QR fragments follow the same ticket and relay rules as hhhub URIs', as
     { allowInsecureLoopbackHttp: true },
   );
   assert.throws(
-    () => parseHubPairingUri(local.replace('hhhub://v1?', 'https://app.example/#/pair?')),
+    () => parseHubPairingUri(local.replace('hhpair://v1?', 'https://app.example/#/pair?')),
     /insecure_relay_origin/,
   );
 });
@@ -121,25 +121,23 @@ test('Direct E2EE pairing URIs, optional SPKI pin, Web QR fragments and unwrappe
     tlsFingerprintSha256: pin,
     hostName: 'Home Server',
   });
-  const caUri = formatDirectPairingUri(caInvite);
-  const pinUri = formatDirectPairingUri(pinInvite);
-  assert.ok(caUri.startsWith('hhdirect://v1?d='));
-  assert.ok(isHubPairingUri(caUri));
+  const caUri = formatHubPairingUri(caInvite);
+  const pinUri = formatHubPairingUri(pinInvite);
+  assert.ok(caUri.startsWith('hhpair://v1?d='));
+  assert.ok(isPairingLink(caUri));
   assert.deepEqual(parseHubPairingUri(caUri), caInvite);
   assert.deepEqual(parseHubPairingUri(pinUri), pinInvite);
-  assert.equal(formatHubPairingUri(caInvite), caUri);
+  assert.deepEqual(parseMobilePairingUri(caUri), caInvite);
 
-  const webDirect = 'https://web.example.com/#/pair?d=' + pinUri.slice('hhdirect://v1?d='.length);
-  assert.ok(isHubPairingUri(webDirect));
+  const webDirect = 'https://web.example.com/#/pair?d=' + pinUri.slice('hhpair://v1?d='.length);
+  assert.ok(isPairingLink(webDirect));
   assert.deepEqual(parseHubPairingUri(webDirect), pinInvite);
 
   // Scheme and field validation
-  assert.throws(() => parseHubPairingUri(caUri.replace('hhdirect://', 'hhhub://')));
-  assert.throws(() =>
-    formatDirectPairingUri({ ...caInvite, directUrl: 'http://host.example.com' }),
-  );
-  assert.throws(() => formatDirectPairingUri({ ...caInvite, directUrl: 'wss://host.example.com' }));
-  assert.throws(() => formatDirectPairingUri({ ...caInvite, tlsFingerprintSha256: 'too-short' }));
+  assert.throws(() => parseHubPairingUri(caUri.replace('hhpair://', 'hhhub://')));
+  assert.throws(() => formatHubPairingUri({ ...caInvite, directUrl: 'http://host.example.com' }));
+  assert.throws(() => formatHubPairingUri({ ...caInvite, directUrl: 'wss://host.example.com' }));
+  assert.throws(() => formatHubPairingUri({ ...caInvite, tlsFingerprintSha256: 'too-short' }));
   assert.throws(() =>
     formatHubPairingUri({
       ...host.createPairInvite({ relayUrl: 'https://relay.example', hostName: 'H' }),
@@ -469,4 +467,54 @@ test('replacing a key registration invalidates its old session even with identic
   assert.equal(frames.at(-1).sessionId, previous);
   await first.chat.request('/v1/me');
   assert.notEqual(first.sessionId, previous);
+});
+
+test('hhpair distinguishes Phase 1, Hub and Direct without a fallback parser', async () => {
+  const { invite, host } = await setup();
+  const direct = host.createPairInvite({ directUrl: 'https://direct.example' });
+  assert.throws(
+    () => createHubRelayChannel({ ...direct, relayUrl: invite.relayUrl }),
+    /invalid_direct_origin/,
+  );
+  const tls = {
+    v: 1,
+    rid: 'runtime',
+    name: 'Mac',
+    code: 'one-use',
+    trustMode: 'ca',
+    eps: ['https://direct.example'],
+    exp: Math.floor(Date.now() / 1000) + 60,
+  };
+  const encode = (value) =>
+    'hhpair://v1?d=' + Buffer.from(JSON.stringify(value)).toString('base64url');
+  assert.equal(parseMobilePairingUri(encode(tls)).runtimeId, tls.rid);
+  assert.deepEqual(parseMobilePairingUri(encode(invite)), invite);
+  assert.deepEqual(parseMobilePairingUri(encode(direct)), direct);
+  for (const value of [
+    { ...invite, transport: undefined },
+    { ...direct, transport: undefined },
+    { ...direct, transport: 'hub' },
+    { ...invite, transport: 'direct-e2ee' },
+    { ...direct, relayUrl: invite.relayUrl },
+    { ...invite, directUrl: direct.directUrl },
+    { ...invite, expiresAt: undefined },
+    { ...invite, ...tls },
+    { ...tls, pairCode: 'other' },
+    { ...tls, transport: 'other' },
+    { ...tls, directUrl: direct.directUrl },
+    { ...tls, fp: 'A'.repeat(43) },
+  ])
+    assert.throws(() => parseMobilePairingUri(encode(value)));
+  for (const old of ['hhhub', 'hhdirect']) {
+    const uri = encode(invite).replace('hhpair', old);
+    assert.equal(isPairingLink(uri), false);
+    assert.throws(() => parseMobilePairingUri(uri));
+    assert.throws(() => parseHubPairingUri(uri));
+  }
+  for (const extra of ['&d=duplicate', '#fragment', '&trustMode=ca'])
+    assert.throws(() => parseMobilePairingUri(encode(tls) + extra));
+  assert.throws(() =>
+    parseMobilePairingUri(encode(tls).replace('hhpair://v1?', 'https://app.example/#/pair?')),
+  );
+  host.closeAll();
 });

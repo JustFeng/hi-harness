@@ -179,13 +179,12 @@ test('Direct migrates saved settings after enablement and applies HTTPS, PEM and
     (await (await fetch(proxy.listenAddress + '/healthz')).json()).hostId,
     running.hostId,
   );
-  const { invite, hhhubUri, directUri, qrDataUrl } = (await routes.get('POST /pair-invite')()).body;
-  assert.equal(invite.relayUrl, 'https://proxy.example');
+  const { invite, pairingUri, qrDataUrl } = (await routes.get('POST /pair-invite')()).body;
+  assert.equal(invite.relayUrl, undefined);
+  assert.equal(invite.directUrl, 'https://proxy.example');
   assert.equal(invite.tlsFingerprintSha256, undefined);
-  assert.equal(invite.directUrl, undefined);
-  assert.equal(parseHubPairingUri(directUri).directUrl, 'https://proxy.example');
-  assert.equal(parseHubPairingUri(directUri).tlsFingerprintSha256, undefined);
-  assert.equal(qrDataUrl, await QRCode.toDataURL(hhhubUri, { width: 512, margin: 4 }));
+  assert.deepEqual(parseHubPairingUri(pairingUri), invite);
+  assert.equal(qrDataUrl, await QRCode.toDataURL(pairingUri, { width: 512, margin: 4 }));
   const occupied = createServer();
   await new Promise((resolve) => occupied.listen(0, '127.0.0.1', resolve));
   t.after(() => occupied.close());
@@ -224,17 +223,15 @@ test(
       await connector.close();
       await rm(stateDir, { recursive: true, force: true });
     });
-    const {
-      directUri,
-      directQrDataUrl,
-      invite: hubInvite,
-    } = await connector.createDirectPairInvite(connector.host);
-    const invite = parseHubPairingUri(directUri);
+    const { pairingUri, pairUrl, qrDataUrl, invite } = await connector.createDirectPairInvite(
+      connector.host,
+    );
+    assert.equal(invite.transport, 'direct-e2ee');
     assert.equal(invite.relayUrl, undefined);
-    assert.equal(invite.pairCode, hubInvite.pairCode);
     assert.equal(invite.tlsFingerprintSha256, connector.spkiFingerprintSha256);
-    assert.equal(directQrDataUrl, await QRCode.toDataURL(directUri, { width: 512, margin: 4 }));
-    assert.deepEqual(JSON.parse(Buffer.from(directUri.split('=')[1], 'base64url')), invite);
+    assert.deepEqual(parseHubPairingUri(pairingUri), invite);
+    assert.deepEqual(parseHubPairingUri(pairUrl), invite);
+    assert.equal(qrDataUrl, await QRCode.toDataURL(pairUrl, { width: 512, margin: 4 }));
     const ca = await readFile(stateDir + '/tls/ca.crt');
     function send(path, body) {
       return new Promise((resolve, reject) => {
@@ -332,7 +329,7 @@ test('external origins are HTTPS and independent of the listener', () => {
 });
 
 test(
-  'legacy Hub invitations terminate locally with strict targets and shared E2EE trust',
+  'Direct exposes one invitation and only direct RPC and sync endpoints',
   { timeout: 10000 },
   async (t) => {
     const stateDir = await mkdtemp(tmpdir() + '/hh-direct-');
@@ -359,36 +356,23 @@ test(
       await rm(stateDir, { recursive: true, force: true });
     });
     const ca = await readFile(stateDir + '/tls/ca.crt');
-    const { invite, hhhubUri, pairUrl, qrDataUrl, directUri } =
-      await connector.createDirectPairInvite(connector.host);
-    assert.ok(hhhubUri.startsWith('hhhub://v1?d='));
-    const data = hhhubUri.split('=')[1];
-    const decoded = JSON.parse(Buffer.from(data, 'base64url'));
-    // The original app rejects any additional fields, even a valid SPKI pin.
-    assert.deepEqual(Object.keys(decoded).sort(), [
-      'expiresAt',
-      'hostDhPublic',
-      'hostId',
-      'hostName',
-      'hostSignPublic',
-      'pairCode',
-      'relayUrl',
-      'v',
-    ]);
-    assert.deepEqual(decoded, invite);
-    assert.equal(invite.relayUrl, connector.directUrl);
+    const result = await connector.createDirectPairInvite(connector.host);
+    const { invite, pairingUri, pairUrl, qrDataUrl } = result;
+    assert.deepEqual(Object.keys(result).sort(), ['invite', 'pairUrl', 'pairingUri', 'qrDataUrl']);
+    assert.ok(pairingUri.startsWith('hhpair://v1?d='));
+    const data = pairingUri.split('=')[1];
+    assert.equal(invite.directUrl, connector.directUrl);
     assert.equal(pairUrl, 'https://client.example/v4/#/pair?d=' + data);
-    assert.equal(qrDataUrl, await QRCode.toDataURL(pairUrl, { width: 512, margin: 4 }));
     assert.deepEqual(parseHubPairingUri(pairUrl), invite);
-    const { hostId, relayUrl } = invite;
-    const deviceIdentity = await generateIdentity();
-    const deviceId = deviceIdentity.id;
-    const other = hostId === '0'.repeat(24) ? '1'.repeat(24) : '0'.repeat(24);
+    assert.equal(qrDataUrl, await QRCode.toDataURL(pairUrl, { width: 512, margin: 4 }));
+    const { hostId, directUrl } = invite;
+    const deviceIdentity = await generateIdentity(),
+      deviceId = deviceIdentity.id;
     const wire = [];
     function send(path, body, method = body ? 'POST' : 'GET') {
       return new Promise((resolve, reject) => {
         const req = request(
-          relayUrl + path,
+          directUrl + path,
           { ca, method, headers: { 'Content-Type': 'application/json' } },
           async (res) => {
             let raw = '';
@@ -407,27 +391,11 @@ test(
         req.end(raw);
       });
     }
-    const rpc = '/v1/relay/rpc';
-    const probe = '/v1/relay/host-status?hostId=';
-    assert.deepEqual(await send(probe + hostId), {
-      status: 200,
-      origin: '*',
-      data: { ok: true, hostId, online: true },
-    });
-    assert.equal((await send(probe + other)).data.online, false);
-    assert.equal((await send(probe + hostId + '&hostId=' + other)).status, 400);
-    assert.equal((await send('/v1/relay/host-status')).status, 400);
+    const rpc = '/v1/e2ee/rpc';
+    assert.equal((await send('/v1/relay/rpc', {})).status, 404);
+    assert.equal((await send('/v1/relay/host-status?hostId=' + hostId)).status, 404);
     assert.equal((await send(rpc, null, 'OPTIONS')).status, 204);
-    const wrap = (envelope) => ({ targetHostId: hostId, deviceId, envelope });
-    assert.equal((await send(rpc, { ...wrap({ hostId }), targetHostId: other })).status, 503);
-    assert.equal((await send(rpc, wrap({ hostId: other }))).status, 400);
-    assert.equal((await send(rpc, { hostId })).status, 400);
-    const url =
-      relayUrl.replace('https:', 'wss:') +
-      '/v1/relay/stream?role=client&hostId=' +
-      hostId +
-      '&deviceId=' +
-      deviceId;
+    const url = directUrl.replace('https:', 'wss:') + '/v1/e2ee/stream';
     function rejectUpgrade(target) {
       return new Promise((resolve, reject) => {
         const ws = new WebSocket(target, { ca });
@@ -442,31 +410,15 @@ test(
         });
       });
     }
-    assert.equal(await rejectUpgrade(url.replace(hostId, other)), 503);
-    assert.equal(await rejectUpgrade(url.replace('role=client', 'role=host')), 400);
-    assert.equal(await rejectUpgrade(url.replace('/stream?', '/host?')), 404);
-    const wrongFrame = new WebSocket(url, { ca });
-    await new Promise((resolve, reject) => {
-      wrongFrame.on('open', () =>
-        wrongFrame.send(
-          JSON.stringify({
-            ...wrap({ hostId, deviceId, type: 'client_hello' }),
-            targetHostId: other,
-          }),
-        ),
-      );
-      wrongFrame.on('message', () => reject(new Error('Wrong target reached secure host')));
-      wrongFrame.on('error', reject);
-      wrongFrame.on('close', resolve);
-    });
+    assert.equal(await rejectUpgrade(url.replace('/e2ee/', '/relay/')), 404);
     const channel = createHubRelayChannel({
       hostId,
-      relayUrl,
+      directUrl,
       deviceId,
       async fetchImpl(target, init) {
-        assert.equal(target, relayUrl + rpc);
+        assert.equal(target, directUrl + rpc);
         const result = await send(rpc, JSON.parse(init.body), init.method);
-        assert.deepEqual(Object.keys(result.data), ['envelope']);
+        assert.equal(result.data.envelope, undefined);
         return Response.json(result.data, { status: result.status });
       },
       WebSocketImpl: class extends WebSocket {
@@ -474,7 +426,7 @@ test(
           assert.equal(target, url);
           super(target, { ca });
           this.on('message', (raw) => {
-            assert.deepEqual(Object.keys(JSON.parse(raw)), ['envelope']);
+            assert.equal(JSON.parse(raw).envelope, undefined);
             wire.push(String(raw));
           });
         }
@@ -486,7 +438,7 @@ test(
     });
     const options = { ...invite, channel, deviceIdentity, agentId: 'qa' };
     await pairDevice({ ...options, deviceName: 'Private phone' });
-    const direct = parseHubPairingUri(directUri);
+    const direct = parseHubPairingUri(pairUrl);
     await assert.rejects(
       pairDevice({
         ...direct,

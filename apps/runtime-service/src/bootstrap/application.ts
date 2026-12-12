@@ -729,8 +729,11 @@ async function startWithProvider(
     (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
     validateActivation({ id, version }) {
-      if ((id === 'hub-connector' || id === 'direct-lan-connector') && /^0\.[01]\./.test(version))
-        throw new ApplicationError('forbidden', 'Update the remote connector before enabling it');
+      if ((id === 'hub-connector' || id === 'direct-lan-connector') && /^0\.[012]\./.test(version))
+        throw new ApplicationError(
+          'plugin_upgrade_required',
+          'This Runtime requires a connector with hhpair support. Upgrade the connector and client together before pairing again.',
+        );
     },
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),

@@ -34,6 +34,8 @@ export function createHubRelayChannel({
   const route = directUrl ? 'e2ee' : 'relay';
   const wrap = (envelope: Frame) =>
     JSON.stringify(directUrl ? envelope : { targetHostId: hostId, deviceId, envelope });
+  if (directUrl !== undefined && (relayUrl !== undefined || !directUrl.startsWith('https://')))
+    throw new Error('invalid_direct_origin');
   const normalized = relayOrigin(directUrl ?? relayUrl ?? '', directUrl ? {} : policy).replace(
     /^ws/,
     'http',

@@ -170,6 +170,7 @@ export async function createSecureHost({
     const cleanHostName = typeof hostName === 'string' ? hostName.trim().slice(0, 64) : '';
     return {
       v: 1,
+      transport: directUrl ? 'direct-e2ee' : 'hub',
       hostId: identity.id,
       hostName: cleanHostName || 'Runtime',
       hostSignPublic: identity.signPublic,

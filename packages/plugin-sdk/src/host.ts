@@ -573,7 +573,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       entry.state = 'enabled';
     } catch (error) {
       entry.state = 'error';
-      entry.error = 'Plugin enable failed; inspect host logs';
+      entry.error =
+        error instanceof ApplicationError && error.code === 'plugin_upgrade_required'
+          ? error.code
+          : 'Plugin enable failed; inspect host logs';
       await dispose(entry).catch((cleanupError) => deps.onError?.(cleanupError, manifest.id));
       deps.onError?.(error, manifest.id);
       throw error;
@@ -768,6 +771,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       const id = source.manifest.id;
       if (reserved(id) || entries.get(id) !== previous)
         throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
+      // Reject incompatible packages before stopping or replacing an installed version.
+      deps.validateActivation?.(prepared.registration.definition.manifest);
       const oldSource = previous?.settings.source;
       if (oldSource && source.manifest.kind !== oldSource.manifest.kind)
         throw new ApplicationError('conflict', 'Plugin family cannot change');
@@ -898,7 +903,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             };
           }
           if (entry.state !== 'enabled')
-            await activate(entry, true).catch(() => {
+            await activate(entry, true).catch((error) => {
+              if (error instanceof ApplicationError && error.code === 'plugin_upgrade_required')
+                throw error;
               throw new ApplicationError('unavailable', 'Extension activation failed');
             });
           return {

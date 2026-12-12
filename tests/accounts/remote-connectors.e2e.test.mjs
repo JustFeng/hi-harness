@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { randomBytes } from 'node:crypto';
+import { checkServerIdentity, getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { randomBytes, createHash, X509Certificate } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
+import WebSocket from 'ws';
 import { tmpdir } from 'node:os';
 import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -13,8 +15,7 @@ import { connectorPackage } from '../support/remote-connector.mjs';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { startHubRelayServer } from '../../packages/hub-relay/dist/index.js';
-import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
-import { createDeviceClient } from '../../packages/client-sdk/dist/index.js';
+import { createChatClient, createDeviceClient } from '../../packages/client-sdk/dist/index.js';
 import {
   pairHubWithUri,
   createHubAuthenticatedTransport,
@@ -26,7 +27,47 @@ import {
 
 const secret = () => randomBytes(32).toString('hex');
 
-async function fixture(t, direct, legacy = false) {
+// Use real TLS in place of the mobile OS adapter. Check both the test CA and the QR pin.
+function directChannel(directUrl, hostId, deviceId, pin) {
+  assert.ok(pin);
+  const tls = {
+    agent: false,
+    checkServerIdentity(host, peer) {
+      const error = checkServerIdentity(host, peer);
+      if (error) return error;
+      const key = new X509Certificate(peer.raw).publicKey.export({ type: 'spki', format: 'der' });
+      if (createHash('sha256').update(key).digest('base64url') !== pin)
+        return new Error('SPKI mismatch');
+    },
+  };
+  return createHubRelayChannel({
+    directUrl,
+    hostId,
+    deviceId,
+    fetchImpl(url, init) {
+      return new Promise((resolve, reject) => {
+        const req = httpsRequest(
+          url,
+          { ...tls, method: init.method, headers: init.headers, signal: init.signal ?? undefined },
+          async (res) => {
+            const chunks = [];
+            for await (const data of res) chunks.push(data);
+            resolve(new Response(Buffer.concat(chunks), { status: res.statusCode }));
+          },
+        );
+        req.on('error', reject);
+        req.end(init.body);
+      });
+    },
+    WebSocketImpl: class extends WebSocket {
+      constructor(url) {
+        super(url, tls);
+      }
+    },
+  });
+}
+
+async function fixture(t, direct, legacy = undefined) {
   const dir = await mkdtemp(join(tmpdir(), 'hh-connectors-'));
   const ca = getCACertificates();
   let service,
@@ -49,7 +90,10 @@ async function fixture(t, direct, legacy = false) {
     await installPluginPackage(pkg.name, join(dir, 'plugins/npm/legacy'));
     await writeFile(
       extension,
-      (await readFile(extension, 'utf8')).replace("version: '0.2.0'", "version: '0.1.0'"),
+      (await readFile(extension, 'utf8')).replace(
+        "version: '" + pkg.version + "'",
+        "version: '" + legacy + "'",
+      ),
     );
   }
   const catalog = join(dir, 'catalog.json'),
@@ -66,6 +110,24 @@ async function fixture(t, direct, legacy = false) {
   await writeFile(catalog, JSON.stringify({ version: 1, plugins }));
   const host = secret();
   if (!direct) relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+  // Register the same chat routes Mobile uses. Debug execution only serves the core conversation API.
+  const runtimeConfigPath = join(dir, 'profiles.json');
+  await writeFile(
+    runtimeConfigPath,
+    JSON.stringify({
+      profiles: [
+        {
+          profileId: 'claude-code',
+          kind: 'claude-code',
+          cwd: dir,
+          command: process.execPath,
+          commandArgs: [
+            resolve('packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs'),
+          ],
+        },
+      ],
+    }),
+  );
   const config = readConfig(
     {},
     {
@@ -78,6 +140,7 @@ async function fixture(t, direct, legacy = false) {
       ],
       agent: { config: { workspaceRoot: join(dir, 'agents') } },
       pluginCatalog: catalog,
+      runtimeConfigPath,
       ...(legacy ? { pluginDefaults: { [id]: { enabled: true } } } : {}),
     },
   );
@@ -85,9 +148,7 @@ async function fixture(t, direct, legacy = false) {
     proxy?.close();
     await service?.stop();
     service = await startRuntimeService(config, {
-      context: debugContext,
       installPluginPackage,
-      createExecution: ({ storage }) => createDebugExecution(storage, 0),
       discoverLocalIps: () => [],
     });
     const desktop = desktopAccounts({ url: service.url, token: host }, dir, {
@@ -207,14 +268,19 @@ async function fixture(t, direct, legacy = false) {
 
 for (const direct of [false, true]) {
   const label = direct ? 'Self-Hosted Direct' : 'Hub Connector';
-  test(
-    label + ' rejects a simulated legacy manifest before activation',
-    { timeout: 30000 },
-    async (t) => {
-      const { api, id } = await fixture(t, direct, true);
-      await api('plugins/' + id + '/enable', {}, 403);
-    },
-  );
+  for (const version of ['0.1.0', '0.2.0'])
+    test(
+      label + ' rejects a simulated ' + version + ' manifest before activation',
+      { timeout: 30000 },
+      async (t) => {
+        const { api, id } = await fixture(t, direct, version);
+        const entry = (await api('plugins')).items.find((item) => item.manifest.id === id);
+        assert.equal(entry.error, 'plugin_upgrade_required');
+        assert.deepEqual(entry.routes, []);
+        const denial = await api('plugins/' + id + '/enable', {}, 403);
+        assert.equal(denial.error, 'plugin_upgrade_required');
+      },
+    );
   for (const upgrade of [false, true])
     test(
       label + ' through desktop proxy, ' + (upgrade ? 'retained guest data' : 'independent email'),
@@ -235,7 +301,8 @@ for (const direct of [false, true]) {
         const initial = await getMain();
         await install();
         await connect();
-        await plugin('pair-invite', {}, 403);
+        assert.equal((await plugin('status')).pairingAccount, 'guest');
+        await plugin('pair-invite', { pairingAccount: 'eligible' }, 403);
         assert.deepEqual((await api('devices')).items, []);
         await plugin('disconnect', {});
         const owner = await register('owner', upgrade ? guest.account.accountId : undefined);
@@ -244,17 +311,36 @@ for (const direct of [false, true]) {
         await install();
         if (upgrade) assert.equal(initial.conversationId, main.conversationId);
         await connect();
+        assert.equal((await plugin('status')).pairingAccount, 'eligible');
         await missingCredential();
         const cleared = await plugin('pair-invite', {});
         assert.equal((await plugin('pair-clear', {})).cleared, 1);
-        const policy = { allowInsecureLoopbackHttp: true };
+        const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
         await assert.rejects(
-          pairHubWithUri(cleared.hhhubUri, policy),
+          pairHubWithUri(cleared.pairingUri, policy),
           /invalid_or_expired_pair_code/,
         );
-        const { hhhubUri, invite, qrDataUrl } = await plugin('pair-invite', {});
+        const { pairingUri, invite, qrDataUrl } = await plugin('pair-invite', {});
+        assert.ok(pairingUri.startsWith('hhpair://v1?d='));
+        assert.equal(invite.transport, direct ? 'direct-e2ee' : 'hub');
+        assert.equal(Boolean(invite.directUrl), direct);
+        assert.equal(Boolean(invite.relayUrl), !direct);
+        if (direct) {
+          await assert.rejects(pairHubWithUri(pairingUri), /pinning unavailable/);
+          const wrongPin = {
+            ...invite,
+            tlsFingerprintSha256: randomBytes(32).toString('base64url'),
+          };
+          await assert.rejects(
+            pairHubWithUri(
+              'hhpair://v1?d=' + Buffer.from(JSON.stringify(wrongPin)).toString('base64url'),
+              policy,
+            ),
+            /SPKI mismatch/,
+          );
+        }
         assert.match(qrDataUrl, /^data:image\/png/);
-        const mobile = await pairHubWithUri(hhhubUri, {
+        const mobile = await pairHubWithUri(pairingUri, {
           ...policy,
           deviceName: upgrade ? 'Android Device' : 'phone',
           ...(!upgrade ? { platform: 'ios' } : {}),
@@ -273,15 +359,24 @@ for (const direct of [false, true]) {
         assert.equal(me.accountId, owner.accountId);
         assert.ok(agents.items.length);
         assert.equal((await phone.gateway.main()).conversationId, main.conversationId);
+        const chat = createChatClient(phone, { includeEvents: true });
+        const info = await chat.mainConversation();
+        assert.equal(info.conversationId, main.conversationId);
+        assert.equal(
+          (await chat.get(info.conversationId, 40, { paged: true })).conversationId,
+          main.conversationId,
+        );
         await assert.rejects(phone.request('/v1/memory-store/status'), { status: 404 });
         const deviceId = mobile.deviceId;
         const open = async (address) => {
-          const channel = createHubRelayChannel({
-            ...invite,
-            ...policy,
-            relayUrl: address,
-            deviceId,
-          });
+          const channel = direct
+            ? directChannel(address, invite.hostId, deviceId, invite.tlsFingerprintSha256)
+            : createHubRelayChannel({
+                ...invite,
+                ...policy,
+                relayUrl: address,
+                deviceId,
+              });
           const sec = await createSecureTransport({
             ...invite,
             channel,
@@ -291,10 +386,13 @@ for (const direct of [false, true]) {
           t.after(() => sec.close());
           return sec;
         };
-        const first = await open(invite.relayUrl);
+        const first = await open(invite.directUrl ?? invite.relayUrl);
         const duplicate = await plugin('pair-invite', {});
         await assert.rejects(
-          pairHubWithUri(duplicate.hhhubUri, { ...policy, deviceIdentity: mobile.deviceIdentity }),
+          pairHubWithUri(duplicate.pairingUri, {
+            ...policy,
+            deviceIdentity: mobile.deviceIdentity,
+          }),
         );
         assert.equal((await api('devices')).items.length, 1);
         await first.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'Updated' });
@@ -331,7 +429,7 @@ for (const direct of [false, true]) {
         );
         await assert.rejects(sec.chat.request('/v1/me'), /untrusted_device/);
         await assert.rejects(open(address), /untrusted_device/);
-        const issue = async () => (await plugin('pair-invite', {})).hhhubUri;
+        const issue = async () => (await plugin('pair-invite', {})).pairingUri;
         const scan = (uri) =>
           pairHubWithUri(uri, {
             ...policy,
@@ -368,7 +466,7 @@ for (const direct of [false, true]) {
         if (direct) {
           const web = await import('../../apps/web/src/hub-e2ee.ts');
           const fresh = await plugin('pair-invite', {});
-          const browser = await web.connect(await web.pair(fresh.hhhubUri, 'Browser'));
+          const browser = await web.connect(await web.pair(fresh.pairingUri, 'Browser'));
           t.after(() => browser.close());
           const current = await browser.request('/v1/auth/session');
           assert.equal(current.account.accountId, owner.accountId);

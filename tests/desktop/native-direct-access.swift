@@ -113,7 +113,7 @@ enum CollectorApp {
                             preconditionFailure("Unowned connector must not authorize pairing")
                         } catch let err as BridgeError where err.code == "forbidden" {}
                         let invite = try await owned.request(route + "pair-invite", post: true, body: [:]) as? [String: Any]
-                        uris.append(invite!["hhhubUri"] as! String)
+                        uris.append(invite!["pairingUri"] as! String)
                         let cleared = try await owned.request(route + "pair-clear", post: true, body: [:]) as? [String: Any]
                         precondition(cleared?["cleared"] as? Int == 1)
                         _ = try await owned.request(route + "disconnect", post: true, body: [:])

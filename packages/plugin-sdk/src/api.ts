@@ -139,6 +139,10 @@ export interface PluginNotifications {
   conversation: import('@hi-harness/contracts').ConversationChange;
   event: Event;
 }
+export type RemotePairingTarget = { hostName: string } & (
+  | { relayUrl: string; directUrl?: never; tlsFingerprintSha256?: never }
+  | { directUrl: string; relayUrl?: never; tlsFingerprintSha256?: string }
+);
 export interface RemoteTransport {
   /** Only authenticated connector management requests receive this port. */
   open(): Promise<{
@@ -152,7 +156,7 @@ export interface RemoteTransport {
     blockedList(): unknown[];
     closeAll(): void;
   }>;
-  createPairInvite(input: { relayUrl: string; hostName: string }): Promise<unknown>;
+  createPairInvite(input: RemotePairingTarget): Promise<unknown>;
   clearPairInvites(): Promise<number>;
   renameDevice(id: string, alias: string): Promise<unknown>;
   revokeDevice(id: string): Promise<boolean>;

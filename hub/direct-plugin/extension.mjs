@@ -5,7 +5,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
-import { cleanLabel, formatDirectPairingUri, formatHubPairingUri } from './vendor/transport.js';
+import { cleanLabel, formatHubPairingUri } from './vendor/transport.js';
 import {
   detectLanHost,
   detectLanOrigins,
@@ -34,26 +34,6 @@ function clientIpFrom(req) {
   return req.socket?.remoteAddress?.replace(/^::ffff:/, '') ?? '';
 }
 
-// A Hub client wraps each encrypted frame. This listener owns exactly one host.
-function localEnvelope(packet, hostId, streamDeviceId) {
-  const frame = packet?.envelope;
-  if (
-    packet?.targetHostId !== hostId ||
-    frame?.hostId !== hostId ||
-    typeof packet.deviceId !== 'string' ||
-    !/^[a-f0-9]{24}$/.test(packet.deviceId) ||
-    (streamDeviceId !== undefined && packet.deviceId !== streamDeviceId) ||
-    (frame.type !== 'pair_req' && frame.deviceId !== packet.deviceId)
-  )
-    return null;
-  return frame;
-}
-
-function queryOf(req) {
-  const index = req.url.indexOf('?');
-  return new URLSearchParams(index < 0 ? '' : req.url.slice(index + 1));
-}
-
 function normalizeClientAppUrl(value) {
   const raw = typeof value === 'string' ? value.trim().replace(/#.*$/, '') : '';
   if (!raw) return '';
@@ -61,6 +41,8 @@ function normalizeClientAppUrl(value) {
   if (
     parsed.username ||
     parsed.password ||
+    raw.includes('?') ||
+    /[\s\\]/.test(raw) ||
     (parsed.protocol !== 'https:' &&
       !(parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)))
   )
@@ -229,16 +211,7 @@ export async function startDirectLanServer({
     res.setHeader('content-type', 'application/json');
     if (req.method === 'GET' && reqPath === '/healthz')
       return res.end(JSON.stringify({ ok: true, hostId: secureHost.hostId }));
-    if (req.method === 'GET' && reqPath === '/v1/relay/host-status') {
-      const ids = queryOf(req).getAll('hostId');
-      if (ids.length !== 1 || !ids[0]) return res.writeHead(400).end('{"error":"invalid_host"}');
-      return res.end(
-        JSON.stringify({ ok: true, hostId: ids[0], online: ids[0] === secureHost.hostId }),
-      );
-    }
-    const relay = reqPath === '/v1/relay/rpc';
-    if (req.method !== 'POST' || (!relay && reqPath !== '/v1/e2ee/rpc'))
-      return res.writeHead(404).end('{}');
+    if (req.method !== 'POST' || reqPath !== '/v1/e2ee/rpc') return res.writeHead(404).end('{}');
     try {
       const chunks = [];
       let size = 0;
@@ -247,17 +220,9 @@ export async function startDirectLanServer({
         if (size > maxPayload) return res.writeHead(413).end('{}');
         chunks.push(chunk);
       }
-      const packet = JSON.parse(Buffer.concat(chunks).toString());
-      if (
-        relay &&
-        typeof packet?.targetHostId === 'string' &&
-        packet.targetHostId !== secureHost.hostId
-      )
-        return res.writeHead(503).end('{"error":"host_offline"}');
-      const frame = relay ? localEnvelope(packet, secureHost.hostId) : packet;
-      if (!frame) return res.writeHead(400).end('{"error":"invalid_packet"}');
+      const frame = JSON.parse(Buffer.concat(chunks).toString());
       const { status, body } = await secureHost.handleRpcEnvelope(frame, clientIpFrom(req));
-      res.writeHead(status).end(JSON.stringify(relay ? { envelope: body } : body));
+      res.writeHead(status).end(JSON.stringify(body));
     } catch {
       res.writeHead(400).end('{"error":"invalid_request"}');
     }
@@ -284,38 +249,21 @@ export async function startDirectLanServer({
   server.on('upgrade', (req, socket, head) => {
     const path = req.url.split('?')[0];
     const reject = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
-    let deviceId;
-    if (path === '/v1/relay/stream') {
-      const query = queryOf(req);
-      if (query.getAll('hostId').length !== 1 || query.get('hostId') !== secureHost.hostId)
-        return reject('503 Service Unavailable');
-      deviceId = query.get('deviceId');
-      if (
-        query.getAll('role').length !== 1 ||
-        query.get('role') !== 'client' ||
-        query.getAll('deviceId').length !== 1 ||
-        !/^[a-f0-9]{24}$/.test(deviceId)
-      )
-        return reject('400 Bad Request');
-    } else if (path !== '/v1/e2ee/stream') {
+    if (path !== '/v1/e2ee/stream') {
       return reject('404 Not Found');
     }
-    wss.handleUpgrade(req, socket, head, (ws) => attachClient(ws, req, deviceId));
+    wss.handleUpgrade(req, socket, head, (ws) => attachClient(ws, req));
   });
 
-  function attachClient(ws, req, streamDeviceId) {
+  function attachClient(ws, req) {
     const stream = secureHost.attachSyncStream({
       clientIp: clientIpFrom(req),
-      send: (frame) => ws.send(JSON.stringify(streamDeviceId ? { envelope: frame } : frame)),
+      send: (frame) => ws.send(JSON.stringify(frame)),
       close: () => ws.close(),
     });
     ws.on('message', (raw) => {
       try {
-        const packet = JSON.parse(String(raw));
-        const frame = streamDeviceId
-          ? localEnvelope(packet, secureHost.hostId, streamDeviceId)
-          : packet;
-        if (!frame) return stream.close();
+        const frame = JSON.parse(String(raw));
         void stream.onFrame(frame).catch(stream.close);
       } catch {
         stream.close();
@@ -329,7 +277,7 @@ export async function startDirectLanServer({
   const scheme = tls ? 'https' : 'http';
   const listenAddress = `${scheme}://${formatHostForUrl(bindHost)}:${boundPort}`;
   const directUrl = origin || formatOriginWithPort(scheme, expectedHostname, boundPort);
-  // Only the optional hhdirect link supports an SPKI pin. Hub clients use system trust.
+  // Native clients pin local certificates. Browsers still verify the full TLS chain.
   const tlsFingerprintSha256 =
     tls && (tls.info.issuedByLocalCa || tls.info.selfSigned)
       ? tls.spkiFingerprintSha256
@@ -347,24 +295,19 @@ export async function startDirectLanServer({
     tlsFingerprintSha256: tlsFingerprintSha256 ?? null,
     certInfo: tls?.info ?? null,
     async createDirectPairInvite(management) {
-      // Both encodings share one single-use code. A second createPairInvite would revoke the first.
-      const invite = await management.createPairInvite({ relayUrl: directUrl, hostName });
-      const hhhubUri = formatHubPairingUri(invite);
-      const { relayUrl, ...shared } = invite;
-      const directUri = formatDirectPairingUri({
-        ...shared,
-        directUrl: relayUrl,
+      const invite = await management.createPairInvite({
+        directUrl,
+        hostName,
         ...(tlsFingerprintSha256 ? { tlsFingerprintSha256 } : {}),
       });
-      const data = hhhubUri.slice('hhhub://v1?d='.length);
+      const pairingUri = formatHubPairingUri(invite);
+      const data = pairingUri.slice('hhpair://v1?d='.length);
       const pairUrl = clientAppUrl ? clientAppUrl + '#/pair?d=' + data : null;
-      const qrOptions = { width: 512, margin: 4 };
       const qrDataUrl = await QRCode.toDataURL(
-        pairUrl?.startsWith('https://') ? pairUrl : hhhubUri,
-        qrOptions,
+        pairUrl?.startsWith('https://') ? pairUrl : pairingUri,
+        { width: 512, margin: 4 },
       );
-      const directQrDataUrl = await QRCode.toDataURL(directUri, qrOptions);
-      return { invite, hhhubUri, directUri, pairUrl, qrDataUrl, directQrDataUrl };
+      return { invite, pairingUri, pairUrl, qrDataUrl };
     },
     async close() {
       secureHost.closeAll();
@@ -395,7 +338,7 @@ export const directLanExtension = {
       },
     },
     kind: 'extension',
-    version: '0.2.0',
+    version: '0.3.0-dev.0',
     contractVersion: 1,
     implementation: 'implemented',
     capabilities: ['http:register', 'storage:read', 'storage:write'],

@@ -61,22 +61,24 @@ function validate(input, policy) {
     if (bytes.length !== size || toBase64Url(bytes) !== key)
       throw new Error("invalid_pairing_material");
   }
-  if (input.expiresAt !== void 0 && (typeof input.expiresAt !== "string" || !Number.isFinite(Date.parse(input.expiresAt)) || new Date(input.expiresAt).toISOString() !== input.expiresAt || Date.parse(input.expiresAt) <= Date.now()))
+  if (typeof input.expiresAt !== "string" || !Number.isFinite(Date.parse(input.expiresAt)) || new Date(input.expiresAt).toISOString() !== input.expiresAt || Date.parse(input.expiresAt) <= Date.now())
     throw new Error("invalid_or_expired_invite");
-  if (input.directUrl !== void 0) {
-    const direct = relayOrigin(input.directUrl, policy);
-    if (!direct.startsWith("https://") && !(policy.allowInsecureLoopbackHttp && direct.startsWith("http://")))
-      throw new Error("invalid_direct_origin");
-  }
-  if (input.tlsFingerprintSha256 !== void 0) {
-    if (!input.directUrl || typeof input.tlsFingerprintSha256 !== "string" || !SPKI_FP_PATTERN.test(input.tlsFingerprintSha256))
-      throw new Error("invalid_tls_fingerprint");
-  }
-  if (input.relayUrl !== void 0 || !input.directUrl)
+  if (input.transport === "hub") {
+    if (input.directUrl !== void 0 || input.tlsFingerprintSha256 !== void 0)
+      throw new Error("invalid_transport");
     relayOrigin(input.relayUrl ?? "", policy);
-  const { v, hostId, hostName, hostSignPublic, hostDhPublic, pairCode, relayUrl, directUrl, tlsFingerprintSha256, expiresAt } = input;
+  } else if (input.transport === "direct-e2ee") {
+    if (input.relayUrl !== void 0 || !relayOrigin(input.directUrl ?? "").startsWith("https://"))
+      throw new Error("invalid_direct_origin");
+    const pin = input.tlsFingerprintSha256;
+    if (pin !== void 0 && (typeof pin !== "string" || !SPKI_FP_PATTERN.test(pin) || toBase64Url(fromBase64Url(pin)) !== pin))
+      throw new Error("invalid_tls_fingerprint");
+  } else
+    throw new Error("invalid_transport");
+  const { v, transport, hostId, hostName, hostSignPublic, hostDhPublic, pairCode, relayUrl, directUrl, tlsFingerprintSha256, expiresAt } = input;
   const invite = {
     v,
+    transport,
     hostId,
     hostName,
     hostSignPublic,
@@ -85,7 +87,7 @@ function validate(input, policy) {
     ...relayUrl ? { relayUrl } : {},
     ...directUrl ? { directUrl } : {},
     ...tlsFingerprintSha256 ? { tlsFingerprintSha256 } : {},
-    ...expiresAt ? { expiresAt } : {}
+    expiresAt
   };
   if (Object.keys(input).length !== Object.keys(invite).length)
     throw new Error("unexpected_invite_field");
@@ -93,17 +95,9 @@ function validate(input, policy) {
 }
 function formatHubPairingUri(input, policy = {}) {
   const validated = validate(input, policy);
-  const scheme = validated.relayUrl ? "hhhub" : "hhdirect";
-  return `${scheme}://v1?d=${toBase64Url(new TextEncoder().encode(JSON.stringify(validated)))}`;
-}
-function formatDirectPairingUri(input, policy = {}) {
-  const validated = validate(input, policy);
-  if (!validated.directUrl)
-    throw new Error("invalid_direct_origin");
-  return "hhdirect://v1?d=" + toBase64Url(new TextEncoder().encode(JSON.stringify(validated)));
+  return "hhpair://v1?d=" + toBase64Url(new TextEncoder().encode(JSON.stringify(validated)));
 }
 export {
   cleanLabel,
-  formatDirectPairingUri,
   formatHubPairingUri
 };

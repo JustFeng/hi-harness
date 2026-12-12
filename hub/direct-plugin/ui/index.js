@@ -51,6 +51,37 @@ export function mount(container, context) {
   let editing = null;
   let pair = null;
   let qrVisible = false;
+  let pairingAccount = 'loading';
+  const canUpgrade = typeof context.openGuestUpgrade === 'function';
+  const guestHint = canUpgrade
+    ? t(
+        '访客无法生成配对码。请先注册或登录正式账号。',
+        'Guests cannot create pairing codes. Register or sign in first.',
+      )
+    : t(
+        '访客无法生成配对码。请前往「设置 → 多端连接 → 注册或登录账号」，完成后再回来生成二维码。',
+        'Guests cannot create a pairing code. Go to Settings → Multi-device → Sign in or create account, then return to generate a QR code.',
+      );
+  const hostHint = t(
+    '当前桌面端没有主机管理权限。请在管理此 Runtime 的桌面端操作。',
+    'Host authorization is required. Use the desktop that manages this Runtime.',
+  );
+  function accessHint() {
+    if (pairingAccount === 'guest') return guestHint;
+    if (pairingAccount === 'eligible' && !state.connected)
+      return t(
+        '请核对当前账号的配置并启动服务，再生成配对码。',
+        'Check the settings for this account and start the service before creating a pairing code.',
+      );
+    if (pairingAccount === 'owner_required')
+      return t('请使用账号所有者身份配对。', 'Only the account owner can pair devices.');
+    if (pairingAccount === 'unavailable')
+      return t(
+        '无法确认配对资格。请检查 Runtime 版本并刷新状态。',
+        'Pairing eligibility is unavailable. Check the Runtime version and refresh.',
+      );
+    return '';
+  }
   let errorMsg = '';
   let noticeMsg = '';
   let copiedHint = '';
@@ -137,7 +168,15 @@ export function mount(container, context) {
     try {
       const res = await req('GET', '/status');
       if (!disposed && res?.ok) {
+        const next = res.pairingAccount ?? 'unavailable';
+        const changed = pairingAccount !== next;
+        pairingAccount = next;
+        if (changed) {
+          pair = null;
+          qrVisible = false;
+        }
         if (
+          !changed &&
           quiet &&
           (JSON.stringify(state) === JSON.stringify(res.status) ||
             root.querySelector('[data-edit]') ||
@@ -179,12 +218,14 @@ export function mount(container, context) {
         <span class="dl-pill ${state.connected ? 'on' : ''}">${state.connected ? t('运行中', 'Running') : t('已停止', 'Stopped')}</span>
       </div>
 
-      ${errorMsg ? `<div class="dl-card dl-err">${esc(errorMsg)}</div>` : ''}
+      ${errorMsg ? `<div class="dl-card dl-err">${esc(errorMsg === 'forbidden' ? hostHint : errorMsg)}</div>` : ''}
       ${noticeMsg ? `<div class="dl-card dl-ok">${esc(noticeMsg)}</div>` : ''}
 
+      ${accessHint() ? `<p class="dl-hint" role="status">${esc(accessHint())}</p>` : ''}
       <div class="dl-actions">
         <button id="dl-toggle" type="button" class="dl-btn primary">${state.connected ? t('停止服务', 'Stop Service') : t('启动服务', 'Start Service')}</button>
-        <button id="dl-pair" type="button" class="dl-btn" ${state.connected ? '' : 'disabled'}>${pair && qrVisible ? t('收起二维码', 'Hide QR') : t('显示配对二维码', 'Show Pairing QR')}</button>
+        ${pairingAccount === 'guest' && canUpgrade ? `<button id="dl-upgrade" type="button" class="dl-btn">${t('注册或登录正式账号', 'Register or sign in')}</button>` : ''}
+        <button id="dl-pair" type="button" class="dl-btn" ${state.connected && pairingAccount === 'eligible' ? '' : 'disabled'}>${pair && qrVisible ? t('收起二维码', 'Hide QR') : t('显示配对二维码', 'Show Pairing QR')}</button>
         <button id="dl-refresh" type="button" class="dl-btn">${t('刷新状态', 'Refresh')}</button>
       </div>
 
@@ -193,16 +234,16 @@ export function mount(container, context) {
           ? `<div class="dl-card">
               <div class="dl-kv"><span>${t('本机名称', 'Host Name')}</span><strong>${esc(state.hostName || '—')}</strong></div>
               <div class="dl-kv"><span>${t('对外访问地址', 'Public URL')}</span><code>${esc(state.directUrl)}</code></div>
-              <p class="dl-hint">${t('默认使用 HH Hub 兼容码，客户端直接连接此自部署地址，无需公共中继。旧版 App 和 Web 必须信任对外 HTTPS 证书，兼容码不含证书指纹。', 'The default HH Hub code connects directly to this self-hosted URL without a public relay. Legacy apps and browsers must trust its HTTPS certificate. This code carries no certificate pin.')}</p>
+              <p class="dl-hint">${t('客户端通过 HTTPS 直接连接此地址。使用本机证书时，App 会校验公钥指纹，浏览器仍需信任证书链。', 'Clients connect directly over HTTPS. The app pins the public key for local certificates. Browsers still require a trusted chain.')}</p>
               <div class="dl-kv"><span>${t('本机监听地址', 'Local Listen')}</span><code>${esc(state.listenAddress)}</code></div>
               ${
                 state.mode === 'http'
-                  ? `<p class="dl-hint">${t('反代需原样转发 /v1/relay/rpc、/v1/relay/host-status、/v1/e2ee/rpc 和 /healthz。为 /v1/relay/stream 和 /v1/e2ee/stream 启用 WebSocket 升级并保留查询参数。', 'Forward /v1/relay/rpc, /v1/relay/host-status, /v1/e2ee/rpc and /healthz unchanged. Enable WebSocket upgrades on /v1/relay/stream and /v1/e2ee/stream. Preserve query parameters.')}</p>`
+                  ? `<p class="dl-hint">${t('反代需原样转发 /v1/e2ee/rpc 和 /healthz。为 /v1/e2ee/stream 启用 WebSocket 升级并保留查询参数。', 'Forward /v1/e2ee/rpc and /healthz unchanged. Enable WebSocket upgrades on /v1/e2ee/stream. Preserve query parameters.')}</p>`
                   : state.hasLocalCa && state.caUrl
                     ? `<div class="dl-divider">
                         ${linkField('ca', t('本机根证书（请先核对下方指纹，再在客户端系统中安装并信任）', 'Local CA certificate (verify the fingerprint below before installing and trusting it on the client)'), state.caUrl)}
                         <p class="dl-hint" style="overflow-wrap:anywhere">CA SHA-256 · ${esc(state.caFingerprint)}</p>
-                        ${state.spkiFingerprintSha256 ? `<p class="dl-hint" style="overflow-wrap:anywhere">hhdirect SPKI · <code>${esc(state.spkiFingerprintSha256)}</code></p>` : ''}
+                        ${state.spkiFingerprintSha256 ? `<p class="dl-hint" style="overflow-wrap:anywhere">SPKI · <code>${esc(state.spkiFingerprintSha256)}</code></p>` : ''}
                       </div>`
                     : cert
                       ? `<div class="dl-divider">
@@ -218,27 +259,11 @@ export function mount(container, context) {
       ${
         pair && qrVisible
           ? `<div class="dl-card dl-qr">
-              <img src="${pair.showDirect ? pair.directQrDataUrl : pair.qrDataUrl}" width="240" height="240" alt="Self-Hosted Direct Pairing QR" />
+              <img src="${pair.qrDataUrl}" width="240" height="240" alt="Self-Hosted Direct Pairing QR" />
               <div style="flex:1;min-width:210px;">
-                <div class="dl-hint" style="margin-top:0;margin-bottom:8px;">${t('同一邀请的两种格式共用一次配对机会，3 分钟内有效。更换二维码会使旧码失效。', 'Both formats share one single-use invitation valid for 3 minutes. Rotating invalidates the previous code.')}</div>
-                ${
-                  pair.showDirect
-                    ? linkField(
-                        'native',
-                        t(
-                          '仅限支持 hhdirect:// 的客户端',
-                          'Only for clients supporting hhdirect://',
-                        ),
-                        pair.directUri,
-                      )
-                    : linkField(
-                        'native',
-                        t('HH Hub 兼容链接 (hhhub://)', 'HH Hub compatible link (hhhub://)'),
-                        pair.hhhubUri,
-                      )
-                }
-                ${!pair.showDirect && pair.pairUrl ? linkField('web', t('网页配对链接', 'Web pairing link'), pair.pairUrl) : ''}
-                <button id="dl-qr-format" type="button" class="dl-btn">${pair.showDirect ? t('返回 HH Hub 兼容码', 'Show HH Hub code') : t('显示 hhdirect 码', 'Show hhdirect code')}</button>
+                <div class="dl-hint">${t('二维码 3 分钟内有效，仅可使用一次。换码后旧码立即失效。', 'The QR code is valid for three minutes and one use. Rotating it invalidates the previous code.')}</div>
+                ${linkField('native', t('应用配对链接', 'App pairing link'), pair.pairingUri)}
+                ${pair.pairUrl ? linkField('web', t('网页配对链接', 'Web pairing link'), pair.pairUrl) : ''}
                 <div class="dl-actions" style="margin-top:10px;margin-bottom:0;">
                   <button id="dl-rotate-qr" type="button" class="dl-btn">${t('更换二维码', 'Rotate QR')}</button>
                   <button id="dl-hide-qr" type="button" class="dl-btn">${t('收起', 'Hide')}</button>
@@ -426,6 +451,9 @@ export function mount(container, context) {
       render();
     });
 
+    root.querySelector('#dl-upgrade')?.addEventListener('click', () => {
+      if (!disposed && pairingAccount === 'guest') context.openGuestUpgrade();
+    });
     root.querySelector('#dl-refresh')?.addEventListener('click', () => void refresh());
 
     for (const kind of ['native', 'web', 'ca']) {
@@ -576,6 +604,9 @@ export function mount(container, context) {
     });
 
     async function issueFreshQr() {
+      if (pairingAccount !== 'eligible') return;
+      pair = null;
+      qrVisible = false;
       try {
         errorMsg = '';
         noticeMsg = '';
@@ -592,7 +623,15 @@ export function mount(container, context) {
           errorMsg = res.message;
         }
       } catch (err) {
-        errorMsg = err?.message ?? t('生成配对码失败', 'Failed to generate pairing invite');
+        errorMsg =
+          err?.message === 'forbidden'
+            ? accessHint() || hostHint
+            : err?.message === 'unauthenticated'
+              ? t('登录已过期，请重新登录。', 'Your session expired. Sign in again.')
+              : t(
+                  '生成配对码失败，请刷新状态后重试。',
+                  'Could not create a pairing code. Refresh and try again.',
+                );
       }
       render();
     }
@@ -618,12 +657,6 @@ export function mount(container, context) {
 
     root.querySelector('#dl-hide-qr')?.addEventListener('click', () => {
       qrVisible = false;
-      render();
-    });
-
-    root.querySelector('#dl-qr-format')?.addEventListener('click', () => {
-      pair = { ...pair, showDirect: !pair.showDirect };
-      copiedHint = '';
       render();
     });
 

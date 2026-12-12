@@ -65,9 +65,9 @@ test('native and Web invitations share a single ticket and a persistent private 
   assert.equal(req.headers.authorization, 'Bearer ' + hostToken);
   assert.ok(!req.url.includes(hostToken));
   const first = await connector.createHubPairInvite(options.remoteTransport);
-  assert.match(first.hhhubUri, /^hhhub:\/\/v1\?d=/);
+  assert.match(first.pairingUri, /^hhpair:\/\/v1\?d=/);
   assert.ok(first.pairUrl.startsWith('https://app.example/demo/#/pair?d='));
-  for (const url of [first.pairUrl, first.hhhubUri])
+  for (const url of [first.pairUrl, first.pairingUri])
     assert.deepEqual(parseHubPairingUri(url, { allowInsecureLoopbackHttp: true }), first.invite);
   assert.ok(!JSON.stringify(first).includes(hostToken));
   assert.match(first.qrDataUrl, /^data:image\/png;base64,/);

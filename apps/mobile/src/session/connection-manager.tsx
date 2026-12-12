@@ -16,8 +16,6 @@ import {
   createDeviceClient,
   loginDevice,
   pairWithTicket,
-  parsePairingUri,
-  type ParsedPairingTicket,
 } from '@hi-harness/client-sdk';
 import {
   DirectTlsError,
@@ -28,11 +26,7 @@ import {
   type DirectTlsTrust,
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
-import {
-  isHubPairingUri,
-  parseHubPairingUri,
-  type Identity,
-} from '@hi-harness/secure-transport/client';
+import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createHubAuthenticatedTransport, pairHubWithUri } from '../transport/hub-e2ee';
 import {
   deleteDeviceToken,
@@ -468,7 +462,19 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
   const pairWithUri = useCallback(
     async (rawUri: string): Promise<boolean> => {
-      if (isHubPairingUri(rawUri.trim())) {
+      let ticket: ReturnType<typeof parseMobilePairingUri>;
+      try {
+        ticket = parseMobilePairingUri(rawUri);
+      } catch (error) {
+        setFailure({
+          kind: 'pairing',
+          message: error instanceof Error ? error.message : 'Invalid pairing code',
+        });
+        setPhase('failed');
+        return false;
+      }
+
+      if ('transport' in ticket) {
         const attempt = ++attemptIdRef.current;
         abortRef.current?.abort();
         const controller = new AbortController();
@@ -477,9 +483,9 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         setFailure(null);
         setPhase('connecting');
         try {
-          const invite = parseHubPairingUri(rawUri.trim());
+          const invite = ticket;
           setConnectingHostLabel(invite.hostName);
-          const transportKind = invite.directUrl ? 'direct-e2ee' : 'hub';
+          const transportKind = invite.transport;
           const profileId = transportKind + '.' + invite.hostId;
           const previous = await loadHubDeviceIdentity(profileId);
           if (attemptIdRef.current !== attempt) return false;
@@ -524,18 +530,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           return false;
         }
       }
-      let ticket: ParsedPairingTicket;
-      try {
-        ticket = parsePairingUri(rawUri);
-      } catch (error) {
-        setFailure({
-          kind: 'pairing',
-          message: error instanceof Error ? error.message : 'Invalid pairing code',
-        });
-        setPhase('failed');
-        return false;
-      }
-
       const attempt = ++attemptIdRef.current;
       abortRef.current?.abort();
       abortRef.current = new AbortController();

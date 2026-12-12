@@ -30,30 +30,31 @@ test('device detection uses model, browser and client hints', () => {
   );
 });
 
-test('direct URL takes priority and uses unwrapped HTTPS/WSS frames', async (t) => {
+test('Direct requires an exclusive endpoint and uses unwrapped HTTPS/WSS frames', async (t) => {
   const { invite } = await relay(t);
   const { relayUrl, ...ticket } = invite;
   const directUrl = 'https://192.168.0.3:7444';
-  const direct = { ...ticket, directUrl };
+  const direct = { ...ticket, transport: 'direct-e2ee', directUrl };
   const pinned = { ...direct, tlsFingerprintSha256: 'A'.repeat(43) };
   assert.deepEqual(
     parseHubPairingUri('https://app.example/sub/#/pair?d=' + encode(pinned)),
     pinned,
   );
-  assert.deepEqual(parseHubPairingUri('hhdirect://v1?d=' + encode(pinned)), pinned);
+  assert.deepEqual(parseHubPairingUri('hhpair://v1?d=' + encode(pinned)), pinned);
   for (const invalid of [
     { ...direct, tlsFingerprintSha256: 'invalid' },
     { ...invite, tlsFingerprintSha256: pinned.tlsFingerprintSha256 },
     { ...pinned, unexpected: true },
   ])
-    assert.throws(() => parseHubPairingUri('#d=' + encode(invalid)));
-  assert.deepEqual(parseHubPairingUri('hhdirect://v1?d=' + encode(direct)), direct);
+    assert.throws(() => parseHubPairingUri('#/pair?d=' + encode(invalid)));
+  assert.deepEqual(parseHubPairingUri('hhpair://v1?d=' + encode(direct)), direct);
   assert.throws(() =>
-    parseHubPairingUri('#d=' + encode({ ...ticket, directUrl: 'http://192.168.0.3' })),
+    parseHubPairingUri('#/pair?d=' + encode({ ...direct, directUrl: 'http://192.168.0.3' })),
   );
-  const both = parseHubPairingUri('#/pair?d=' + encode({ ...invite, directUrl }));
+  assert.throws(() => parseHubPairingUri('#/pair?d=' + encode({ ...direct, relayUrl })));
+  assert.throws(() => createHubRelayChannel({ ...direct, relayUrl }), /invalid_direct_origin/);
   const channel = createHubRelayChannel({
-    ...both,
+    ...direct,
     fetchImpl: async (url, init) => {
       assert.equal(url, directUrl + '/v1/e2ee/rpc');
       assert.deepEqual(JSON.parse(init.body), { type: 'pair_req' });
@@ -94,7 +95,7 @@ test('encrypted profile sync, image extraction and binary decoding', async (t) =
         : { ok: true };
     },
   });
-  const host = await pair('#d=' + encode(invite), 'Original');
+  const host = await pair('#/pair?d=' + encode(invite), 'Original');
   const hub = await connect(host);
   t.after(() => hub.close());
   assert.equal(await syncProfile(hub, ' My phone '), 'My phone');
@@ -129,7 +130,7 @@ test(
     const ping = Promise.withResolvers(),
       ready = Promise.withResolvers();
     const { invite } = await relay(t, { onPing: ping.resolve });
-    const hub = await connect(await pair('#d=' + encode(invite)));
+    const hub = await connect(await pair('#/pair?d=' + encode(invite)));
     t.after(() => hub.close());
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.now() });
     const states = [];

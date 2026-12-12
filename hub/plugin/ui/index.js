@@ -33,6 +33,37 @@ export function mount(container, context) {
   let editing = null;
   let pair = null;
   let qrVisible = false;
+  let pairingAccount = 'loading';
+  const canUpgrade = typeof context.openGuestUpgrade === 'function';
+  const guestHint = canUpgrade
+    ? t(
+        '访客无法生成配对码。请先注册或登录正式账号。',
+        'Guests cannot create pairing codes. Register or sign in first.',
+      )
+    : t(
+        '访客无法生成配对码。请前往「设置 → 多端连接 → 注册或登录账号」，完成后再回来生成二维码。',
+        'Guests cannot create a pairing code. Go to Settings → Multi-device → Sign in or create account, then return to generate a QR code.',
+      );
+  const hostHint = t(
+    '当前桌面端没有主机管理权限。请在管理此 Runtime 的桌面端操作。',
+    'Host authorization is required. Use the desktop that manages this Runtime.',
+  );
+  function accessHint() {
+    if (pairingAccount === 'guest') return guestHint;
+    if (pairingAccount === 'eligible' && !state.connected)
+      return t(
+        '请核对当前账号的配置并连接 Hub，再生成配对码。',
+        'Check the settings for this account and connect to Hub before creating a pairing code.',
+      );
+    if (pairingAccount === 'owner_required')
+      return t('请使用账号所有者身份配对。', 'Only the account owner can pair devices.');
+    if (pairingAccount === 'unavailable')
+      return t(
+        '无法确认配对资格。请检查 Runtime 版本并刷新状态。',
+        'Pairing eligibility is unavailable. Check the Runtime version and refresh.',
+      );
+    return '';
+  }
   let errorMsg = '';
   let noticeMsg = '';
   let copiedHint = '';
@@ -72,7 +103,15 @@ export function mount(container, context) {
     try {
       const res = await req('GET', '/status');
       if (!disposed && res?.ok) {
+        const next = res.pairingAccount ?? 'unavailable';
+        const changed = pairingAccount !== next;
+        pairingAccount = next;
+        if (changed) {
+          pair = null;
+          qrVisible = false;
+        }
         if (
+          !changed &&
           quiet &&
           (JSON.stringify(state) === JSON.stringify(res.status) ||
             root.querySelector('[data-edit]'))
@@ -106,7 +145,7 @@ export function mount(container, context) {
     const isOk = state.hubState === 'connected';
     const isBusy = state.hubState === 'connecting' || state.hubState === 'reconnecting';
     const pillClass = isOk ? 'on' : isBusy ? 'warn' : '';
-    const diagnosticError = errorMsg || (state.connected && !isOk ? state.lastError : '');
+    const diagnosticError = state.connected && !isOk ? state.lastError : '';
 
     root.innerHTML = `
       <div class="hc-hdr">
@@ -117,6 +156,7 @@ export function mount(container, context) {
         <span class="hc-pill ${pillClass}">${statusBadgeLabel(state.hubState)}</span>
       </div>
 
+      ${errorMsg ? `<div class="hc-card hc-err" role="alert">${esc(errorMsg === 'forbidden' ? hostHint : errorMsg)}</div>` : ''}
       ${noticeMsg ? `<div class="hc-card" style="background:#f0fdf4;color:#166534;border-color:#bbf7d0;">${esc(noticeMsg)}</div>` : ''}
 
       ${
@@ -148,7 +188,7 @@ export function mount(container, context) {
               <div class="hc-field">
                 <label>${t('独立移动端页面 URL（可选，用于生成扫码直达链接）', 'Standalone Client Web URL (optional, for 1-click QR)')}</label>
                 <input id="hc-cli" type="text" autocomplete="off" placeholder="https://m.example.com:8792" value="${esc(clientAppUrl)}" />
-                <div class="hc-hint">${t('点击「显示配对二维码」时，本机 Runtime Service 会自动生成 3 分钟一次性配对凭证并写入二维码，手机扫这一个码即可完成端到端加密配对。', 'When generating a QR code, your local Runtime Service automatically mints a 3-minute one-time pairing token inside the QR.')}</div>
+                <div class="hc-hint">${t('登录后可生成 3 分钟内有效的一次性配对二维码。', 'Sign in to generate a single-use QR code valid for three minutes.')}</div>
               </div>
             </div>`
           : `<div class="hc-card">
@@ -159,9 +199,11 @@ export function mount(container, context) {
             </div>`
       }
 
+      ${accessHint() ? `<p class="hc-hint" role="status">${esc(accessHint())}</p>` : ''}
       <div class="hc-actions">
         <button id="hc-toggle" class="hc-btn primary">${state.connected ? t('断开 Hub', 'Disconnect') : t('连接 Hub', 'Connect to Hub')}</button>
-        <button id="hc-pair" class="hc-btn" ${state.connected ? '' : 'disabled'}>${pair && qrVisible ? t('收起二维码', 'Hide QR') : t('显示配对二维码', 'Show Pairing QR')}</button>
+        ${pairingAccount === 'guest' && canUpgrade ? `<button id="hc-upgrade" type="button" class="hc-btn">${t('注册或登录正式账号', 'Register or sign in')}</button>` : ''}
+        <button id="hc-pair" class="hc-btn" ${state.connected && pairingAccount === 'eligible' ? '' : 'disabled'}>${pair && qrVisible ? t('收起二维码', 'Hide QR') : t('显示配对二维码', 'Show Pairing QR')}</button>
         <button id="hc-refresh" class="hc-btn">${t('刷新状态', 'Refresh')}</button>
       </div>
 
@@ -171,7 +213,7 @@ export function mount(container, context) {
               <img src="${pair.qrDataUrl}" width="256" height="256" alt="Hub Pairing QR" />
               <div style="flex:1;min-width:210px;">
                 <div class="hc-hint" style="margin-top:0;margin-bottom:8px;">${t('每次更换二维码，旧码立即失效；单码 3 分钟有效且仅限使用一次。', 'Rotating immediately invalidates prior QR; each code is single-use for 3 min.')}</div>
-                ${linkField('native', t('应用配对链接', 'App pairing link'), pair.hhhubUri)}
+                ${linkField('native', t('应用配对链接', 'App pairing link'), pair.pairingUri)}
                 ${pair.pairUrl ? linkField('web', t('网页配对链接', 'Web pairing link'), pair.pairUrl) : ''}
                 <div class="hc-actions" style="margin-top:10px;margin-bottom:0;">
                   <button id="hc-rotate-qr" class="hc-btn">${t('更换二维码', 'Rotate QR')}</button>
@@ -231,6 +273,9 @@ export function mount(container, context) {
     root
       .querySelector('#hc-cli')
       ?.addEventListener('input', (e) => (clientAppUrl = e.target.value));
+    root.querySelector('#hc-upgrade')?.addEventListener('click', () => {
+      if (!disposed && pairingAccount === 'guest') context.openGuestUpgrade();
+    });
     root.querySelector('#hc-refresh')?.addEventListener('click', () => void refresh());
     for (const kind of ['native', 'web']) {
       root.querySelector('#hc-copy-' + kind)?.addEventListener('click', async () => {
@@ -276,6 +321,9 @@ export function mount(container, context) {
       }
     });
     async function issueFreshQr() {
+      if (pairingAccount !== 'eligible') return;
+      pair = null;
+      qrVisible = false;
       try {
         errorMsg = '';
         noticeMsg = '';
@@ -292,7 +340,15 @@ export function mount(container, context) {
           errorMsg = res.message;
         }
       } catch (err) {
-        errorMsg = err?.message ?? t('生成配对码失败', 'Failed to generate pairing invite');
+        errorMsg =
+          err?.message === 'forbidden'
+            ? accessHint() || hostHint
+            : err?.message === 'unauthenticated'
+              ? t('登录已过期，请重新登录。', 'Your session expired. Sign in again.')
+              : t(
+                  '生成配对码失败，请刷新状态后重试。',
+                  'Could not create a pairing code. Refresh and try again.',
+                );
       }
       render();
     }

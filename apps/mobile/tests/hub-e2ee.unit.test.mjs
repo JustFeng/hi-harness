@@ -113,7 +113,7 @@ test(
     assert.equal(host.listDevices()[0].deviceId, paired.deviceIdentity.id);
     const webInvite = host.createPairInvite({ relayUrl: relay.url });
     const webUri = formatHubPairingUri(webInvite).replace(
-      'hhhub://v1?',
+      'hhpair://v1?',
       'https://app.example/#/pair?',
     );
     const webPair = await pairHubWithUri(webUri, { deviceIdentity: paired.deviceIdentity });
@@ -213,6 +213,13 @@ test('Direct QR pairing and reconnect use the same endpoint, host identity and p
   assert.equal(paired.relayUrl, undefined);
   assert.equal(paired.tlsFingerprintSha256, pin);
   assert.equal(paired.pairCode, undefined);
+  await assert.rejects(
+    createHubAuthenticatedTransport(
+      { ...paired, relayUrl: 'https://relay.example', directChannel },
+      {},
+    ),
+    /invalid_direct_origin/,
+  );
   const transport = await createHubAuthenticatedTransport({ ...paired, directChannel }, {});
   t.after(() => transport.close());
   assert.equal(transport.transportKind, 'direct-e2ee');

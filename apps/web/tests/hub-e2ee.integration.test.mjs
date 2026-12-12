@@ -6,25 +6,34 @@ import { relay } from './relay.mjs';
 const encode = (invite) => Buffer.from(JSON.stringify(invite)).toString('base64url');
 test('native and hash invites, invalid origins, expiry and unexpected fields', async (t) => {
   const { invite } = await relay(t);
-  for (const prefix of [
-    'hhhub://v1?d=',
-    'https://example.org/sub/#/pair?d=',
-    '#/pair?d=',
-    '#pair=',
-    '#d=',
-  ]) {
+  for (const prefix of ['hhpair://v1?d=', 'https://example.org/sub/#/pair?d=', '#/pair?d=']) {
     assert.deepEqual(parseHubPairingUri(prefix + encode(invite)), invite);
   }
+  for (const prefix of [
+    'hhhub://v1?d=',
+    'hhdirect://v1?d=',
+    'http://app.example/#/pair?d=',
+    'https://user@app.example/#/pair?d=',
+    'https://example.org/sub/?d=conflict#/pair?d=',
+    '#d=',
+    '#pair=',
+  ])
+    assert.throws(() => parseHubPairingUri(prefix + encode(invite)));
   for (const extra of [
+    { transport: undefined },
+    { transport: 'direct-e2ee' },
+    { expiresAt: undefined },
+    { rid: 'runtime' },
+    { directUrl: 'https://host.example' },
     { relayUrl: 'http://unsafe.example' },
     { expiresAt: new Date(0).toISOString() },
     { token: 'oops' },
     { pairCode: '' },
   ]) {
-    assert.throws(() => parseHubPairingUri('#d=' + encode({ ...invite, ...extra })));
+    assert.throws(() => parseHubPairingUri('#/pair?d=' + encode({ ...invite, ...extra })));
   }
   await assert.rejects(
-    pair('#d=' + encode({ ...invite, hostId: '0'.repeat(24) })),
+    pair('#/pair?d=' + encode({ ...invite, hostId: '0'.repeat(24) })),
     /host_id_mismatch/,
   );
 });
@@ -40,7 +49,7 @@ test(
   { timeout: 8000 },
   async (t) => {
     const { invite, wire } = await relay(t);
-    const host = await pair('#pair=' + encode(invite));
+    const host = await pair('#/pair?d=' + encode(invite));
     assert.equal(host.identity.signingKey.extractable, false);
     assert.ok(!JSON.stringify(host).includes(invite.pairCode));
     const hub = await connect(structuredClone(host));
