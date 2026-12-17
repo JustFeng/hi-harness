@@ -12,11 +12,52 @@ export function audioBase64(bytes: Uint8Array) {
 export function audioBytes(base64: string) {
   return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
 }
+let capturing = false;
+
+export function microphoneError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('microphone_busy')) return 'desktop.live.microphoneBusy';
+  if (
+    message.includes('microphone_permission_denied') ||
+    (error instanceof Error && error.name === 'NotAllowedError')
+  )
+    return 'desktop.live.microphoneDenied';
+  return 'desktop.live.microphoneFailed';
+}
+
 /** Capture device audio locally, including when the connected Runtime is remote. */
 export async function startSpeechCapture(
   sampleRate: number,
   signal: AbortSignal,
+  live = false,
 ): Promise<SpeechCapture> {
+  // A check from settings must never replace an active call or dictation.
+  if (capturing) throw new Error('microphone_busy');
+  capturing = true;
+  try {
+    const capture = await openSpeechCapture(sampleRate, signal, live);
+    let closed = false;
+    return {
+      read: (end) => capture.read(end),
+      close() {
+        if (closed) return;
+        closed = true;
+        capturing = false;
+        capture.close();
+      },
+    };
+  } catch (error) {
+    capturing = false;
+    throw error;
+  }
+}
+
+async function openSpeechCapture(
+  sampleRate: number,
+  signal: AbortSignal,
+  live: boolean,
+): Promise<SpeechCapture> {
+  if (signal.aborted) throw new Error('speech_capture_cancelled');
   const bridge = desktopBridge(),
     identity = desktopIdentity();
   if (bridge) {
@@ -24,10 +65,14 @@ export async function startSpeechCapture(
       void bridge.postMessage({ method: 'speechCaptureStop', identity }).catch(() => {});
     };
     const abort = () => stop();
-    if (signal.aborted) throw new Error('speech_capture_cancelled');
     signal.addEventListener('abort', abort, { once: true });
     try {
-      await bridge.postMessage({ method: 'speechCaptureStart', sampleRate, identity });
+      await bridge.postMessage({
+        method: 'speechCaptureStart',
+        sampleRate,
+        identity,
+        ...(live && { live }),
+      });
       if (signal.aborted) {
         stop();
         throw new Error('speech_capture_cancelled');

@@ -2,9 +2,20 @@ import { useSyncExternalStore } from 'react';
 import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import type { JsonValue } from '@hi-harness/contracts';
-export const speechRequest = <T>(id: 'openai-asr' | 'openai-tts', path: string, body?: JsonValue) =>
-  client.pluginRequest(id, body === undefined ? 'GET' : 'POST', path, body) as Promise<T>;
-type Capabilities = { dictation: boolean; realtime: boolean; tts: boolean };
+export const speechRequest = <T>(
+  id: 'openai-asr' | 'openai-tts' | 'openai-live',
+  path: string,
+  body?: JsonValue,
+) => client.pluginRequest(id, body === undefined ? 'GET' : 'POST', path, body) as Promise<T>;
+type InputCapabilities = {
+  dictation: boolean;
+  realtime: boolean;
+};
+type LiveCapabilities = {
+  live?: 'ready' | 'setup' | 'disabled';
+  liveModel?: string;
+};
+type Capabilities = InputCapabilities & LiveCapabilities & { tts: boolean };
 const empty: Capabilities = { dictation: false, realtime: false, tts: false };
 let current = empty,
   owner: string | null = null,
@@ -26,21 +37,21 @@ async function refresh() {
     const { items } = await client.plugins();
     const enabled = (id: string) =>
       items.some((item) => item.manifest.id === id && item.state === 'enabled');
-    const [asr, tts] = await Promise.all([
+    const [asr, tts, live] = await Promise.all([
       enabled('openai-asr')
-        ? speechRequest<{ dictation: boolean; realtime: boolean }>(
-            'openai-asr',
-            '/capabilities',
-          ).catch(() => empty)
+        ? speechRequest<InputCapabilities>('openai-asr', '/capabilities').catch(() => empty)
         : empty,
       enabled('openai-tts')
         ? speechRequest<{ available: boolean }>('openai-tts', '/capabilities').catch(() => ({
             available: false,
           }))
         : { available: false },
+      enabled('openai-live')
+        ? speechRequest<LiveCapabilities>('openai-live', '/capabilities').catch(() => ({}))
+        : { live: 'disabled' as const },
     ]);
     if (revision === generation && identity === desktopIdentity())
-      publish({ dictation: asr.dictation, realtime: asr.realtime, tts: tts.available });
+      publish({ dictation: asr.dictation, realtime: asr.realtime, ...live, tts: tts.available });
   } catch {
     if (revision === generation) publish(empty);
   }

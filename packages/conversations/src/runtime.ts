@@ -2506,9 +2506,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     input: import('./chat-api.js').AppendMessageInput,
     response?: 'receipt',
   ) {
+    const { recordOnly, ...content } = input;
     const { message } = await conversations.deliver(context, {
-      ...(await quotedInput(context, input)),
-      wake: 'now',
+      ...(await quotedInput(context, content)),
+      ...(recordOnly
+        ? { wake: 'next' as const, steer: false, transcriptOnly: true as const }
+        : { wake: 'now' as const }),
     });
     if (response === 'receipt') {
       return {

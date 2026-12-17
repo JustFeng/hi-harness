@@ -1,4 +1,11 @@
-export type MediaKind = 'image' | 'asr' | 'tts';
+export type MediaKind = 'image' | 'asr' | 'tts' | 'live';
+export const openAiLiveModels = ['gpt-live-1.1', 'gpt-live-1'] as const;
+export function isOpenAiLiveEndpoint(baseUrl: string) {
+  return baseUrl.replace(/\/+$/, '') === 'https://api.openai.com/v1';
+}
+export function isOpenAiLiveModel(id: string) {
+  return openAiLiveModels.some((name) => name === id);
+}
 
 export interface MediaService {
   name: string;
@@ -6,7 +13,7 @@ export interface MediaService {
   kinds: readonly MediaKind[];
 }
 const services: readonly MediaService[] = [
-  { name: 'OpenAI', url: 'https://api.openai.com/v1', kinds: ['image', 'asr', 'tts'] },
+  { name: 'OpenAI', url: 'https://api.openai.com/v1', kinds: ['image', 'asr', 'tts', 'live'] },
   {
     name: '阿里云百炼 · Bailian',
     url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',

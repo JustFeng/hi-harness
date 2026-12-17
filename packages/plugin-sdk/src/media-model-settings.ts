@@ -1,5 +1,11 @@
 import { speechLanguages, speechModels } from './speech-protocol.js';
-import { mediaServices, type MediaKind } from './media-providers.js';
+import {
+  mediaServices,
+  isOpenAiLiveEndpoint,
+  isOpenAiLiveModel,
+  openAiLiveModels,
+  type MediaKind,
+} from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -24,6 +30,8 @@ const settings = z.strictObject({
   }),
 });
 const stored = settings.extend({
+  // The earlier ASR settings included a Live selection. Keep those rows readable.
+  liveModel: z.string().optional(),
   models: z.array(z.string()).optional(),
   secretRef: z.uuid().optional(),
   verified: z.boolean().optional(),
@@ -56,7 +64,11 @@ export function registerMediaModelSettings(
   const recordId = () => api.request.principalId;
   async function read() {
     const row = await api.storage.get(recordId());
-    return row && { ...stored.parse(row.value), revision: row.revision };
+    if (!row) return row;
+    const { liveModel: legacySelection, ...config } = stored.parse(row.value);
+    if (kind === 'asr' && legacySelection !== undefined && config.models)
+      config.models = config.models.filter((model) => !isOpenAiLiveModel(model));
+    return { ...config, revision: row.revision };
   }
   async function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
     const { secretRef, models, ...config } = row;
@@ -77,6 +89,8 @@ export function registerMediaModelSettings(
     apiKey: string | undefined,
     previous: Awaited<ReturnType<typeof read>>,
   ) {
+    if (kind === 'live' && !isOpenAiLiveEndpoint(baseUrl))
+      throw new ApplicationError('invalid_request', 'Unsupported voice conversation provider');
     let key = apiKey;
     if (
       !key &&
@@ -94,7 +108,7 @@ export function registerMediaModelSettings(
       });
       if (ids !== undefined) return [...new Set(z.array(settings.shape.model).parse(ids))].sort();
     }
-    if (kind !== 'image') {
+    if (kind === 'asr' || kind === 'tts') {
       const catalog = speechModels(baseUrl, kind);
       if (catalog) return catalog;
     }
@@ -139,6 +153,7 @@ export function registerMediaModelSettings(
     const ids = catalog.data
       .map((item) => item.id)
       .filter((id) => settings.shape.model.safeParse(id).success);
+    if (kind === 'live') return openAiLiveModels.filter((id) => ids.includes(id));
     if (routerImages) return [...new Set(ids)].sort();
     const matching = ids.filter((id) =>
       host === 'api.openai.com' && kind !== 'image'
@@ -197,6 +212,14 @@ export function registerMediaModelSettings(
       const parsed = update.safeParse(body);
       if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid model settings');
       const { apiKey, expectedRevision, ...config } = parsed.data;
+      if (
+        kind === 'live' &&
+        (!isOpenAiLiveEndpoint(config.baseUrl) ||
+          !isOpenAiLiveModel(config.model) ||
+          config.realtimeModel ||
+          config.voice)
+      )
+        throw new ApplicationError('invalid_request', 'Select a voice conversation model');
       const previous = await read();
       if ((previous?.revision ?? null) !== expectedRevision)
         throw new ApplicationError('conflict', 'Model settings changed');
@@ -274,6 +297,7 @@ export function registerMediaModelSettings(
         headers: { authorization: 'Bearer ' + key },
       };
     },
+    configured: async () => Boolean((await read())?.secretRef),
     available: async () => {
       const row = await read();
       return Boolean(row?.enabled && row.secretRef && (await api.secrets.read(row.secretRef)));

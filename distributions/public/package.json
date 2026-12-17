@@ -31,6 +31,7 @@
     "@hi-harness/channel-webhook": "workspace:*",
     "@hi-harness/channel-windows-notifications": "workspace:*",
     "@hi-harness/model-openai-asr": "workspace:*",
+    "@hi-harness/model-openai-live": "workspace:*",
     "@hi-harness/model-openai-tts": "workspace:*",
     "@hi-harness/storage-sqlite": "workspace:*",
     "@hi-harness/contracts": "workspace:*",

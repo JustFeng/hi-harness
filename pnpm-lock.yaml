@@ -567,6 +567,9 @@ importers:
       '@hi-harness/model-openai-images':
         specifier: workspace:*
         version: link:../../plugins/models/openai-images
+      '@hi-harness/model-openai-live':
+        specifier: workspace:*
+        version: link:../../plugins/models/openai-live
       '@hi-harness/model-openai-tts':
         specifier: workspace:*
         version: link:../../plugins/models/openai-tts
@@ -1732,6 +1735,28 @@ importers:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+
+  plugins/models/openai-live:
+    dependencies:
+      '@hi-harness/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hi-harness/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      ws:
+        specifier: 8.22.0
+        version: 8.22.0
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
 
   plugins/models/openai-tts:
     dependencies:

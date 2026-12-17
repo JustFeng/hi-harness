@@ -1,4 +1,5 @@
 import { SpeechInput } from './speech-input.js';
+import { LiveSpeechButton } from './speech-live.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
@@ -990,6 +991,7 @@ export function ChatView({
     if (runHistoryList.current) runHistoryList.current.scrollTop = 0;
   }, [chat?.conversationId, allRuns]);
   const [speechActive, setSpeechActive] = useState(false);
+  const [liveRecording, setLiveRecording] = useState(false);
   const sending = useRef(false);
   const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
   const [sendPending, setSendPending] = useState(false);
@@ -3830,12 +3832,22 @@ export function ChatView({
                 {goal && composerModel}
                 <SpeechInput
                   key={draftKey}
-                  disabled={composerDisabled || attachmentBusy || switching}
+                  disabled={composerDisabled || attachmentBusy || switching || liveRecording}
                   hidden={Boolean(hidden)}
                   getDraft={() => readDraft().text}
                   onText={setDraft}
                   onActive={setSpeechActive}
                   onSend={(text) => void send(text)}
+                />
+                <LiveSpeechButton
+                  key={scopeKey}
+                  hidden={Boolean(hidden)}
+                  captureBusy={speechActive}
+                  snapshot={chat}
+                  onRecording={setLiveRecording}
+                  onRecorded={() => subscription.current?.refresh()}
+                  disabled={attachmentBusy || switching || cardInputLocked}
+                  onDraft={(text) => setDraft(appendDraftText(readDraft().text, text))}
                 />
                 {!active(chat) ||
                 draft.trim() ||

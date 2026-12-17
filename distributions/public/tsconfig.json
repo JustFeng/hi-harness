@@ -63,6 +63,9 @@
       "path": "../../plugins/models/openai-asr"
     },
     {
+      "path": "../../plugins/models/openai-live"
+    },
+    {
       "path": "../../plugins/models/openai-tts"
     },
     {

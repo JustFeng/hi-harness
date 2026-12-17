@@ -38,6 +38,8 @@ export interface PluginUiContext {
   canUseNativeGptImages?(): Promise<boolean>;
   mountSelect?(select: HTMLSelectElement, label: string): { update(): void; unmount(): void };
   mountSwitch?(input: HTMLInputElement, label: string): { update(): void; unmount(): void };
+  /** Host-owned, user-initiated local check. No recorded audio is exposed to the plugin. */
+  mountMicrophoneTest?(element: HTMLElement): { unmount(): void };
   chat?: PluginChatState & PluginChatActions;
   accountProviderId?: string;
   pluginId: string;

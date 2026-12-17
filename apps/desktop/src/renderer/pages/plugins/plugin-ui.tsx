@@ -27,6 +27,7 @@ import {
 import { Icon } from '../../ui/components.js';
 import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
+import { mountMicrophoneTest } from '../settings/microphone-test.js';
 
 export { composePluginUi };
 export type { PluginUiItem };
@@ -275,6 +276,7 @@ export function PluginSurface({
           ...(item.plugin?.definition.contributions.some(
             (c) => c.id === item.contributionId && c.target === 'settings.models',
           ) && {
+            mountMicrophoneTest,
             async canUseNativeGptImages() {
               assertActive();
               const status = await client.codexInstallation(true);
