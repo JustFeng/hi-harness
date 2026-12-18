@@ -421,7 +421,9 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
       }>('/v1/devices/' + encodeURIComponent(deviceId) + '/rename', 'POST', { alias }),
     clearPairing: () => request<{ ok: true }>('/v1/devices/pairing/clear', 'POST', {}),
     testDevicePush: (deviceId: string) =>
-      request<{ accepted: true; traceId: string }>('/v1/devices/push/settings/test', 'POST', {
+      request<
+        { accepted: true; traceId: string } | { accepted: false; muted: true; traceId: string }
+      >('/v1/devices/push/settings/test', 'POST', {
         deviceId,
       }),
     pushSettings: () => request<MobileReminderView>('/v1/devices/push/settings'),

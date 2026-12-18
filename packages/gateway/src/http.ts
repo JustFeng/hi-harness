@@ -426,8 +426,8 @@ export class ConversationController {
       throw new ApplicationError('forbidden', 'Select an authorized iPhone');
     if (!this.deps.testDevicePush)
       throw new ApplicationError('unavailable', 'Push service unavailable');
-    const traceId = await this.deps.testDevicePush(request.context, deviceId);
-    return { accepted: true, traceId };
+    const { traceId, muted } = await this.deps.testDevicePush(request.context, deviceId);
+    return muted ? { accepted: false, muted: true, traceId } : { accepted: true, traceId };
   }
   @Post('notifications/items/read')
   @HttpCode(200)
@@ -470,8 +470,8 @@ export class ConversationController {
     if (Object.keys(await body(request, 1024)).length)
       throw new ApplicationError('invalid_request', 'Test notifications take no parameters');
     const { session, deviceId } = await this.pushTarget(request);
-    await this.pushService.test(request.context, deviceId, session);
-    return { accepted: true };
+    const { muted } = await this.pushService.test(request.context, deviceId, session);
+    return muted ? { accepted: false, muted: true } : { accepted: true };
   }
   @Post('client/device-profile')
   @HttpCode(200)

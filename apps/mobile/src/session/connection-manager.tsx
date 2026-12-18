@@ -8,7 +8,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { startPushRefresh } from './push-refresh';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
@@ -1029,12 +1028,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       (error) => {
         if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
       },
+      () => AppState.currentState === 'active' && networkOnlineRef.current,
     );
     pushRef.current = push;
     void push.register(false);
-    const stopRefresh = startPushRefresh(() => AppState.currentState === 'active', push.refresh);
     return () => {
-      stopRefresh();
       push.stop();
       pushRef.current = null;
     };
@@ -1043,6 +1041,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void pushRef.current?.register(false);
   }, [foregroundCount]);
+
+  useEffect(() => {
+    if (isNetworkOnline) pushRef.current?.retryIfNeeded();
+  }, [isNetworkOnline]);
 
   const value = useMemo<ConnectionContextValue>(
     () => ({

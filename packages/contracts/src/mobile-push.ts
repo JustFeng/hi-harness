@@ -20,7 +20,9 @@ export const PushRegistrationSchema = z.union([
   z.strictObject({
     v: z.literal(2),
     provider: z.literal('apns'),
-    // Absent on older registrations. An explicit empty selection mutes all automatic alerts.
+    // New phones write their own policy to the sender. Kinds are a read-only
+    // snapshot for the desktop. Older phones only supplied the snapshot.
+    phoneManaged: z.literal(true).optional(),
     kinds: z
       .array(z.enum(mobileNoticeKinds))
       .max(mobileNoticeKinds.length)

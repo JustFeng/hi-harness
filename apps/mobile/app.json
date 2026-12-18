@@ -13,8 +13,7 @@
       "buildNumber": "1",
       "bundleIdentifier": "com.hiharness.mobile",
       "entitlements": {
-        "aps-environment": "development",
-        "com.apple.developer.devicecheck.appattest-environment": "production"
+        "aps-environment": "development"
       },
       "infoPlist": {
         "HHPushServiceOrigin": "https://push.hi-harness.com",

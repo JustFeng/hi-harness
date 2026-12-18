@@ -44,6 +44,10 @@ export function createIosPush(config: NonNullable<RuntimeServiceConfig['iosPush'
         'x-hh-push-signature': signer.sign(message),
       },
     });
+    if (response.status === 202) {
+      const result = (await response.json()) as { muted?: boolean };
+      return result?.muted === true ? 202 : 502;
+    }
     if (response.status !== 200) {
       await response.body?.cancel();
       return response.status;
@@ -59,6 +63,11 @@ export function createIosPush(config: NonNullable<RuntimeServiceConfig['iosPush'
       binding,
       appId: 'v' in target ? target.appId : 'com.hiharness.mobile',
       ...(!manual ? { kind: source, id: traceId } : {}),
+      ...('v' in target && target.phoneManaged
+        ? { phoneManaged: true }
+        : !manual && 'v' in target && target.kinds
+          ? { legacyKinds: target.kinds }
+          : {}),
     });
   };
   send.revoke = (signer, binding, traceId) =>

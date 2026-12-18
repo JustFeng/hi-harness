@@ -95,8 +95,12 @@ public final class HhPushModule: Module {
       try await PushEnrollment.shared.authorize(host: host, device: device, token: token, kinds: kinds)
     }
 
+    AsyncFunction("mute") { (host: String, device: String) async throws in
+      try await PushEnrollment.shared.authorize(host: host, device: device, token: nil, kinds: [], action: .mute)
+    }
+
     AsyncFunction("revoke") { (host: String, device: String) async throws in
-      try await PushEnrollment.shared.authorize(host: host, device: device, token: nil, kinds: [])
+      try await PushEnrollment.shared.authorize(host: host, device: device, token: nil, kinds: [], action: .revoke)
     }
 
     AsyncFunction("clearDelivered") { (deviceId: String) async in

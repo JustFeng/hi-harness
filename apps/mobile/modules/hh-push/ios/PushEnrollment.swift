@@ -1,6 +1,7 @@
 import CryptoKit
 import DeviceCheck
 import Foundation
+import Security
 import UserNotifications
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -26,12 +27,37 @@ final class PushEnrollment {
   private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
   private var tail: Task<Void, Error>?
 
+  enum Action: String { case bind, mute, revoke }
+
+  // This key belongs to the phone, independently of the host and App Attest.
+  private func preferenceKey(_ origin: String) throws -> Curve25519.Signing.PrivateKey {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrAccount as String: origin,
+      kSecAttrService as String: "hi-harness.push.preferences",
+    ]
+    var lookup = query
+    lookup[kSecReturnData as String] = true
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(lookup as CFDictionary, &result)
+    if status == errSecSuccess, let bytes = result as? Data {
+      return try Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+    }
+    guard status == errSecItemNotFound else { throw EnrollmentError.unavailable }
+    let key = Curve25519.Signing.PrivateKey()
+    var item = query
+    item[kSecValueData as String] = key.rawRepresentation
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw EnrollmentError.unavailable }
+    return key
+  }
+
   // Assertions for all paired hosts share an installation counter.
-  func authorize(host: String, device: String, token: String?, kinds: [String]) async throws {
+  func authorize(host: String, device: String, token: String?, kinds: [String], action: Action = .bind) async throws {
     let previous = tail
     let work = Task {
       _ = try? await previous?.value
-      try await submit(host: host, device: device, token: token, kinds: kinds)
+      try await submit(host: host, device: device, token: token, kinds: kinds, action: action)
     }
     tail = work
     try await work.value
@@ -52,9 +78,9 @@ final class PushEnrollment {
     return fields
   }
 
-  private func submit(host: String, device: String, token: String?, kinds: [String]) async throws {
+  private func submit(host: String, device: String, token: String?, kinds: [String], action: Action) async throws {
     guard let origin = Bundle.main.object(forInfoDictionaryKey: "HHPushServiceOrigin") as? String,
-          let topic = Bundle.main.bundleIdentifier, service.isSupported, !device.isEmpty
+          let topic = Bundle.main.bundleIdentifier, !device.isEmpty, (action == .bind) == (token != nil)
     else { throw EnrollmentError.unavailable }
     if let token {
       let settings = await UNUserNotificationCenter.current().notificationSettings()
@@ -64,19 +90,36 @@ final class PushEnrollment {
     }
     let defaults = UserDefaults.standard
     let storage = "hh.push.attest." + fingerprint(origin)
-    var keyId = defaults.string(forKey: storage)
-    if token == nil && keyId == nil { return }
+    let signingKey = try preferenceKey(origin)
+    let phoneKey = "phone." + signingKey.publicKey.rawRepresentation.base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+    var appleKey = defaults.string(forKey: storage)
     for attempt in 0...1 {
-      if keyId == nil {
-        keyId = try await service.generateKey()
-        defaults.set(keyId, forKey: storage)
+      var request = ["phoneKey": phoneKey]
+      request["keyId"] = appleKey
+      var response = try await post(origin, "/v1/push/challenge", request)
+      guard let requiresApple = response["requireAppAttest"] as? Bool
+      else { throw EnrollmentError.rejected }
+      var key = phoneKey
+      if requiresApple {
+        guard service.isSupported else { throw EnrollmentError.unavailable }
+        if appleKey == nil || (response["attest"] as? Bool == true &&
+          defaults.string(forKey: storage + ".used") == appleKey) {
+          appleKey = try await service.generateKey()
+          defaults.set(appleKey, forKey: storage)
+          request["keyId"] = appleKey
+          response = try await post(origin, "/v1/push/challenge", request)
+        }
+        guard let id = appleKey, response["requireAppAttest"] as? Bool == true
+        else { throw EnrollmentError.rejected }
+        key = id
       }
-      guard let key = keyId else { throw EnrollmentError.unavailable }
-      let response = try await post(origin, "/v1/push/challenge", ["keyId": key])
       guard let challenge = response["challenge"] as? String, let attest = response["attest"] as? Bool
       else { throw EnrollmentError.rejected }
       var grant: [String: Any] = [
-        "version": 1, "action": token == nil ? "revoke" : "bind",
+        "version": 1, "action": action.rawValue, "phoneKey": phoneKey,
         "audience": origin, "topic": topic, "host": host, "binding": fingerprint(device),
         "keyId": key, "challenge": challenge, "kinds": kinds,
       ]
@@ -88,14 +131,17 @@ final class PushEnrollment {
       let digest = Data(SHA256.hash(data: payload))
       let proof: Data
       do {
-        if attest {
+        if !requiresApple {
+          proof = try signingKey.signature(for: Data("hh-push-preferences-v1\n".utf8) + payload)
+        } else if attest {
           proof = try await service.attestKey(key, clientDataHash: digest)
+          defaults.set(key, forKey: storage + ".used")
         } else {
           proof = try await service.generateAssertion(key, clientDataHash: digest)
         }
       } catch let error as DCError where error.code == .invalidKey && attempt == 0 {
         defaults.removeObject(forKey: storage)
-        keyId = nil
+        appleKey = nil
         continue
       }
       let result = try await post(origin, "/v1/push/bind", [
