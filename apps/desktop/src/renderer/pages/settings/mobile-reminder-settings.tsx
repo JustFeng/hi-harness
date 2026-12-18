@@ -101,7 +101,12 @@ export function MobileReminderSettingsPanel({
     setTesting(id);
     try {
       const result = await deviceClient.testDevicePush(id);
-      if (result.accepted !== true || !result.traceId) throw new Error('unknown_outcome');
+      if (!result.traceId) throw new Error('unknown_outcome');
+      if (result.accepted === false && result.muted) {
+        showNotice(t('settings.mobilePush.filtered', { trace: result.traceId.slice(0, 8) }));
+        return;
+      }
+      if (result.accepted !== true) throw new Error('unknown_outcome');
       showNotice(t('settings.mobilePush.accepted', { trace: result.traceId.slice(0, 8) }));
     } catch (error) {
       const code = error instanceof Error ? error.message : '';

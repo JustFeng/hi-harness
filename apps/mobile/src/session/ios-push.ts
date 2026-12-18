@@ -16,6 +16,7 @@ interface NativePush {
   permission(prompt: boolean): Promise<'allowed' | 'denied' | 'unknown'>;
   register(): Promise<void>;
   authorize(host: string, device: string, token: string, kinds: MobileNoticeKind[]): Promise<void>;
+  mute(host: string, device: string): Promise<void>;
   revoke(host: string, device: string): Promise<void>;
   addListener(event: 'registration', callback: (result: Registration) => void): { remove(): void };
   clearDelivered(deviceId: string): Promise<void>;
@@ -67,6 +68,7 @@ export function createIosPush(
   current: () => boolean,
   publish: (status: PushStatus) => void,
   onError: (error: unknown) => void,
+  canRetry: () => boolean = () => true,
 ) {
   const key = preference(profile);
   const paired = profile.transportKind === 'direct-e2ee' || profile.transportKind === 'hub';
@@ -82,13 +84,44 @@ export function createIosPush(
   let listener: { remove(): void } | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let latest: Extract<Registration, { token: string }> | undefined;
+  let reported: typeof latest;
   let generation = 0;
   let disabling = false;
   let registering = false;
   let sending = false;
   let pending = Promise.resolve();
 
+  // Retry failed registration only. Healthy registrations never run a timer.
+  const retryDelays = [5_000, 30_000, 120_000];
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryIndex = 0;
+  let needsRetry = false;
+
+  function cancelRetry() {
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = undefined;
+    needsRetry = false;
+  }
+
+  function retryIfNeeded() {
+    if (!needsRetry || !active() || !canRetry()) return;
+    void register(false, true);
+  }
+
+  function scheduleRetry() {
+    if (!active() || retryTimer !== undefined) return;
+    needsRetry = true;
+    const delay = retryDelays[retryIndex];
+    if (delay === undefined || !canRetry()) return;
+    retryIndex++;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      retryIfNeeded();
+    }, delay);
+  }
+
   function reset() {
+    cancelRetry();
     generation++;
     if (timeout !== undefined) clearTimeout(timeout);
     registering = false;
@@ -100,11 +133,36 @@ export function createIosPush(
   function registrationFailed() {
     reset();
     if (active()) publish({ phase: 'registrationFailed' });
+    scheduleRetry();
+  }
+
+  function report(
+    registration: Extract<Registration, { token: string }>,
+    selected: MobileNoticeKind[],
+  ) {
+    const { token, installationId, appId } = registration;
+    return gateway.request<{ ok: boolean }>(
+      'POST',
+      '/v1/devices/push',
+      appId && installationId
+        ? {
+            v: 2,
+            provider: 'apns',
+            token,
+            appId,
+            installationId,
+            kinds: selected,
+            ...('hostId' in profile ? { phoneManaged: true } : {}),
+          }
+        : { token },
+      controller.signal,
+    );
   }
 
   // Keep rotating tokens in order. A late response cannot replace a newer binding.
   function bind(registration: NonNullable<typeof latest>, test: boolean) {
-    const { token, fingerprint, installationId, appId } = registration;
+    cancelRetry();
+    const { token, fingerprint } = registration;
     const valid = () => active() && latest === registration;
     const { signal } = controller;
     pending = pending.then(async () => {
@@ -115,17 +173,22 @@ export function createIosPush(
           await native.authorize(profile.hostSignPublic, profile.deviceId, token, selected);
           if (!valid()) return;
         }
-        const bound = await gateway.request<{ ok: boolean }>(
-          'POST',
-          '/v1/devices/push',
-          appId && installationId
-            ? { v: 2, provider: 'apns', token, appId, installationId, kinds: selected }
-            : { token },
-          signal,
-        );
+        const snapshotOnly = !test && reported?.token === token && 'hostId' in profile;
+        if (snapshotOnly) {
+          // A stale desktop display must not undo the phone's committed choice.
+          try {
+            await report(registration, selected);
+          } catch (error) {
+            if (valid()) onError(error);
+          }
+        } else {
+          const bound = await report(registration, selected);
+          if (bound?.ok !== true) throw Error('Push registration failed');
+          reported = registration;
+        }
         if (!valid()) return;
-        if (bound?.ok !== true) throw Error('Push registration failed');
         writePreference(registeredKey, '1');
+        retryIndex = 0;
         if (test) {
           const result = await gateway.request<{ accepted: boolean }>(
             'POST',
@@ -139,6 +202,7 @@ export function createIosPush(
       } catch (error) {
         if (!valid()) return;
         publish({ phase: test ? 'sendFailed' : 'bindingFailed', fingerprint });
+        if (!test) scheduleRetry();
         onError(error);
       } finally {
         if (test) sending = false;
@@ -157,29 +221,26 @@ export function createIosPush(
     bind(result, false);
   }
 
-  // Serialize removal behind a pending token update. Never restore an old opt-in
-  // just because the Runtime was offline when this phone opted out.
-  async function removeRegistration() {
-    const receipt =
-      'hostId' in profile
-        ? native.revoke(profile.hostSignPublic, profile.deviceId).then(
-            () => true,
-            () => false,
-          )
-        : Promise.resolve(true);
-    const reply = await gateway.request<{ ok: boolean }>(
-      'POST',
-      '/v1/devices/push/disable',
-      {},
-      controller.signal,
-    );
-    if (reply?.ok !== true || !(await receipt)) throw Error('Could not remove push registration');
+  // Muting preserves the address and pairing. Only logout and revocation
+  // remove a grant. The Mac may be offline while the phone is silenced.
+  async function mutePhone() {
+    if ('hostId' in profile) {
+      await native.mute(profile.hostSignPublic, profile.deviceId);
+      if (active() && reported?.installationId && reported.appId) {
+        try {
+          await report(reported, []);
+        } catch (error) {
+          if (active()) onError(error);
+        }
+      }
+    }
     if (active()) deletePreference(registeredKey);
   }
 
-  function disable() {
+  function disable(retrying = false) {
     if (!active() || disabling) return;
     disabling = true;
+    if (!retrying) retryIndex = 0;
     reset();
     void native
       .clearDelivered(profile.deviceId)
@@ -189,13 +250,14 @@ export function createIosPush(
     pending = pending.then(async () => {
       try {
         if (!active()) return;
-        await removeRegistration();
+        await mutePhone();
         if (!active()) return;
         writePreference(key, '0');
         publish({ phase: 'off' });
       } catch (error) {
         if (active()) {
           publish({ phase: 'disableFailed' });
+          scheduleRetry();
           onError(error);
         }
       } finally {
@@ -204,10 +266,11 @@ export function createIosPush(
     });
   }
 
-  async function register(prompt: boolean) {
+  async function register(prompt: boolean, retrying = false) {
     if (!active() || registering || sending || disabling) return;
+    if (!retrying) retryIndex = 0;
     const previous = readPreference(key);
-    if (!prompt && previous === 'pending-disable') return disable();
+    if (!prompt && previous === 'pending-disable') return disable(retrying);
     if (!prompt && !enabled()) {
       publish({ phase: 'off' });
       return;
@@ -224,15 +287,17 @@ export function createIosPush(
       if (status !== 'allowed') {
         registering = false;
         publish({ phase: status === 'denied' ? 'denied' : 'needsPermission' });
-        // Drop a previously bound address when iOS permission is revoked, but keep
-        // the app preference so returning from Settings can restore it.
+        // Keep the address. A return from Settings can restore the allowed kinds.
         if (readPreference(registeredKey) === '1') {
           pending = pending.then(async () => {
             if (!isCurrent()) return;
             try {
-              await removeRegistration();
+              await mutePhone();
             } catch (error) {
-              if (isCurrent()) onError(error);
+              if (isCurrent()) {
+                scheduleRetry();
+                onError(error);
+              }
             }
           });
         }
@@ -249,10 +314,11 @@ export function createIosPush(
   }
 
   return {
-    register,
+    register: (prompt: boolean) => register(prompt),
     kinds,
     setKind(kind: MobileNoticeKind, allowed: boolean) {
       if (!active() || disabling || sending || registering || !enabled()) return;
+      retryIndex = 0;
       writePreference(kindKey(kind), allowed ? '1' : '0');
       if (latest) {
         latest = { ...latest };
@@ -260,18 +326,8 @@ export function createIosPush(
         bind(latest, false);
       } else void register(false);
     },
-    refresh() {
-      if (
-        !active() ||
-        registering ||
-        sending ||
-        disabling ||
-        (!enabled() && readPreference(key) !== 'pending-disable')
-      )
-        return;
-      void register(false);
-    },
-    disable,
+    retryIfNeeded,
+    disable: () => disable(),
     sendTest() {
       if (!active() || !latest || registering || sending) return;
       sending = true;

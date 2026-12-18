@@ -182,7 +182,7 @@ test('push tracing links requests without revealing credentials and late 410 can
   response.resolve(410);
   await assert.rejects(pending, { code: 'conflict' });
   assert.equal(changes.length, 2);
-  const traceId = await registry.test(ctx, deviceId, session);
+  const { traceId } = await registry.test(ctx, deviceId, session);
   assert.equal(requests[1].target.token, second);
   assert.equal(requests[1].traceId, traceId);
   assert.equal(requests[1].source, 'ios_test');
@@ -201,7 +201,7 @@ test('push tracing links requests without revealing credentials and late 410 can
   assert.equal(requests.length, 2);
 });
 
-test('each phone filters its own categories without changing the host policy or manual tests', async () => {
+test('Runtime submits to selected devices even when a phone reports muted categories', async () => {
   const { createPushRegistry } = await import(
     '../../apps/runtime-service/dist/bootstrap/push-registry.js'
   );
@@ -250,15 +250,20 @@ test('each phone filters its own categories without changing the host policy or 
     const dispatch = await registry.prepare(ctx, devices);
     await dispatch({ kind, id: kind, conversationId: 'main' }, devices, 'a'.repeat(64));
   }
-  assert.deepEqual(sent, [
-    ['aaaa', 'speak'],
-    ['bbbb', 'progress'],
-    ['aaaa', 'todo'],
-  ]);
+  for (const token of [one.token, two.token]) {
+    assert.deepEqual(
+      sent.filter(([destination]) => destination === token).map(([, source]) => source),
+      ['speak', 'progress', 'todo'],
+    );
+  }
   const late = await registry.prepare(ctx, devices);
   await update(1, { ...two, kinds: [] });
   await late(progress, devices, 'b'.repeat(64));
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 8);
+  assert.deepEqual(sent.slice(-2).sort(), [
+    ['aaaa', 'progress'],
+    ['bbbb', 'progress'],
+  ]);
   await registry.test(ctx, devices[1]);
   assert.deepEqual(sent.at(-1), ['bbbb', 'mac_test']);
 });

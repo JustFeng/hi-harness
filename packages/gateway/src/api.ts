@@ -80,7 +80,10 @@ export interface GatewayDependencies {
     ReturnType<typeof import('@hi-harness/notifications').createMobileReminders>,
     'configure' | 'settings' | 'mark'
   >;
-  testDevicePush?: (ctx: RequestContext, deviceId: string) => Promise<string>;
+  testDevicePush?: (
+    ctx: RequestContext,
+    deviceId: string,
+  ) => Promise<{ traceId: string; muted: boolean }>;
   iosPush?: {
     register(
       sessionHash: string,
@@ -88,7 +91,11 @@ export interface GatewayDependencies {
       registration: import('@hi-harness/contracts').PushRegistration,
       context: RequestContext,
     ): Promise<void>;
-    test(context: RequestContext, deviceId: string, sessionHash?: string): Promise<string>;
+    test(
+      context: RequestContext,
+      deviceId: string,
+      sessionHash?: string,
+    ): Promise<{ traceId: string; muted: boolean }>;
     forgetSession(sessionHash: string): Promise<void>;
   };
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */

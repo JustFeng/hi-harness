@@ -47,7 +47,18 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     slots.delete(session);
   }
   function current(session: string, slot: Slot, target: PushTarget) {
-    return slots.get(session) === slot && slot.read() === target;
+    const current = slot.read();
+    if (slots.get(session) !== slot || !current || current.scope !== target.scope) return false;
+    const a = target.registration,
+      b = current.registration;
+    if (a.token !== b.token) return false;
+    if ('v' in a && 'v' in b)
+      return (
+        a.installationId === b.installationId &&
+        a.appId === b.appId &&
+        a.phoneManaged === b.phoneManaged
+      );
+    return !('v' in a) && !('v' in b);
   }
   async function send(
     session: string,
@@ -78,7 +89,10 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     trace('result', { ...fields, status });
     switch (status) {
       case 200:
-        return;
+        return 'accepted' as const;
+      case 202:
+        trace('muted_on_device', fields);
+        return 'muted' as const;
       case 410:
         if (current(session, slot, target)) await slot.save(undefined, target);
         throw new ApplicationError('conflict', 'APNs rejected this device token');
@@ -120,8 +134,8 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     for (const entry of candidates(ctx, [deviceId])) {
       if (session && session !== entry.session) continue;
       if (!(await entry.slot.isActive())) continue;
-      await send(entry.session, entry.slot, entry.target, source, traceId);
-      return traceId;
+      const delivery = await send(entry.session, entry.slot, entry.target, source, traceId);
+      return { traceId, muted: delivery === 'muted' };
     }
     trace('no_registration', { source, traceId, device: digest(deviceId).slice(0, 12) });
     missing();
@@ -189,20 +203,16 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
               !current(session, slot, target)
             )
               return;
-            const reg = target.registration;
-            if ('v' in reg && reg.kinds && !reg.kinds.includes(notice.kind)) {
-              trace('muted_on_device', {
-                source: notice.kind,
-                traceId: id,
-                device: digest(slot.deviceId).slice(0, 12),
-              });
-              return;
-            }
+            // The service filters after submission using the phone's current choice.
+            // A concurrent snapshot change must not cancel the host's dispatch.
+            const latest = slot.read();
+            if (!latest) return;
+            const reg = latest.registration;
             const install = 'v' in reg ? reg.appId + '/' + reg.installationId : reg.token;
             if (tokens.has(reg.token) || installs.has(install)) return;
             tokens.add(reg.token);
             installs.add(install);
-            await send(session, slot, target, notice.kind, id);
+            await send(session, slot, latest, notice.kind, id);
           }),
         );
         if (!tokens.size) trace('no_eligible_device', { source: notice.kind, traceId: id });

@@ -136,7 +136,13 @@ test('APNs registration and tests follow only the opted-in grant and current tok
 
 test('disabling notifications ignores delayed callbacks and retries removal after reconnect', async (t) => {
   const { createIosPush } = await import('../dist/session/ios-push.js');
-  const profile = { profileId: 'runtime::a', deviceId: 'phone' };
+  const profile = {
+    profileId: 'runtime::a',
+    deviceId: 'phone',
+    hostId: 'host',
+    hostSignPublic: 'mac',
+    transportKind: 'hub',
+  };
   const calls = [],
     cleared = [],
     failures = [];
@@ -148,6 +154,11 @@ test('disabling notifications ignores delayed callbacks and retries removal afte
       return 'allowed';
     },
     async register() {},
+    async authorize() {},
+    async mute(host, device) {
+      calls.push(['phone-mute', host, device]);
+      if (!online) throw Error('offline');
+    },
     addListener(_event, fn) {
       listener = fn;
       return {
@@ -193,7 +204,7 @@ test('disabling notifications ignores delayed callbacks and retries removal afte
   assert.equal(state, 'disableFailed');
   assert.equal(failures.length, 1);
   assert.deepEqual(cleared, ['phone']);
-  const removal = ['POST', '/v1/devices/push/disable', {}];
+  const removal = ['phone-mute', 'mac', 'phone'];
   assert.deepEqual(calls, [['POST', '/v1/devices/push', { token: 'aabb' }], removal]);
   push.stop();
   online = true;
@@ -211,23 +222,33 @@ test('disabling notifications ignores delayed callbacks and retries removal afte
   restored.stop();
 });
 
-test('foreground refresh rebinds an unchanged token and stops on opt-out or teardown', async (t) => {
+test('registration retries failures only and does not poll or replay tests', async (t) => {
   const { createIosPush } = await import('../dist/session/ios-push.js');
-  const { pushRefreshIntervalMs, startPushRefresh } = await import(
-    '../dist/session/push-refresh.js'
-  );
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const profile = { profileId: 'test::periodic', deviceId: 'periodic' };
-  const requests = [],
-    cleared = [];
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const profile = {
+    profileId: 'retry',
+    hostId: 'h',
+    hostSignPublic: 'pub',
+    deviceId: 'retry-ios',
+    transportKind: 'hub',
+  };
   let callback,
-    active = true;
+    online = true,
+    fail = true,
+    muted = 0;
+  const calls = [],
+    events = [],
+    cleared = [];
   const native = {
-    async clearDelivered(device) {
-      cleared.push(device);
-    },
     async permission() {
       return 'allowed';
+    },
+    async register() {
+      callback({ token: 'aabb', fingerprint: 'test' });
+    },
+    async authorize() {},
+    async mute() {
+      muted++;
     },
     addListener(_event, cb) {
       callback = cb;
@@ -237,49 +258,69 @@ test('foreground refresh rebinds an unchanged token and stops on opt-out or tear
         },
       };
     },
-    async register() {
-      callback({ token: 'aabb', fingerprint: 'test' });
+    async clearDelivered(device) {
+      cleared.push(device);
     },
   };
   const push = createIosPush(
     native,
     profile,
     {
-      async request(_method, path) {
-        requests.push(path);
+      async request(_, path) {
+        calls.push(path);
+        if (fail || path.endsWith('/test')) throw Error('unreachable');
         return { ok: true };
       },
     },
     () => true,
+    (s) => events.push(s.phase),
     () => {},
-    assert.fail,
+    () => online,
   );
-  const stop = startPushRefresh(() => active, push.refresh);
-  const tick = async () => {
-    t.mock.timers.tick(pushRefreshIntervalMs);
+  async function tick(ms) {
+    t.mock.timers.tick(ms);
     await setImmediate();
-  };
-  await tick();
-  assert.deepEqual(requests, []);
+  }
   await push.register(true);
   await setImmediate();
-  await tick();
-  assert.deepEqual(requests, ['/v1/devices/push', '/v1/devices/push']);
-  active = false;
-  await tick();
-  assert.equal(requests.length, 2);
-  active = true;
+  assert.equal(events.at(-1), 'bindingFailed');
+  fail = false;
+  await tick(5000);
+  assert.equal(events.at(-1), 'ready');
+  await tick(3600_000);
+  assert.equal(calls.length, 2);
+  push.sendTest();
+  await setImmediate();
+  assert.equal(events.at(-1), 'sendFailed');
+  await tick(3600_000);
+  assert.equal(calls.filter((p) => p.endsWith('/test')).length, 1);
+  assert.equal(calls.length, 4);
+  online = false;
+  fail = true;
+  callback({ token: 'ccdd', fingerprint: 'new' });
+  await setImmediate();
+  await tick(3600_000);
+  assert.equal(calls.length, 5);
+  online = true;
+  fail = false;
+  push.retryIfNeeded();
+  await setImmediate();
+  assert.equal(events.at(-1), 'ready');
+  assert.equal(calls.length, 6);
+  fail = true;
+  callback({ token: 'bbdd', fingerprint: 'rotate' });
+  await setImmediate();
   push.disable();
   await setImmediate();
-  await tick();
-  assert.deepEqual(requests.slice(2), ['/v1/devices/push/disable']);
+  await tick(3600_000);
+  assert.equal(calls.length, 7);
+  assert.equal(muted, 1);
   assert.deepEqual(cleared, [profile.deviceId]);
   await push.register(true);
   await setImmediate();
-  stop();
-  await tick();
-  assert.equal(requests.length, 4);
   push.stop();
+  await tick(3600_000);
+  assert.equal(calls.length, 8);
 });
 
 test('paired iOS preferences default on, respect iOS authorization and persist explicit opt-outs', async () => {
@@ -301,7 +342,7 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
     async authorize(host, device, token, kinds) {
       grants.push({ host, device, token, kinds });
     },
-    async revoke(host, device) {
+    async mute(host, device) {
       grants.push({ host, device });
     },
     async clearDelivered() {},
@@ -372,7 +413,9 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   await push.register(false);
   await setImmediate();
   assert.equal(phase, 'denied');
-  assert.equal(req.at(-1).path, '/v1/devices/push/disable');
+  assert.deepEqual(req.at(-1).body.kinds, []);
+  assert.equal(req.at(-1).body.phoneManaged, true);
+  assert.ok(req.every((r) => r.path === '/v1/devices/push'));
   assert.deepEqual(grants.at(-1), { host: 'host-key', device: 'p1' });
   permission = 'allowed';
   await push.register(false);
@@ -384,7 +427,7 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   const before = req.length;
   push = start();
   await push.register(false);
-  push.refresh();
+  push.retryIfNeeded();
   await setImmediate();
   assert.equal(phase, 'off');
   assert.equal(req.length, before);
