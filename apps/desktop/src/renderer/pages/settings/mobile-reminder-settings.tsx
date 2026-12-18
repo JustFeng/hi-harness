@@ -6,12 +6,47 @@ import type {
   MobileReminderSettings,
 } from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
-import { t } from '../../i18n/locale.js';
+import { t, desktopLanguage } from '../../i18n/locale.js';
+import { mobileNoticeKinds } from '@hi-harness/contracts';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormRow } from './settings-form-row.js';
+
+function PhonePreferences({ device }: { device: DeviceGrantView }) {
+  const kinds = device.mobileReminderKinds;
+  const labels = (allowed: boolean) =>
+    mobileNoticeKinds
+      .filter((kind) => kinds?.includes(kind) === allowed)
+      .map((kind) => t(`settings.mobilePush.${kind}`))
+      .join(desktopLanguage() === 'zh-CN' ? '、' : ', ');
+  const on = labels(true),
+    off = labels(false);
+  return (
+    <>
+      {t('settings.mobilePush.phone', { id: device.deviceId.slice(-6) })}
+      {!kinds && (
+        <>
+          <br />
+          {t('settings.mobilePush.unknown')}
+        </>
+      )}
+      {on && (
+        <>
+          <br />
+          {t('settings.mobilePush.allow', { types: on })}
+        </>
+      )}
+      {off && (
+        <>
+          <br />
+          {t('settings.mobilePush.mute', { types: off })}
+        </>
+      )}
+    </>
+  );
+}
 
 export function MobileReminderSettingsPanel({
   devices,
@@ -101,7 +136,7 @@ export function MobileReminderSettingsPanel({
               description={t('settings.mobilePush.pausedHint')}
             />
           )}
-          {(['speak', 'progress', 'todo'] as const).map((kind) => {
+          {mobileNoticeKinds.map((kind) => {
             const label = t(`settings.mobilePush.${kind}`);
             return (
               <SettingsFormRow
@@ -153,7 +188,7 @@ export function MobileReminderSettingsPanel({
                 <SettingsFormRow
                   key={d.deviceId}
                   label={label}
-                  description={t('settings.mobilePush.phone', { id: d.deviceId.slice(-6) })}
+                  description={<PhonePreferences device={d} />}
                   action={
                     <div className="multi-device-actions">
                       <Button

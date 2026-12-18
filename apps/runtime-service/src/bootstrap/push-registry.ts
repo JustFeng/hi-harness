@@ -23,7 +23,8 @@ type Slot = {
   isActive: () => Promise<boolean>;
 };
 const digest = (id: string) => createHash('sha256').update(id).digest('hex');
-const scope = (ctx: RequestContext) => JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
+export const pushScope = (ctx: RequestContext) =>
+  JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
 function unavailable(): never {
   throw new ApplicationError('unavailable', 'Push service is not configured');
 }
@@ -78,7 +79,7 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     }
   }
   function candidates(ctx: RequestContext, devices: string[]) {
-    const owner = scope(ctx);
+    const owner = pushScope(ctx);
     return [...slots].reverse().flatMap(([session, slot]) => {
       if (!devices.includes(slot.deviceId)) return [];
       const target = slot.read();
@@ -132,7 +133,7 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
       }
       if (slot.deviceId !== deviceId) throw new ApplicationError('forbidden', 'Device mismatch');
       const previous = slot.read();
-      const next = { scope: scope(ctx), registration };
+      const next = { scope: pushScope(ctx), registration };
       const same = JSON.stringify(previous) === JSON.stringify(next);
       if (!same) await slot.save(next);
       trace(same ? 'refreshed' : 'registered', {
@@ -171,6 +172,14 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
             )
               return;
             const reg = target.registration;
+            if ('v' in reg && reg.kinds && !reg.kinds.includes(notice.kind)) {
+              trace('muted_on_device', {
+                source: notice.kind,
+                traceId: id,
+                device: digest(slot.deviceId).slice(0, 12),
+              });
+              return;
+            }
             const install = 'v' in reg ? reg.appId + '/' + reg.installationId : reg.token;
             if (tokens.has(reg.token) || installs.has(install)) return;
             tokens.add(reg.token);

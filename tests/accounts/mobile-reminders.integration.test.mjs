@@ -200,3 +200,51 @@ test('push tracing links requests without revealing credentials and late 410 can
   await dispatch(progress, [deviceId], 'c'.repeat(64));
   assert.equal(requests.length, 2);
 });
+
+test('each phone filters its own categories without changing the host policy or manual tests', async () => {
+  const { createPushRegistry } = await import(
+    '../../apps/runtime-service/dist/bootstrap/push-registry.js'
+  );
+  const sent = [];
+  const registry = createPushRegistry(
+    async ({ target, source }) => {
+      sent.push([target.token, source]);
+      return 200;
+    },
+    () => {},
+  );
+  const devices = ['iphone-a', 'iphone-b'];
+  const one = {
+    v: 2,
+    provider: 'apns',
+    appId: 'com.hiharness.mobile',
+    installationId: '5a4c27cb-7af4-4752-86b6-d2234f77bb33',
+    token: 'aaaa',
+    kinds: ['speak', 'todo'],
+  };
+  const two = {
+    ...one,
+    installationId: '3c3a6dc6-2400-4d24-9aec-02955116650d',
+    token: 'bbbb',
+    kinds: ['progress'],
+  };
+  const update = (n, registration) =>
+    registry.register('s' + n, devices[n], registration, ctx, async () => true);
+  await update(0, one);
+  await update(1, two);
+  for (const kind of ['speak', 'progress', 'todo']) {
+    const dispatch = await registry.prepare(ctx, devices);
+    await dispatch({ kind, id: kind, conversationId: 'main' }, devices, 'a'.repeat(64));
+  }
+  assert.deepEqual(sent, [
+    ['aaaa', 'speak'],
+    ['bbbb', 'progress'],
+    ['aaaa', 'todo'],
+  ]);
+  const late = await registry.prepare(ctx, devices);
+  await update(1, { ...two, kinds: [] });
+  await late(progress, devices, 'b'.repeat(64));
+  assert.equal(sent.length, 3);
+  await registry.test(ctx, devices[1]);
+  assert.deepEqual(sent.at(-1), ['bbbb', 'mac_test']);
+});
