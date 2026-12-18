@@ -19,8 +19,14 @@ type Inbox = {
 type Outcome = 'read' | 'muted' | 'claimed';
 const inboxes = 'mobile-reminder-settings',
   outcomes = 'mobile-reminder-outcomes';
-const initial = (deviceIds: string[]): Inbox => ({
-  settings: { speak: 'normal', progress: 'normal', todo: 'normal', delaySeconds: 15, deviceIds },
+const initial = (): Inbox => ({
+  settings: {
+    speak: 'normal',
+    progress: 'normal',
+    todo: 'normal',
+    delaySeconds: 15,
+    deviceIds: [],
+  },
   pending: [],
 });
 const key = (ctx: RequestContext, n: MobileNotice) =>
@@ -32,6 +38,7 @@ const scopeKey = (ctx: RequestContext) =>
 
 export interface MobileReminderDependencies {
   storage: StorageService;
+  pairedDevices?: (ctx: RequestContext) => string[];
   registeredDevices?: (ctx: RequestContext) => string[];
   // Resolve active sessions before the final read check. No external send occurs here.
   prepare?: (
@@ -54,7 +61,19 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
     deps.storage.transaction(ctx, f);
   const get = async (t: StorageTransaction, ctx: RequestContext) =>
     t.get<Inbox>(inboxes, ctx.principalId);
-  const defaults = (ctx: RequestContext) => initial(deps.registeredDevices?.(ctx) ?? []);
+  // Pairing determines selection. A token is only required at delivery time.
+  function resolve(ctx: RequestContext, box = initial()) {
+    if (!deps.pairedDevices) return box;
+    const paired = new Set(deps.pairedDevices(ctx));
+    const disabled = new Set(box.disabledDeviceIds);
+    const selected = new Set(box.settings.deviceIds.filter((id) => paired.has(id)));
+    for (const id of paired) {
+      if (selected.size >= mobileReminderDeviceLimit) break;
+      if (!disabled.has(id)) selected.add(id);
+    }
+    box.settings.deviceIds = [...selected];
+    return box;
+  }
   async function done(t: StorageTransaction, ctx: RequestContext, n: MobileNotice, state: Outcome) {
     const id = key(ctx, n);
     if (await t.get(outcomes, id)) return false;
@@ -68,7 +87,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
   ) {
     const result = await transaction(ctx, async (t) => {
       const row = await get(t, ctx),
-        box = row?.value ?? defaults(ctx);
+        box = resolve(ctx, row?.value);
       const before = JSON.stringify(box);
       const value = await op(box, t);
       if (before !== JSON.stringify(box))
@@ -151,20 +170,10 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
       return {
         settings: await transaction(
           ctx,
-          async (t) => (await get(t, ctx))?.value.settings ?? defaults(ctx).settings,
+          async (t) => resolve(ctx, (await get(t, ctx))?.value).settings,
         ),
         deliveryEnabled: !!deps.prepare,
       };
-    },
-    async deviceRegistered(ctx: RequestContext, deviceId: string) {
-      // A first registration can happen after preferences or pending reminders
-      // were saved. Only future notifications may include the new phone.
-      await change(ctx, async (box) => {
-        if (box.disabledDeviceIds?.includes(deviceId) || box.settings.deviceIds.includes(deviceId))
-          return;
-        if (box.settings.deviceIds.length < mobileReminderDeviceLimit)
-          box.settings.deviceIds.push(deviceId);
-      });
     },
     async configure(ctx: RequestContext, settings: MobileReminderSettings) {
       await change(ctx, async (box, t) => {
@@ -190,9 +199,13 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
       try {
         await change(ctx, async (box, t) => {
           const timing = box.settings[notice.kind];
+          const registered = deps.registeredDevices?.(ctx);
+          const devices = box.settings.deviceIds.filter(
+            (id) => !registered || registered.includes(id),
+          );
           if (
             timing === 'off' ||
-            !box.settings.deviceIds.length ||
+            !devices.length ||
             (await t.get(outcomes, key(ctx, notice))) ||
             box.pending.some((e) => e.notice.kind === notice.kind && e.notice.id === notice.id)
           )
@@ -208,7 +221,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
           });
           box.pending.push({
             notice,
-            devices: [...box.settings.deviceIds],
+            devices,
             due: now() + (timing === 'urgent' ? 0 : box.settings.delaySeconds * 1000),
           });
           box.pending.sort((a, b) => a.due - b.due);

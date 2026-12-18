@@ -20,11 +20,11 @@ export interface PushProvider {
     source: PushSource;
     traceId: string;
   }): Promise<number>;
-  revoke?: (signer: PushSigner, binding: string, traceId: string) => Promise<number>;
 }
 type Slot = {
   signer: PushSigner;
   deviceId: string;
+  belongsTo: (ctx: RequestContext) => boolean;
   read: () => PushTarget | undefined;
   save: (next: PushTarget | undefined, expected?: PushTarget) => Promise<void>;
   isActive: () => Promise<boolean>;
@@ -41,11 +41,7 @@ function missing(): never {
 
 // Persistent slots reference the encrypted pairing record. A local handle is only an
 // index for the current process. Only the paired host can sign for this slot.
-export function createPushRegistry(
-  provider: PushProvider | undefined,
-  trace: PushTrace,
-  onRegistration: (ctx: RequestContext, deviceId: string) => Promise<void>,
-) {
+export function createPushRegistry(provider: PushProvider | undefined, trace: PushTrace) {
   const slots = new Map<string, Slot>();
 
   function remove(session: string) {
@@ -57,12 +53,7 @@ export function createPushRegistry(
     const a = target.registration,
       b = current.registration;
     if (a.token !== b.token) return false;
-    if ('v' in a && 'v' in b)
-      return (
-        a.installationId === b.installationId &&
-        a.appId === b.appId &&
-        a.phoneManaged === b.phoneManaged
-      );
+    if ('v' in a && 'v' in b) return a.installationId === b.installationId && a.appId === b.appId;
     return !('v' in a) && !('v' in b);
   }
   async function send(
@@ -112,18 +103,6 @@ export function createPushRegistry(
         throw new ApplicationError('unavailable', 'Push service did not confirm acceptance');
     }
   }
-  async function notifyRevocation(slot: Slot) {
-    if (!provider?.revoke) return;
-    const traceId = randomUUID();
-    const status = await provider
-      .revoke(slot.signer, digest(slot.deviceId), traceId)
-      .catch(() => 0);
-    trace(status === 200 ? 'revocation_confirmed' : 'revocation_pending', {
-      traceId,
-      status,
-      device: digest(slot.deviceId).slice(0, 12),
-    });
-  }
   function candidates(ctx: RequestContext, devices: string[]) {
     const owner = pushScope(ctx);
     return [...slots].reverse().flatMap(([session, slot]) => {
@@ -133,9 +112,12 @@ export function createPushRegistry(
     });
   }
   async function test(ctx: RequestContext, deviceId: string, session?: string) {
-    if (!provider) unavailable();
     const source = session ? 'ios_test' : 'mac_test';
     const traceId = randomUUID();
+    if (!provider) {
+      trace('unconfigured', { source, traceId });
+      unavailable();
+    }
     for (const entry of candidates(ctx, [deviceId])) {
       if (session && session !== entry.session) continue;
       if (!(await entry.slot.isActive())) continue;
@@ -146,6 +128,13 @@ export function createPushRegistry(
     missing();
   }
   return {
+    pairedDevices(ctx: RequestContext) {
+      const ids = new Set<string>();
+      for (const slot of slots.values()) {
+        if (slot.belongsTo(ctx)) ids.add(slot.deviceId);
+      }
+      return [...ids];
+    },
     registeredDevices(ctx: RequestContext) {
       const devices = new Set<string>();
       const owner = pushScope(ctx);
@@ -169,16 +158,13 @@ export function createPushRegistry(
       registration: PushRegistration,
       ctx: RequestContext,
     ) {
-      if (!provider) unavailable();
       const slot = slots.get(session);
-      if (!slot?.signer || slot.deviceId !== deviceId)
+      if (!slot?.signer || slot.deviceId !== deviceId || !slot.belongsTo(ctx))
         throw new ApplicationError('forbidden', 'Encrypted device pairing required');
       const previous = slot.read();
       const next = { scope: pushScope(ctx), registration };
       const same = JSON.stringify(previous) === JSON.stringify(next);
       if (!same) await slot.save(next);
-      if (previous?.scope !== next.scope && current(session, slot, next))
-        await onRegistration(ctx, deviceId);
       trace(same ? 'refreshed' : 'registered', {
         device: digest(deviceId).slice(0, 12),
         provider: 'apns',
@@ -190,15 +176,12 @@ export function createPushRegistry(
       const slot = slots.get(session);
       if (!slot) return;
       await slot.save(undefined);
-      await notifyRevocation(slot);
-
       trace('removed', { device: digest(slot.deviceId).slice(0, 12) });
     },
     async forgetDevice(deviceId: string) {
       for (const [session, slot] of slots)
         if (slot.deviceId === deviceId) {
           remove(session);
-          await notifyRevocation(slot);
         }
       trace('revoked', { device: digest(deviceId).slice(0, 12) });
     },

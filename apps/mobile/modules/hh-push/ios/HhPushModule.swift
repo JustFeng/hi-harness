@@ -21,12 +21,10 @@ public final class HhPushSubscriber: ExpoAppDelegateSubscriber, UNUserNotificati
 
   public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
     let token = data.map { String(format: "%02x", $0) }.joined()
-    PushEnrollment.deviceToken = token
     NotificationCenter.default.post(name: registration, object: token)
   }
 
   public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-    PushEnrollment.deviceToken = nil
     NotificationCenter.default.post(name: registration, object: nil)
   }
 
@@ -90,18 +88,6 @@ public final class HhPushModule: Module {
     AsyncFunction("register") {
       UIApplication.shared.registerForRemoteNotifications()
     }.runOnQueue(.main)
-
-    AsyncFunction("authorize") { (host: String, device: String, token: String, kinds: [String]) async throws in
-      try await PushEnrollment.shared.authorize(host: host, device: device, token: token, kinds: kinds)
-    }
-
-    AsyncFunction("mute") { (host: String, device: String) async throws in
-      try await PushEnrollment.shared.authorize(host: host, device: device, token: nil, kinds: [], action: .mute)
-    }
-
-    AsyncFunction("revoke") { (host: String, device: String) async throws in
-      try await PushEnrollment.shared.authorize(host: host, device: device, token: nil, kinds: [], action: .revoke)
-    }
 
     AsyncFunction("clearDelivered") { (deviceId: String) async in
       let center = UNUserNotificationCenter.current()

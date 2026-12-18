@@ -11,7 +11,7 @@ export function createIosPush(config: NonNullable<RuntimeServiceConfig['iosPush'
   async function post(
     signer: PushSigner,
     path: string,
-    source: PushSource | 'revoke',
+    source: PushSource,
     traceId: string,
     data: object,
   ) {
@@ -52,8 +52,8 @@ export function createIosPush(config: NonNullable<RuntimeServiceConfig['iosPush'
       await response.body?.cancel();
       return response.status;
     }
-    const result = (await response.json()) as { accepted?: boolean; ok?: boolean };
-    return (source === 'revoke' ? result?.ok : result?.accepted) === true ? 200 : 502;
+    const result = (await response.json()) as { accepted?: boolean };
+    return result?.accepted === true ? 200 : 502;
   }
   const send: PushProvider = async ({ target, binding, source, traceId, signer }) => {
     const manual = source === 'mac_test' || source === 'ios_test';
@@ -63,14 +63,8 @@ export function createIosPush(config: NonNullable<RuntimeServiceConfig['iosPush'
       binding,
       appId: 'v' in target ? target.appId : 'com.hiharness.mobile',
       ...(!manual ? { kind: source, id: traceId } : {}),
-      ...('v' in target && target.phoneManaged
-        ? { phoneManaged: true }
-        : !manual && 'v' in target && target.kinds
-          ? { legacyKinds: target.kinds }
-          : {}),
+      ...(!manual && 'v' in target && target.kinds ? { legacyKinds: target.kinds } : {}),
     });
   };
-  send.revoke = (signer, binding, traceId) =>
-    post(signer, '/v1/push/revoke', 'revoke', traceId, { binding });
   return send;
 }

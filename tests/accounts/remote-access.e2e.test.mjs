@@ -295,13 +295,16 @@ for (const direct of [false, true]) {
       await api(path, { ...a, token: push.token }, 400);
       await assert.rejects(first.client.testDevicePush(second.deviceId));
       const preferences = 'devices/push/settings';
-      assert.deepEqual((await api(preferences)).settings.deviceIds, []);
+      assert.deepEqual((await api(preferences)).settings.deviceIds, [
+        first.deviceId,
+        second.deviceId,
+      ]);
       await first.update(secret(), ['speak']);
       const saved = (await api(preferences)).settings;
-      assert.deepEqual(saved.deviceIds, [first.deviceId]);
-      await api(preferences, { ...saved, deviceIds: [], progress: 'off' });
+      assert.deepEqual(saved.deviceIds, [first.deviceId, second.deviceId]);
+      await api(preferences, { ...saved, deviceIds: [second.deviceId], progress: 'off' });
       await first.update(secret(), ['speak', 'progress']);
-      assert.deepEqual((await api(preferences)).settings.deviceIds, []);
+      assert.deepEqual((await api(preferences)).settings.deviceIds, [second.deviceId]);
       await assert.rejects(second.update(push.token, ['chat']), { status: 400 });
       await assert.rejects(second.update(push.token, ['progress', 'progress']), { status: 400 });
       await second.update(secret(), []);
@@ -501,9 +504,7 @@ for (const direct of [false, true]) {
       ]);
       await assert.rejects(phone.test(), { status: 429 });
       assert.deepEqual(await phone.disable(), { ok: true });
-      assert.ok(
-        push.revoked.includes(createHash('sha256').update(phone.device.deviceId).digest('hex')),
-      );
+      assert.equal(push.issued.length, 1);
       await assert.rejects(phone.test(), { status: 409 });
       await phone.bind({ token });
       await other.bind({ token });
