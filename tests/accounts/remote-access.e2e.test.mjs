@@ -275,11 +275,12 @@ for (const direct of [false, true]) {
         const {
           device: { deviceId },
         } = await client.session();
-        const update = (token) =>
+        const update = (token, kinds) =>
           mobile.gateway.request('POST', '/v1/devices/push', {
             v: 2,
             provider: 'apns',
             installationId: randomUUID(),
+            kinds,
             appId: 'com.hiharness.mobile',
             token,
           });
@@ -293,18 +294,40 @@ for (const direct of [false, true]) {
       await api(path, { deviceId: 'not-authorized' }, 403);
       await api(path, { ...a, token: push.token }, 400);
       await assert.rejects(first.client.testDevicePush(second.deviceId));
-      await first.update(secret());
-      await second.update(secret());
+      await first.update(secret(), ['speak']);
+      await assert.rejects(second.update(push.token, ['chat']), { status: 400 });
+      await assert.rejects(second.update(push.token, ['progress', 'progress']), { status: 400 });
+      await second.update(secret(), []);
+      const phones = await api('devices');
+      assert.deepEqual(
+        phones.items.find((d) => d.deviceId === first.deviceId).mobileReminderKinds,
+        ['speak'],
+      );
+      assert.deepEqual(
+        phones.items.find((d) => d.deviceId === second.deviceId).mobileReminderKinds,
+        [],
+      );
+      assert.ok(!JSON.stringify(phones).includes(push.token));
       await second.update(push.token);
       await second.mobile.gateway.request('POST', '/v1/devices/push/disable', {});
       await api(path, b, 409);
-      await second.update(push.token);
+      assert.equal(
+        (await api('devices')).items.find((d) => d.deviceId === second.deviceId)
+          .mobileReminderKinds,
+        undefined,
+      );
+      await second.update(push.token, ['progress', 'todo']);
       await api('devices/' + first.deviceId + '/revoke', {});
       await api(path, a, 403);
       first.mobile.close();
       second.mobile.close();
       await start();
       assert.equal((await api('devices/push/settings')).deliveryEnabled, false);
+      assert.deepEqual(
+        (await api('devices')).items.find((d) => d.deviceId === second.deviceId)
+          .mobileReminderKinds,
+        ['progress', 'todo'],
+      );
       // No phone connection and no new token upload after the Runtime restart.
       const test = await api(path, b);
       assert.equal(test.accepted, true);

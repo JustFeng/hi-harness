@@ -20,6 +20,12 @@ export const PushRegistrationSchema = z.union([
   z.strictObject({
     v: z.literal(2),
     provider: z.literal('apns'),
+    // Absent on older registrations. An explicit empty selection mutes all automatic alerts.
+    kinds: z
+      .array(z.enum(mobileNoticeKinds))
+      .max(mobileNoticeKinds.length)
+      .refine((kinds) => new Set(kinds).size === kinds.length)
+      .optional(),
     installationId: z.uuid(),
     appId: z.string().regex(/^[a-zA-Z0-9.-]{1,255}$/),
     token: z.string().regex(/^(?:[0-9a-f]{2}){1,256}$/),

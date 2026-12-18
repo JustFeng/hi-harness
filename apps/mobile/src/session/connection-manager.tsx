@@ -30,6 +30,7 @@ import {
 } from '../transport/direct-tls';
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
+import type { MobileNoticeKind } from '@hi-harness/contracts';
 import { createIosPush, iosPushModule, type PushStatus } from './ios-push';
 import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
@@ -140,7 +141,15 @@ export interface ConnectionContextValue {
   readonly isOfflineBrowsing: boolean;
   readonly isNetworkOnline: boolean;
   readonly foregroundCount: number;
-  readonly iosPush: (PushStatus & { enable(): void; disable(): void; sendTest(): void }) | null;
+  readonly iosPush:
+    | (PushStatus & {
+        enable(): void;
+        disable(): void;
+        sendTest(): void;
+        kinds: readonly MobileNoticeKind[];
+        setKind(kind: MobileNoticeKind, allowed: boolean): void;
+      })
+    | null;
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
@@ -1014,6 +1023,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           enable: () => void push.register(true),
           disable: push.disable,
           sendTest: push.sendTest,
+          kinds: push.kinds(),
+          setKind: push.setKind,
         }),
       (error) => {
         if (isAuthError(error)) void handleAuthInvalidated(session, error.message);

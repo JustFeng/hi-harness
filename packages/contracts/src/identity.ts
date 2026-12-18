@@ -62,6 +62,8 @@ export type DeviceGrantSource = 'pairing' | 'password';
 export type DirectAccessTrustMode = 'pin' | 'ca';
 
 export interface DeviceGrantView {
+  /** Last per-device selection reported to this host. Does not disclose a push address. */
+  mobileReminderKinds?: readonly import('./mobile-push.js').MobileNoticeKind[];
   alias?: string;
   deviceModel?: string;
   online?: boolean;

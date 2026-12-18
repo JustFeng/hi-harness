@@ -1,3 +1,4 @@
+import { mobileNoticeKinds, type MobileNoticeKind } from '@hi-harness/contracts';
 import type { GatewayClient } from '@hi-harness/client-sdk';
 import {
   deletePreference,
@@ -22,8 +23,7 @@ export function iosPushModule() {
   return globalThis.expo?.modules?.HhPush as NativePush | undefined;
 }
 
-// iOS permission covers the entire app. Sending a token to a particular Runtime
-// requires a separate, explicit opt-in for the authenticated device grant.
+// iOS permission is app-wide. Preferences are scoped to one login and device grant.
 function preference(profile: SavedRuntimeProfile) {
   return 'ios-push:' + JSON.stringify([loginId(profile), profile.deviceId]);
 }
@@ -42,6 +42,7 @@ export interface PushStatus {
     | 'off'
     | 'disabling'
     | 'disableFailed'
+    | 'needsPermission'
     | 'denied'
     | 'registering'
     | 'registrationFailed'
@@ -62,6 +63,14 @@ export function createIosPush(
   onError: (error: unknown) => void,
 ) {
   const key = preference(profile);
+  const paired = profile.transportKind === 'direct-e2ee' || profile.transportKind === 'hub';
+  const kindKey = (kind: MobileNoticeKind) => key + ':' + kind;
+  const kinds = () => mobileNoticeKinds.filter((kind) => readPreference(kindKey(kind)) !== '0');
+  const enabled = () => {
+    const saved = readPreference(key);
+    return saved === '1' || (saved === null && paired);
+  };
+  const registeredKey = key + ':registered';
   const controller = new AbortController();
   const active = () => !controller.signal.aborted && current();
   let listener: { remove(): void } | undefined;
@@ -99,12 +108,13 @@ export function createIosPush(
           'POST',
           '/v1/devices/push',
           appId && installationId
-            ? { v: 2, provider: 'apns', token, appId, installationId }
+            ? { v: 2, provider: 'apns', token, appId, installationId, kinds: kinds() }
             : { token },
           signal,
         );
         if (!valid()) return;
         if (bound?.ok !== true) throw Error('Push registration failed');
+        writePreference(registeredKey, '1');
         if (test) {
           const result = await gateway.request<{ accepted: boolean }>(
             'POST',
@@ -138,6 +148,17 @@ export function createIosPush(
 
   // Serialize removal behind a pending token update. Never restore an old opt-in
   // just because the Runtime was offline when this phone opted out.
+  async function removeRegistration() {
+    const reply = await gateway.request<{ ok: boolean }>(
+      'POST',
+      '/v1/devices/push/disable',
+      {},
+      controller.signal,
+    );
+    if (reply?.ok !== true) throw Error('Could not remove push registration');
+    if (active()) deletePreference(registeredKey);
+  }
+
   function disable() {
     if (!active() || disabling) return;
     disabling = true;
@@ -148,15 +169,9 @@ export function createIosPush(
     pending = pending.then(async () => {
       try {
         if (!active()) return;
-        const reply = await gateway.request<{ ok: boolean }>(
-          'POST',
-          '/v1/devices/push/disable',
-          {},
-          controller.signal,
-        );
+        await removeRegistration();
         if (!active()) return;
-        if (reply?.ok !== true) throw Error('Could not remove push registration');
-        deletePreference(key);
+        writePreference(key, '0');
         publish({ phase: 'off' });
       } catch (error) {
         if (active()) {
@@ -173,7 +188,7 @@ export function createIosPush(
     if (!active() || registering || sending || disabling) return;
     const previous = readPreference(key);
     if (!prompt && previous === 'pending-disable') return disable();
-    if (!prompt && previous !== '1') {
+    if (!prompt && !enabled()) {
       publish({ phase: 'off' });
       return;
     }
@@ -188,7 +203,19 @@ export function createIosPush(
       if (!isCurrent()) return;
       if (status !== 'allowed') {
         registering = false;
-        publish({ phase: status === 'denied' ? 'denied' : 'off' });
+        publish({ phase: status === 'denied' ? 'denied' : 'needsPermission' });
+        // Drop a previously bound address when iOS permission is revoked, but keep
+        // the app preference so returning from Settings can restore it.
+        if (readPreference(registeredKey) === '1') {
+          pending = pending.then(async () => {
+            if (!isCurrent()) return;
+            try {
+              await removeRegistration();
+            } catch (error) {
+              if (isCurrent()) onError(error);
+            }
+          });
+        }
         return;
       }
       listener = native.addListener('registration', (result) => {
@@ -203,8 +230,25 @@ export function createIosPush(
 
   return {
     register,
+    kinds,
+    setKind(kind: MobileNoticeKind, allowed: boolean) {
+      if (!active() || disabling || sending || registering || !enabled()) return;
+      writePreference(kindKey(kind), allowed ? '1' : '0');
+      if (latest) {
+        latest = { ...latest };
+        publish({ phase: 'registering', fingerprint: latest.fingerprint });
+        bind(latest, false);
+      } else void register(false);
+    },
     refresh() {
-      if (!active() || registering || sending || disabling || !readPreference(key)) return;
+      if (
+        !active() ||
+        registering ||
+        sending ||
+        disabling ||
+        (!enabled() && readPreference(key) !== 'pending-disable')
+      )
+        return;
       void register(false);
     },
     disable,

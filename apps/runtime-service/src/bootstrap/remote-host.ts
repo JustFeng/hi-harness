@@ -15,7 +15,7 @@ import {
   type Identity,
   type DeviceRegistration,
 } from '@hi-harness/secure-transport';
-import type { createPushRegistry, PushTarget } from './push-registry.js';
+import { pushScope, type createPushRegistry, type PushTarget } from './push-registry.js';
 import { bridge } from './remote-bridge.js';
 
 interface Binding {
@@ -336,10 +336,16 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     await gateway.close();
     throw error;
   });
-  function deviceProfile(binding: Binding) {
+  function deviceProfile(binding: Binding, owner: RequestContext) {
+    const registration = binding.push?.registration;
+    const kinds =
+      binding.push?.scope === pushScope(owner) && registration && 'v' in registration
+        ? registration.kinds
+        : undefined;
     const { deviceName, deviceId, alias, deviceModel } = binding.device;
     return {
       deviceId: binding.grantId,
+      ...(kinds ? { mobileReminderKinds: [...kinds] } : {}),
       deviceName,
       online: host.isOnline(deviceId),
       ...(alias !== undefined ? { alias } : {}),
@@ -370,7 +376,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     profiles(owner: RequestContext) {
       const profiles = new Map<string, ReturnType<typeof deviceProfile>>();
       for (const binding of bindings.values()) {
-        if (sameOwner(binding, owner)) profiles.set(binding.grantId, deviceProfile(binding));
+        if (sameOwner(binding, owner)) profiles.set(binding.grantId, deviceProfile(binding, owner));
       }
       return profiles;
     },
@@ -380,7 +386,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
       );
       if (!binding) return false;
       const updated = await updateProfile(binding, { alias: cleanLabel(alias) });
-      return deviceProfile(updated);
+      return deviceProfile(updated, owner);
     },
     async close() {
       stopped = true;

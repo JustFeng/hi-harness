@@ -77,8 +77,12 @@ public final class HhPushModule: Module {
         _ = try await center.requestAuthorization(options: [.alert, .sound])
         settings = await center.notificationSettings()
       }
-      return settings.authorizationStatus == .authorized && settings.alertSetting == .enabled
-        ? "allowed" : "denied"
+      // iOS chooses the presentation style, including quiet delivery.
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral: return "allowed"
+      case .notDetermined: return "unknown"
+      default: return "denied"
+      }
     }
 
     AsyncFunction("register") {

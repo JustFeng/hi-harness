@@ -34,7 +34,7 @@ import {
   StatusLabel,
 } from '../../ui';
 
-type SettingsView = 'root' | 'general' | 'account' | 'about' | 'output-rules';
+type SettingsView = 'root' | 'push' | 'general' | 'account' | 'about' | 'output-rules';
 
 const REMINDER_INTERVALS = [0, 5, 10, 15, 30, 60, 120] as const;
 
@@ -70,7 +70,7 @@ export function SettingsScreen({
   const { theme, preference, setPreference } = useTheme();
   const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const { session, activeProfile, selectAgent, signOut } = useConnection();
+  const { session, activeProfile, selectAgent, signOut, iosPush } = useConnection();
   const profile = session?.profile ?? activeProfile;
   const [adding, setAdding] = useState(false);
   const { client, syncState } = useChatCoordinator();
@@ -562,6 +562,29 @@ export function SettingsScreen({
     );
   }
 
+  if (view === 'push' && iosPush) {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar
+          title={t('push.title')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              onPress={() => setView('root')}
+              accessibilityLabel={t('common.back')}
+            />
+          }
+        />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <PushSettings />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (view === 'general') {
     return (
       <SafeAreaView
@@ -629,7 +652,6 @@ export function SettingsScreen({
             showDivider
             onPress={() => setLanguageSheetOpen(true)}
           />
-          <PushSettings />
           <ListRow
             title={t('settings.about')}
             icon="info"
@@ -721,6 +743,15 @@ export function SettingsScreen({
           showDivider
           onPress={() => setView('general')}
         />
+        {iosPush && (
+          <ListRow
+            title={t('push.title')}
+            icon="bell"
+            showChevron
+            showDivider
+            onPress={() => setView('push')}
+          />
+        )}
         <ListRow
           title={t('settings.outputRules')}
           icon="bell"

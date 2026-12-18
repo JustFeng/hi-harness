@@ -89,7 +89,9 @@ test('APNs registration and tests follow only the opted-in grant and current tok
   const bind = (token) => [
     '/v1/devices/push',
     'POST',
-    token === next.token ? { ...v2, v: 2, provider: 'apns', token } : { token },
+    token === next.token
+      ? { ...v2, v: 2, provider: 'apns', token, kinds: ['speak', 'progress', 'todo'] }
+      : { token },
   ];
   assert.deepEqual(requests, [bind(old.token), bind(next.token)]);
   push.sendTest();
@@ -272,5 +274,106 @@ test('foreground refresh rebinds an unchanged token and stops on opt-out or tear
   stop();
   await tick();
   assert.equal(requests.length, 4);
+  push.stop();
+});
+
+test('paired iOS preferences default on, respect iOS authorization and persist explicit opt-outs', async () => {
+  const { createIosPush } = await import('../dist/session/ios-push.js');
+  const profile = {
+    profileId: 'pair::owner',
+    deviceId: 'p1',
+    transportKind: 'direct-e2ee',
+    hostId: 'host',
+  };
+  const req = [],
+    permissions = [];
+  let phase,
+    receive,
+    permission = 'unknown';
+  const native = {
+    async permission(prompt) {
+      permissions.push(prompt);
+      return permission;
+    },
+    async register() {
+      receive({
+        token: 'aacc',
+        fingerprint: 'demo',
+        installationId: '44788eb3-0ee2-4009-a466-ec819749c2a1',
+        appId: 'com.hiharness.mobile',
+      });
+    },
+    addListener(_event, fn) {
+      receive = fn;
+      return {
+        remove() {
+          receive = undefined;
+        },
+      };
+    },
+  };
+  const start = (p = profile) =>
+    createIosPush(
+      native,
+      p,
+      {
+        async request(_method, path, body) {
+          req.push({ path, body });
+          return { ok: true };
+        },
+      },
+      () => true,
+      (s) => {
+        phase = s.phase;
+      },
+      assert.fail,
+    );
+  let push = start();
+  await push.register(false);
+  assert.equal(phase, 'needsPermission');
+  assert.deepEqual(permissions, [false]);
+  assert.equal(req.length, 0);
+  assert.deepEqual(push.kinds(), ['speak', 'progress', 'todo']);
+  permission = 'allowed';
+  await push.register(true);
+  await setImmediate();
+  assert.equal(phase, 'ready');
+  assert.deepEqual(req[0].body.kinds, push.kinds());
+  push.setKind('progress', false);
+  await setImmediate();
+  assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
+  push.stop();
+  push = start();
+  await push.register(false);
+  await setImmediate();
+  assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
+  permission = 'denied';
+  await push.register(false);
+  await setImmediate();
+  assert.equal(phase, 'denied');
+  assert.equal(req.at(-1).path, '/v1/devices/push/disable');
+  permission = 'allowed';
+  await push.register(false);
+  await setImmediate();
+  assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
+  push.disable();
+  await setImmediate();
+  push.stop();
+  const before = req.length;
+  push = start();
+  await push.register(false);
+  push.refresh();
+  await setImmediate();
+  assert.equal(phase, 'off');
+  assert.equal(req.length, before);
+  await push.register(true);
+  await setImmediate();
+  assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
+  push.stop();
+  push = start({ ...profile, transportKind: 'hub', deviceId: 'p2' });
+  await push.register(false);
+  await setImmediate();
+  assert.equal(phase, 'ready');
+  assert.deepEqual(req.at(-1).body.kinds, ['speak', 'progress', 'todo']);
   push.stop();
 });
