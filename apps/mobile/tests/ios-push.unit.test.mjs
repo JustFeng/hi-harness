@@ -218,10 +218,14 @@ test('foreground refresh rebinds an unchanged token and stops on opt-out or tear
   );
   t.mock.timers.enable({ apis: ['setInterval'] });
   const profile = { profileId: 'test::periodic', deviceId: 'periodic' };
-  const requests = [];
+  const requests = [],
+    cleared = [];
   let callback,
     active = true;
   const native = {
+    async clearDelivered(device) {
+      cleared.push(device);
+    },
     async permission() {
       return 'allowed';
     },
@@ -269,6 +273,7 @@ test('foreground refresh rebinds an unchanged token and stops on opt-out or tear
   await setImmediate();
   await tick();
   assert.deepEqual(requests.slice(2), ['/v1/devices/push/disable']);
+  assert.deepEqual(cleared, [profile.deviceId]);
   await push.register(true);
   await setImmediate();
   stop();
