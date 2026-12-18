@@ -72,6 +72,27 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
 3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
 
+### 在 iPhone 上测试推送
+
+在 iPhone 上使用 `com.hiharness.mobile` 的开发签名包。开启 Push Notifications，确认签名中的 `aps-environment` 为 `development`。加入原生模块后需重新生成原生项目并构建 App。两种发送方式默认使用 APNs Sandbox。推送服务设为 `HH_APNS_ENVIRONMENT=sandbox`，GoRush 设为 `ios.production: false`。只在连接 Apple 的机器上配置 Sandbox 专用密钥。TestFlight 使用 Production，设备令牌不能混用。
+
+1. 给 Runtime 进程设置 `HH_PUSH_SERVICE_URL`（如 `https://push.example.org`，只填 HTTPS 源站）和 `HH_PUSH_SERVICE_TOKEN`（仅与推送服务共用的独立随机密钥）。两项都不设时关闭推送。
+2. 通过 Direct 或 Hub 登录。在**设置 → 通用 → 当前设备**打开**当前登录的通知**，允许提醒，再点**复制推送指纹**。App 为当前登录登记 APNs 令牌。令牌更新后需重新核准指纹。
+3. 在推送服务端设置相同的服务密钥，将核准的指纹填入 `HH_PUSH_ALLOWED_SHA256`。运行 `node apps/push-service/server.mjs`，由同机 TLS 反向代理仅向 `127.0.0.1:8790` 转发 `POST /v1/push/test`。启动前选择一种发送方式。
+   - 使用 GoRush 时，给推送服务设置 `HH_GORUSH_URL`（如 `https://127.0.0.1:8088`）和独立的 `HH_GORUSH_TOKEN`。按 `apps/push-service/README.md` 在 GoRush 上配置 Apple 私钥、Bearer 鉴权、同步模式和本地队列。迁移到外部 HTTPS 地址时只需调整推送服务的上游配置。
+   - 保留原来的 APNs 直连方式时，不设置这两个 GoRush 变量，在推送服务端设置 `HH_APNS_TEAM_ID`、`HH_APNS_KEY_ID` 和 `HH_APNS_KEY_FILE`（私钥 `.p8` 的路径）。
+4. 点**发送测试通知**。分别核对服务回执和手机显示的固定提醒。两次测试至少间隔 30 秒。关闭通知会停止当前登录的登记并清除对应提醒，若移除登记失败可重试。登录过期、退出或授权撤销后，旧会话不能再发起测试，已在途的提醒仍可能显示。
+
+### 在 Mac 配置手机提醒
+
+先升级 Runtime，再升级手机。配对码不变。已授权的 iPhone 通过原来的加密通道向 `POST /v1/devices/push` 提交第 2 版登记，字段为 `v`、`provider`、`appId`、`installationId`、`token`。旧版仅传 `token` 也可用。安装标识用于去重，设备身份取自已验证的会话。Direct 加密直连和 Hub 共用设备授权。Runtime 把登记写入该设备的加密配对记录，重启后自动恢复并在发送前核验当前授权。原有独立 TLS 登录没有配对记录，仍只保留会话期登记。iOS 开启通知后，在会话建立、回到前台和 token 变化时上报。前台每 15 分钟重新向系统注册并上报一次。
+
+在**设置 → 多端连接 → 手机提醒**选择 iPhone，分别设置主动发言、新进展、新待办。三类默认关闭。普通提醒默认等待 15 秒，可选 5、15、30 或 60 秒。紧急提醒跳过等待，送达时间没有保证。普通聊天不触发手机推送。列表先保存，Runtime 提交发送前复查已读和设备授权。每个选中的安装实例最多尝试一次，超时不补发。已经提交的通知无法保证撤回。
+
+**推送测试**是每台 iPhone 旁的临时调试入口。手机先为当前登录开启通知，再在 Mac 点选对应设备。管理端只传设备 ID，宿主从有效登记中选择地址。手动测试不打开自动投递。同一 token 至少间隔 30 秒，单个发送服务每分钟最多 30 次。服务受理后可用界面的追踪号前缀匹配 Runtime 和发送服务日志里的 `traceId`。来源 `mac_test`、`ios_test` 和业务类型分开记录。服务受理与系统展示需要分别验证。
+
+自动投递默认关闭。受控测试时还需在发送服务的 HTTPS 代理放行 `POST /v1/push/notice`，并在 Runtime 进程显式设置 `HH_PUSH_AUTO_DELIVERY=1`。沿用指纹白名单与限流。用 `node --test tests/accounts/remote-access.e2e.test.mjs` 可在本机验证 Direct 和 Hub 的已读取消与未读单发，测试使用临时密钥和本地模拟 APNs。
+
 ## 验证改动
 
 运行 `pnpm check` 和覆盖这次改动的测试。`pnpm check:full` 会构建工作区并执行更全面的检查。原生部分的覆盖范围取决于宿主平台。

@@ -1,0 +1,202 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { createConversationService } from '../../packages/conversations/dist/index.js';
+import {
+  createAttentionReadReceipts,
+  createMobileReminders,
+} from '../../packages/notifications/dist/index.js';
+import { testDirectory } from '../support/test-directory.mjs';
+
+const ctx = {
+  scope: { tenantId: 'tenant', accountId: 'owner', agentId: 'assistant' },
+  principalId: 'owner',
+  requestId: 'test',
+  traceId: 'test',
+};
+const settings = {
+  speak: 'normal',
+  progress: 'normal',
+  todo: 'normal',
+  delaySeconds: 15,
+  deviceIds: ['primary', 'spare'],
+};
+const progress = { kind: 'progress', id: 'progress-1' };
+async function fixture(t) {
+  const storage = await openSqliteStorage({ dataRoot: await testDirectory('hh-mobile-') });
+  const calls = [],
+    errors = [],
+    queues = [];
+  let now = 100000;
+  const open = (
+    prepare = async () =>
+      async (...args) => {
+        calls.push(args);
+      },
+  ) => {
+    const q = createMobileReminders({
+      storage,
+      now: () => now,
+      onError: (e) => errors.push(e),
+      prepare,
+    });
+    queues.push(q);
+    return q;
+  };
+  t.after(async () => {
+    for (const q of queues) await q.close();
+    await storage.close();
+    assert.deepEqual(errors, []);
+  });
+  return { storage, calls, open, tick: (ms = 15000) => (now += ms) };
+}
+
+test('reads before enqueue, during final device checks and after a restart cancel delivery', async (t) => {
+  const { open, tick, calls } = await fixture(t);
+  const q = open();
+  await q.configure(ctx, settings);
+  await q.mark(ctx, 'progress', [progress.id]);
+  await q.published(ctx, progress);
+  await q.published(ctx, { kind: 'todo', id: 'pending' });
+  await q.close();
+  const next = open(async () => {
+    await next.mark(ctx, 'todo', ['pending']);
+    return async () => calls.push('unexpected');
+  });
+  await next.resume(ctx);
+  tick();
+  await next.drain(ctx);
+  assert.deepEqual(calls, []);
+});
+
+test('replay, concurrent drain, other scopes and device changes keep at most one dispatch', async (t) => {
+  const { open, tick, calls } = await fixture(t);
+  const q = open();
+  await q.published(ctx, progress);
+  await q.configure(ctx, settings);
+  await Promise.all([q.published(ctx, progress), q.published(ctx, progress)]);
+  await q.configure(ctx, { ...settings, deviceIds: ['primary', 'new'] });
+  await q.mark({ ...ctx, scope: { ...ctx.scope, agentId: 'other' } }, 'progress', [progress.id]);
+  tick(14999);
+  await q.drain(ctx);
+  assert.equal(calls.length, 0);
+  await q.close();
+  const resumed = open();
+  tick(1);
+  await resumed.resume(ctx);
+  await Promise.all([resumed.drain(ctx), resumed.drain(ctx)]);
+  await resumed.published(ctx, progress);
+  tick();
+  await resumed.drain(ctx);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), [progress, ['primary']]);
+  assert.match(calls[0][2], /^[0-9a-f]{64}$/);
+});
+
+test('speak shares the actual message receipt and urgent to-dos bypass the delay', async (t) => {
+  const { storage, open, tick, calls } = await fixture(t);
+  const conversations = createConversationService({
+    storage,
+    runtimeProfileId: 'test',
+    authorizeDispatch: async () => {},
+  });
+  const q = open();
+  await q.configure(ctx, { ...settings, todo: 'urgent' });
+  const { conversationId } = await conversations.main(ctx);
+  const { messageId } = await conversations.appendExternalMessage(ctx, {
+    conversationId,
+    messageKey: 'notice',
+    sourceRef: 'speak:' + conversationId + ':run',
+    text: 'Only in the conversation',
+  });
+  await q.published(ctx, { kind: 'speak', id: messageId, conversationId });
+  await createAttentionReadReceipts(storage).mark(ctx, conversationId, [messageId]);
+  const todo = { kind: 'todo', id: 'urgent' };
+  await q.published(ctx, todo);
+  await q.drain(ctx);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][0], todo);
+  tick();
+  await q.drain(ctx);
+  assert.equal(calls.length, 1);
+  await conversations.close();
+});
+
+test('muting an event removes pending work even if enabled again before the deadline', async (t) => {
+  const { open, tick, calls } = await fixture(t);
+  const q = open();
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  await q.configure(ctx, { ...settings, progress: 'off' });
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  tick();
+  await q.drain(ctx);
+  assert.equal(calls.length, 0);
+});
+
+test('push tracing links requests without revealing credentials and late 410 cannot clear a replacement', async () => {
+  const { createPushRegistry } = await import(
+    '../../apps/runtime-service/dist/bootstrap/push-registry.js'
+  );
+  const changes = [],
+    events = [],
+    requests = [];
+  const uploading = Promise.withResolvers(),
+    response = Promise.withResolvers();
+  const registry = createPushRegistry(
+    async (request) => {
+      requests.push(request);
+      if (requests.length === 1) {
+        uploading.resolve();
+        return response.promise;
+      }
+      return 200;
+    },
+    (stage, fields) => events.push({ stage, ...fields }),
+  );
+  const { createHash } = await import('node:crypto');
+  const handle = 'sample-private-session',
+    session = createHash('sha256').update(handle).digest('hex');
+  const deviceId = 'private-grant-id';
+  let value,
+    authorized = true;
+  registry.attach(handle, {
+    deviceId,
+    read: () => value,
+    isActive: async () => authorized,
+    async save(next) {
+      value = next;
+      changes.push(next);
+    },
+  });
+  const register = (token) =>
+    registry.register(session, deviceId, { token }, ctx, async () => true);
+  const first = 'aa'.repeat(32),
+    second = 'bb'.repeat(32);
+  await register(first);
+  const pending = registry.test(ctx, deviceId);
+  await uploading.promise;
+  await register(second);
+  await register(second);
+  response.resolve(410);
+  await assert.rejects(pending, { code: 'conflict' });
+  assert.equal(changes.length, 2);
+  const traceId = await registry.test(ctx, deviceId, session);
+  assert.equal(requests[1].target.token, second);
+  assert.equal(requests[1].traceId, traceId);
+  assert.equal(requests[1].source, 'ios_test');
+  assert.deepEqual(
+    events.filter((event) => event.traceId === traceId).map((e) => e.stage),
+    ['dispatch', 'result'],
+  );
+  for (const secret of [first, second, deviceId, session, handle])
+    assert.ok(!JSON.stringify(events).includes(secret));
+  authorized = false;
+  await assert.rejects(registry.test(ctx, deviceId), { code: 'conflict' });
+  authorized = true;
+  const dispatch = await registry.prepare(ctx, [deviceId]);
+  await registry.forgetSession(session);
+  await dispatch(progress, [deviceId], 'c'.repeat(64));
+  assert.equal(requests.length, 2);
+});

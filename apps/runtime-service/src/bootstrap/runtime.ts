@@ -200,6 +200,7 @@ export async function assembleRuntime(
     storage: import('@hi-harness/storage').StorageService;
     workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
+    onMobileNotice?: NonNullable<GoalToolServiceOptions['onMobileNotice']>;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
     canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
@@ -596,6 +597,7 @@ export async function assembleRuntime(
           enabled: () => integration?.registry?.policy('hh-goals')?.enabled !== false,
           onGoalCreated,
           ...(integration?.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
+          ...(integration?.onMobileNotice ? { onMobileNotice: integration.onMobileNotice } : {}),
           ...(integration?.onTaskChanged ? { onTaskChanged: integration.onTaskChanged } : {}),
           ...(integration?.memoryEvidence
             ? { issuedEvidence: integration.memoryEvidence.has }
@@ -1118,6 +1120,7 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
+    ...(integration?.onMobileNotice ? { onMobileNotice: integration.onMobileNotice } : {}),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }

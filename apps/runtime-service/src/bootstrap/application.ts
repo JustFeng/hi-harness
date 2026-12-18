@@ -1,4 +1,6 @@
 import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
+import { createPushRegistry } from './push-registry.js';
+import { createIosPush } from './ios-push.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
@@ -21,7 +23,11 @@ import { createGoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
 import { runHarnessInference } from '@hi-harness/execution';
-import { createAttentionReader, createAttentionReadReceipts } from '@hi-harness/notifications';
+import {
+  createAttentionReader,
+  createAttentionReadReceipts,
+  createMobileReminders,
+} from '@hi-harness/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -515,7 +521,19 @@ async function startWithProvider(
     return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
   }
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
-  const goalTasks = createGoalTaskService(storage);
+  const tracePush = (stage: string, fields: Record<string, string | number>) =>
+    log.info('mobile_push.' + stage, fields);
+  const iosPush = createPushRegistry(config.iosPush && createIosPush(config.iosPush), tracePush);
+  const reminders = createMobileReminders({
+    storage,
+    onError: () => log.warn('mobile_reminder.unconfirmed', {}),
+    trace: tracePush,
+    ...(config.iosPush?.automatic ? { prepare: iosPush.prepare } : {}),
+  });
+  const goalTasks = createGoalTaskService(storage, async (ctx, task) => {
+    if (task.worker === 'human' && task.state === 'open')
+      await reminders.published(ctx, { kind: 'todo', id: task.taskId });
+  });
   startupPhase(dependencies, 'storage');
   const agents = createAgentDirectory(storage, provider, {
     // A WebView can change language without restarting the service. Only PA creation needs a fresh read.
@@ -1277,6 +1295,7 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          onMobileNotice: reminders.published,
           readOutputReplies: (context, event, id, signal) =>
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
@@ -1532,6 +1551,7 @@ async function startWithProvider(
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
     if (!blocked) {
+      await reminders.resume(context);
       await ingestion?.resume(context);
       await initializeDefaultSchedules?.(
         context,
@@ -2936,7 +2956,10 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
+
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(config.gateway.tls ? { iosPush } : {}),
+      testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
         ? {
             hostStorage: {
@@ -2947,6 +2970,7 @@ async function startWithProvider(
         : {}),
       conversations,
       attentionReads,
+      mobileReminders: reminders,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -3143,6 +3167,7 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
+                if (revoked) iosPush.forgetDevice(id);
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
@@ -3207,6 +3232,7 @@ async function startWithProvider(
         verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
       ) => {
         const {
+          testDevicePush: _testDevicePush,
           hostStorage: _hostStorage,
           themes: _themes,
           pets: _pets,
@@ -3220,6 +3246,7 @@ async function startWithProvider(
         } = baseGatewayDeps;
         return {
           ...directDeps,
+          iosPush,
           async authenticate(token: string, agentId?: string) {
             const session = await (verifiedKeySession
               ? verifiedKeySession(token)
@@ -3263,6 +3290,8 @@ async function startWithProvider(
         ...(hubConfig ? { config: hubConfig } : {}),
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
         accounts,
+        pushRegistry: iosPush,
+        restorePush: !!config.iosPush,
         checkDeviceSession: verifyAccountSession,
         createDirectGatewayDependencies,
       });
@@ -3393,6 +3422,7 @@ async function startWithProvider(
           backgroundLocalStop.abort();
           const failures: unknown[] = [];
           for (const [stage, close] of [
+            ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],

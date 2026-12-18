@@ -15,18 +15,22 @@ import {
   type Identity,
   type DeviceRegistration,
 } from '@hi-harness/secure-transport';
+import type { createPushRegistry, PushTarget } from './push-registry.js';
 import { bridge } from './remote-bridge.js';
 
 interface Binding {
   tenantId: string;
   accountId: string;
   grantId: string;
+  push?: PushTarget;
   sessionId: string;
   device: DeviceRegistration & { alias?: string };
 }
 
 export interface RemoteHostOptions {
   accounts: AccountAuthentication;
+  pushRegistry?: Pick<ReturnType<typeof createPushRegistry>, 'attach' | 'detach'>;
+  restorePush?: boolean;
   checkDeviceSession(
     session: AuthenticatedSession,
   ): Promise<{ account: AccountRequestContext; device: { deviceId: string } | null }>;
@@ -126,10 +130,39 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     bindings.set(id, binding);
     handles.set(id, handle);
     byHandle.set(handle, id);
+    if (displayPlatform(binding.device) === 'ios')
+      options.pushRegistry?.attach(handle, {
+        deviceId: binding.grantId,
+        read: () => (handles.get(id) === handle ? bindings.get(id)?.push : undefined),
+        async isActive() {
+          const current = fromHandle(handle);
+          const verified = await verify(current, false);
+          const session = await options.checkDeviceSession(verified);
+          return (
+            verified.device?.platform === 'ios' &&
+            session.device?.deviceId === current.grantId &&
+            handles.get(id) === handle
+          );
+        },
+        save(next, expected) {
+          return serialize(async () => {
+            const current = fromHandle(handle);
+            if (expected && current.push !== expected) return;
+            if (next) await verify(current, false);
+            if (!next && !current.push) return;
+            const updated = { ...current };
+            if (next) updated.push = next;
+            else delete updated.push;
+            await store.save(new Map(bindings).set(id, updated));
+            bindings.set(id, updated);
+          });
+        },
+      });
   }
   function remove(binding: Binding) {
     const id = binding.device.deviceId;
     bindings.delete(id);
+    options.pushRegistry?.detach(handles.get(id)!);
     byHandle.delete(handles.get(id)!);
     handles.delete(id);
   }
@@ -149,9 +182,9 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     );
     return result;
   }
-  async function verify(binding: Binding) {
+  async function verify(binding: Binding, touch = true) {
     if (!binding.sessionId) denied();
-    const session = await accounts.authenticateDeviceKey(sessionOf(binding));
+    const session = await accounts.authenticateDeviceKey(sessionOf(binding), { touch });
     const { context, device } = session;
     if (
       stopped ||
@@ -164,7 +197,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   }
   async function activeBinding(binding: Binding) {
     try {
-      await verify(binding);
+      await verify(binding, false);
       return true;
     } catch (error) {
       if (error instanceof ApplicationError && error.code === 'unauthenticated' && !stopped)
@@ -351,6 +384,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     },
     async close() {
       stopped = true;
+      for (const handle of byHandle.keys()) options.pushRegistry?.detach(handle);
       byHandle.clear();
       handles.clear();
       host.closeAll();

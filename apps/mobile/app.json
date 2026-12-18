@@ -12,6 +12,7 @@
       "supportsTablet": false,
       "buildNumber": "1",
       "bundleIdentifier": "com.hiharness.mobile",
+      "entitlements": { "aps-environment": "development" },
       "infoPlist": {
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
         "NSPhotoLibraryUsageDescription": "Choose a pairing QR code or a chat attachment.",

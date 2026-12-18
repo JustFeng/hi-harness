@@ -89,3 +89,12 @@ export function createAttentionReadReceipts(storage: StorageService) {
     },
   };
 }
+
+export async function hasAttentionReceipt(
+  tx: import('@hi-harness/storage').StorageTransaction,
+  ctx: RequestContext,
+  conversationId: string,
+  messageId: string,
+) {
+  return !!(await tx.get<boolean>(collection, receipt(ctx, conversationId, messageId)))?.value;
+}

@@ -26,6 +26,10 @@ const verdict = z.object({
   quote: z.string().min(1).max(480).optional(),
 });
 export function createUnifiedOutput(options: {
+  onMobileNotice?: (
+    context: RequestContext,
+    notice: import('@hi-harness/contracts').MobileNotice,
+  ) => Promise<void>;
   readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
   onOutputGate?: OutputGateObserver;
   storage: SqliteStorageHandle;
@@ -542,6 +546,12 @@ export function createUnifiedOutput(options: {
             text: content.text,
             sourceRef: `speak:${call.origin.conversationId}:${call.origin.runId}`,
           });
+          if (input.reason !== 'direct_reply')
+            await options.onMobileNotice?.(context, {
+              kind: 'speak',
+              conversationId: call.origin.conversationId,
+              id: message.messageId,
+            });
           return { state: 'written', messageId: message.messageId };
         }
         if (content.type === 'artifacts') {
