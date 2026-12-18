@@ -3,12 +3,13 @@ import { z } from 'zod';
 export const mobileNoticeKinds = ['speak', 'progress', 'todo'] as const;
 export type MobileNoticeKind = (typeof mobileNoticeKinds)[number];
 const timing = z.enum(['off', 'normal', 'urgent']);
+export const mobileReminderDeviceLimit = 64;
 export const MobileReminderSettingsSchema = z.strictObject({
   speak: timing,
   progress: timing,
   todo: timing,
   delaySeconds: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]),
-  deviceIds: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)).max(64),
+  deviceIds: z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)).max(mobileReminderDeviceLimit),
 });
 export type MobileReminderSettings = z.infer<typeof MobileReminderSettingsSchema>;
 export type MobileReminderView = { settings: MobileReminderSettings; deliveryEnabled: boolean };

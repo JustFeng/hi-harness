@@ -33,10 +33,12 @@ async function fixture(t) {
       async (...args) => {
         calls.push(args);
       },
+    registeredDevices = () => [],
   ) => {
     const q = createMobileReminders({
       storage,
       now: () => now,
+      registeredDevices,
       onError: (e) => errors.push(e),
       prepare,
     });
@@ -50,6 +52,34 @@ async function fixture(t) {
   });
   return { storage, calls, open, tick: (ms = 15000) => (now += ms) };
 }
+
+test('new reminders default to all registered phones with a 15 second read window', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const phones = ['primary'];
+  const q = open(undefined, () => [...phones]);
+  // Publishing works without the desktop ever having opened Settings.
+  await q.published(ctx, progress);
+  phones.push('spare');
+  await q.deviceRegistered(ctx, 'spare');
+  assert.deepEqual((await q.settings(ctx)).settings, settings);
+  tick(14999);
+  await q.drain(ctx);
+  assert.deepEqual(calls, []);
+  tick(1);
+  await q.drain(ctx);
+  assert.deepEqual(calls[0][1], ['primary']);
+  await q.configure(ctx, { ...settings, deviceIds: ['spare'], speak: 'off', todo: 'urgent' });
+  await q.close();
+  const reopened = open(undefined, () => [...phones]);
+  await reopened.deviceRegistered(ctx, 'primary');
+  await reopened.deviceRegistered(ctx, 'third');
+  assert.deepEqual((await reopened.settings(ctx)).settings, {
+    ...settings,
+    deviceIds: ['spare', 'third'],
+    speak: 'off',
+    todo: 'urgent',
+  });
+});
 
 test('reads before enqueue, during final device checks and after a restart cancel delivery', async (t) => {
   const { open, tick, calls } = await fixture(t);
@@ -144,6 +174,7 @@ test('push tracing links requests without revealing credentials and late 410 can
     requests = [];
   const uploading = Promise.withResolvers(),
     response = Promise.withResolvers();
+  const registrations = [];
   const registry = createPushRegistry(
     async (request) => {
       requests.push(request);
@@ -154,6 +185,9 @@ test('push tracing links requests without revealing credentials and late 410 can
       return 200;
     },
     (stage, fields) => events.push({ stage, ...fields }),
+    async (_ctx, deviceId) => {
+      registrations.push(deviceId);
+    },
   );
   const { createHash } = await import('node:crypto');
   const handle = 'sample-private-session',
@@ -179,6 +213,12 @@ test('push tracing links requests without revealing credentials and late 410 can
   await uploading.promise;
   await register(second);
   await register(second);
+  assert.deepEqual(registrations, [deviceId]);
+  assert.deepEqual(registry.registeredDevices(ctx), [deviceId]);
+  assert.deepEqual(
+    registry.registeredDevices({ ...ctx, scope: { ...ctx.scope, agentId: 'other' } }),
+    [],
+  );
   response.resolve(410);
   await assert.rejects(pending, { code: 'conflict' });
   assert.equal(changes.length, 2);
@@ -212,6 +252,7 @@ test('Runtime submits to selected devices even when a phone reports muted catego
       return 200;
     },
     () => {},
+    async () => {},
   );
   const devices = ['iphone-a', 'iphone-b'];
   const one = {

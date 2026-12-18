@@ -294,14 +294,30 @@ for (const direct of [false, true]) {
       await api(path, { deviceId: 'not-authorized' }, 403);
       await api(path, { ...a, token: push.token }, 400);
       await assert.rejects(first.client.testDevicePush(second.deviceId));
+      const preferences = 'devices/push/settings';
+      assert.deepEqual((await api(preferences)).settings.deviceIds, []);
       await first.update(secret(), ['speak']);
+      const saved = (await api(preferences)).settings;
+      assert.deepEqual(saved.deviceIds, [first.deviceId]);
+      await api(preferences, { ...saved, deviceIds: [], progress: 'off' });
+      await first.update(secret(), ['speak', 'progress']);
+      assert.deepEqual((await api(preferences)).settings.deviceIds, []);
       await assert.rejects(second.update(push.token, ['chat']), { status: 400 });
       await assert.rejects(second.update(push.token, ['progress', 'progress']), { status: 400 });
       await second.update(secret(), []);
+      assert.deepEqual((await api(preferences)).settings, {
+        ...saved,
+        deviceIds: [second.deviceId],
+        progress: 'off',
+      });
       const phones = await api('devices');
       assert.deepEqual(
         phones.items.find((d) => d.deviceId === first.deviceId).mobileReminderKinds,
-        ['speak'],
+        ['speak', 'progress'],
+      );
+      assert.equal(
+        phones.items.find((d) => d.deviceId === second.deviceId).mobilePushRegistered,
+        true,
       );
       assert.deepEqual(
         phones.items.find((d) => d.deviceId === second.deviceId).mobileReminderKinds,
@@ -322,7 +338,13 @@ for (const direct of [false, true]) {
       first.mobile.close();
       second.mobile.close();
       await start();
-      assert.equal((await api('devices/push/settings')).deliveryEnabled, false);
+      const restored = await api(preferences);
+      assert.equal(restored.deliveryEnabled, false);
+      assert.deepEqual(restored.settings, {
+        ...saved,
+        deviceIds: [second.deviceId],
+        progress: 'off',
+      });
       assert.deepEqual(
         (await api('devices')).items.find((d) => d.deviceId === second.deviceId)
           .mobileReminderKinds,
@@ -376,18 +398,13 @@ for (const direct of [false, true]) {
       const defaults = await api(path);
       assert.equal(defaults.deliveryEnabled, true);
       assert.deepEqual(defaults.settings, {
-        speak: 'off',
-        progress: 'off',
-        todo: 'off',
-        delaySeconds: 15,
-        deviceIds: [],
-      });
-      const settings = {
-        ...defaults.settings,
+        speak: 'normal',
+        progress: 'normal',
         todo: 'normal',
-        delaySeconds: 5,
+        delaySeconds: 15,
         deviceIds: [device.deviceId],
-      };
+      });
+      const settings = { ...defaults.settings, delaySeconds: 5 };
       await assert.rejects(createDeviceClient(mobile).setPushSettings(settings));
       await api(path, { ...settings, deviceIds: ['unknown'] }, 403);
       assert.deepEqual((await api(path, settings)).settings, settings);
