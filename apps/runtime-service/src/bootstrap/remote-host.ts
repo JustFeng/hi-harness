@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createPrivateKey, sign, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
   ApplicationError,
@@ -29,7 +29,7 @@ interface Binding {
 
 export interface RemoteHostOptions {
   accounts: AccountAuthentication;
-  pushRegistry?: Pick<ReturnType<typeof createPushRegistry>, 'attach' | 'detach'>;
+  pushRegistry?: Pick<ReturnType<typeof createPushRegistry>, 'attach' | 'detach' | 'forgetDevice'>;
   restorePush?: boolean;
   checkDeviceSession(
     session: AuthenticatedSession,
@@ -120,6 +120,13 @@ async function bindingStore(directory: string) {
 export async function createRemoteHost(directory: string, options: RemoteHostOptions) {
   const { accounts } = options;
   const store = await bindingStore(directory);
+  const signingKey = createPrivateKey({ key: store.identity.signPrivateJwk, format: 'jwk' });
+  const signer = {
+    publicKey: store.identity.signPublic,
+    sign(message: string) {
+      return sign(null, Buffer.from('hh-push-v1\n' + message), signingKey).toString('base64url');
+    },
+  };
   const bindings = new Map<string, Binding>();
   // Private Gateway handles are random, local to this host and never written to disk.
   const handles = new Map<string, string>();
@@ -132,6 +139,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     byHandle.set(handle, id);
     if (displayPlatform(binding.device) === 'ios')
       options.pushRegistry?.attach(handle, {
+        signer,
         deviceId: binding.grantId,
         read: () => (handles.get(id) === handle ? bindings.get(id)?.push : undefined),
         async isActive() {
@@ -317,6 +325,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
               // Logout or expiry invalidates a session without removing its device grant.
               // Retire it only after a new single-use pairing, before publishing replacement keys.
               await accounts.revokeDevice(owner, previous.grantId);
+              await options.pushRegistry?.forgetDevice(previous.grantId);
               remove(previous);
               host.disconnectDevice(device.deviceId);
             }

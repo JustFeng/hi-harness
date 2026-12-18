@@ -404,22 +404,13 @@ export function readConfig(
   if (relayUrl !== undefined) relayOrigin(relayUrl, hub);
   if (relayToken !== undefined) text(relayToken, 'HH_HUB_RELAY_TOKEN');
   const pushUrl = env['HH_PUSH_SERVICE_URL'];
-  const pushToken = env['HH_PUSH_SERVICE_TOKEN'];
+  if (env['HH_PUSH_SERVICE_TOKEN'] !== undefined)
+    invalid('HH_PUSH_SERVICE_TOKEN', 'shared push credentials are no longer supported');
   let iosPush: RuntimeServiceConfig['iosPush'];
-  if (pushUrl !== undefined || pushToken !== undefined) {
+  if (pushUrl !== undefined) {
     const url = pushUrl && URL.parse(pushUrl);
     if (!url || url.protocol !== 'https:' || url.origin !== pushUrl)
       invalid('HH_PUSH_SERVICE_URL', 'expected an HTTPS origin without a path or credentials');
-    if (
-      !pushToken ||
-      !/^[!-~]{32,512}$/.test(pushToken) ||
-      pushToken === relayToken ||
-      accounts.some((account) => account.token === pushToken)
-    )
-      invalid(
-        'HH_PUSH_SERVICE_TOKEN',
-        'expected a separate service secret of at least 32 characters',
-      );
     if (
       env['HH_PUSH_AUTO_DELIVERY'] !== undefined &&
       !['0', '1'].includes(env['HH_PUSH_AUTO_DELIVERY'])
@@ -427,7 +418,6 @@ export function readConfig(
       invalid('HH_PUSH_AUTO_DELIVERY', 'expected 0 or 1');
     iosPush = {
       origin: url.origin,
-      token: pushToken,
       ...(env['HH_PUSH_AUTO_DELIVERY'] === '1' ? { automatic: true } : {}),
     };
   }

@@ -230,19 +230,18 @@ async function fixture(t, direct, legacy = undefined, push = undefined) {
   };
 }
 
-test('iOS push requires a separate service credential and an HTTPS origin', () => {
+test('iOS push uses a public HTTPS origin and rejects shared service credentials', () => {
   const token = secret();
-  const options = { HH_PUSH_SERVICE_URL: 'https://push.example.org', HH_PUSH_SERVICE_TOKEN: token };
+  const options = { HH_PUSH_SERVICE_URL: 'https://push.example.org' };
+  assert.deepEqual(readConfig(options).iosPush, { origin: options.HH_PUSH_SERVICE_URL });
   assert.equal(readConfig({}).iosPush, undefined);
   for (const env of [
     { HH_PUSH_SERVICE_TOKEN: token },
-    { HH_PUSH_SERVICE_URL: options.HH_PUSH_SERVICE_URL },
+    { ...options, HH_PUSH_SERVICE_TOKEN: token },
     { ...options, HH_PUSH_SERVICE_URL: 'http://push.example.org' },
     { ...options, HH_PUSH_SERVICE_URL: 'https://user:password@push.example.org' },
     { ...options, HH_PUSH_SERVICE_URL: 'https://push.example.org/path' },
     { ...options, HH_PUSH_SERVICE_TOKEN: 'short' },
-    { ...options, HH_API_TOKEN: token },
-    { ...options, HH_HUB_RELAY_TOKEN: token },
   ]) {
     assert.throws(
       () => readConfig(env),
@@ -269,6 +268,7 @@ for (const direct of [false, true]) {
           deviceName: 'phone',
           platform: 'ios',
         });
+        push.hosts.add(paired.hostSignPublic);
         const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
         t.after(() => mobile.close());
         const client = createDeviceClient(mobile);
@@ -332,7 +332,8 @@ for (const direct of [false, true]) {
       const test = await api(path, b);
       assert.equal(test.accepted, true);
       assert.equal(push.issued.length, 1);
-      assert.equal(push.issued[0].path, '/3/device/' + push.token);
+      assert.equal(push.issued[0].path, '/v1/push/test');
+      assert.equal(push.issued[0].body.token, push.token);
       assert.deepEqual(push.traces[0], { source: 'mac_test', traceId: test.traceId });
       await api(path, b, 429);
       assert.equal(push.issued.length, 1);
@@ -356,6 +357,7 @@ for (const direct of [false, true]) {
         deviceName: 'iPhone',
         platform: 'ios',
       });
+      push.hosts.add(paired.hostSignPublic);
       const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
       t.after(() => mobile.close());
       const { device } = await createDeviceClient(mobile).session();
@@ -412,8 +414,14 @@ for (const direct of [false, true]) {
       assert.equal(push.issued.length, 0);
       for (let i = 0; i < 90 && !push.issued.length; i++) await delay(100);
       assert.equal(push.issued.length, 1);
-      assert.equal(push.issued[0].payload.aps.alert.body, '你有一条新提醒，打开应用查看。');
-      assert.equal(push.issued[0].path, '/3/device/' + push.token);
+      assert.equal(push.issued[0].path, '/v1/push/notice');
+      assert.deepEqual(push.issued[0].body, {
+        token: push.token,
+        appId: 'com.hiharness.mobile',
+        binding: createHash('sha256').update(device.deviceId).digest('hex'),
+        id: push.traces[0].traceId,
+        kind: push.traces[0].source,
+      });
       await api('notifications/items/read', { kind: 'todo', ids: [unread.taskId] });
       assert.equal(push.issued.length, 1);
     },
@@ -433,6 +441,7 @@ for (const direct of [false, true]) {
           deviceName: 'phone',
           platform,
         });
+        push.hosts.add(paired.hostSignPublic);
         const mobile = await createMobileEncryptedTransport({ ...paired, ...policy }, {});
         t.after(() => mobile.close());
         const { device } = await createDeviceClient(mobile).session();
@@ -465,19 +474,19 @@ for (const direct of [false, true]) {
       assert.deepEqual(await phone.test(), { accepted: true });
       assert.deepEqual(push.issued, [
         {
-          path: '/3/device/' + token,
-          topic: 'com.hiharness.mobile',
-          payload: {
-            aps: {
-              alert: { title: 'hi harness', body: 'This is a test notification.' },
-              sound: 'default',
-            },
-            hhBinding: createHash('sha256').update(phone.device.deviceId).digest('hex'),
+          path: '/v1/push/test',
+          body: {
+            token,
+            appId: 'com.hiharness.mobile',
+            binding: createHash('sha256').update(phone.device.deviceId).digest('hex'),
           },
         },
       ]);
       await assert.rejects(phone.test(), { status: 429 });
       assert.deepEqual(await phone.disable(), { ok: true });
+      assert.ok(
+        push.revoked.includes(createHash('sha256').update(phone.device.deviceId).digest('hex')),
+      );
       await assert.rejects(phone.test(), { status: 409 });
       await phone.bind({ token });
       await other.bind({ token });

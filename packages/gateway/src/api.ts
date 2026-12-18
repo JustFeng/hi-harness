@@ -87,7 +87,6 @@ export interface GatewayDependencies {
       deviceId: string,
       registration: import('@hi-harness/contracts').PushRegistration,
       context: RequestContext,
-      isActive: () => Promise<boolean>,
     ): Promise<void>;
     test(context: RequestContext, deviceId: string, sessionHash?: string): Promise<string>;
     forgetSession(sessionHash: string): Promise<void>;

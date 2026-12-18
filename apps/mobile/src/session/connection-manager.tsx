@@ -1008,7 +1008,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const pushRef = useRef<ReturnType<typeof createIosPush> | null>(null);
   useEffect(() => {
     const native = Platform.OS === 'ios' && iosPushModule();
-    if (!session || !native) {
+    if (!session || !native || !('hostId' in session.profile)) {
       setIosPush(null);
       return;
     }

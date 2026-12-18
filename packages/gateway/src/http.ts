@@ -452,15 +452,7 @@ export class ConversationController {
     const parsed = PushRegistrationSchema.safeParse(input);
     if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid iOS registration');
     const { session, deviceId } = await this.pushTarget(request);
-    const lookup = this.deps.sessionDevice!;
-    const bearer = request.headers.authorization!.slice(7);
-    await this.pushService.register(
-      session,
-      deviceId,
-      parsed.data,
-      request.context,
-      async () => (await lookup(bearer))?.deviceId === deviceId,
-    );
+    await this.pushService.register(session, deviceId, parsed.data, request.context);
     return { ok: true };
   }
   @Post('devices/push/disable')

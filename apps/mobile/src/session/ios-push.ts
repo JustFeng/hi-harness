@@ -15,6 +15,8 @@ type Registration =
 interface NativePush {
   permission(prompt: boolean): Promise<'allowed' | 'denied' | 'unknown'>;
   register(): Promise<void>;
+  authorize(host: string, device: string, token: string, kinds: MobileNoticeKind[]): Promise<void>;
+  revoke(host: string, device: string): Promise<void>;
   addListener(event: 'registration', callback: (result: Registration) => void): { remove(): void };
   clearDelivered(deviceId: string): Promise<void>;
 }
@@ -31,6 +33,10 @@ function preference(profile: SavedRuntimeProfile) {
 export function forgetPush(profile: SavedRuntimeProfile) {
   const native = iosPushModule();
   if (!native) return;
+  if ('hostId' in profile)
+    void native
+      .revoke(profile.hostSignPublic, profile.deviceId)
+      .catch(() => console.warn('Unable to confirm removal of push authorization'));
   deletePreference(preference(profile));
   void native.clearDelivered(profile.deviceId).catch(() => {
     console.warn('Could not clear delivered notifications for this sign-in');
@@ -104,11 +110,16 @@ export function createIosPush(
     pending = pending.then(async () => {
       try {
         if (!valid()) return;
+        const selected = kinds();
+        if ('hostId' in profile) {
+          await native.authorize(profile.hostSignPublic, profile.deviceId, token, selected);
+          if (!valid()) return;
+        }
         const bound = await gateway.request<{ ok: boolean }>(
           'POST',
           '/v1/devices/push',
           appId && installationId
-            ? { v: 2, provider: 'apns', token, appId, installationId, kinds: kinds() }
+            ? { v: 2, provider: 'apns', token, appId, installationId, kinds: selected }
             : { token },
           signal,
         );
@@ -149,13 +160,20 @@ export function createIosPush(
   // Serialize removal behind a pending token update. Never restore an old opt-in
   // just because the Runtime was offline when this phone opted out.
   async function removeRegistration() {
+    const receipt =
+      'hostId' in profile
+        ? native.revoke(profile.hostSignPublic, profile.deviceId).then(
+            () => true,
+            () => false,
+          )
+        : Promise.resolve(true);
     const reply = await gateway.request<{ ok: boolean }>(
       'POST',
       '/v1/devices/push/disable',
       {},
       controller.signal,
     );
-    if (reply?.ok !== true) throw Error('Could not remove push registration');
+    if (reply?.ok !== true || !(await receipt)) throw Error('Could not remove push registration');
     if (active()) deletePreference(registeredKey);
   }
 
@@ -163,7 +181,9 @@ export function createIosPush(
     if (!active() || disabling) return;
     disabling = true;
     reset();
-    forgetPush(profile);
+    void native
+      .clearDelivered(profile.deviceId)
+      .catch(() => console.warn('Could not clear delivered notifications'));
     writePreference(key, 'pending-disable');
     publish({ phase: 'disabling' });
     pending = pending.then(async () => {

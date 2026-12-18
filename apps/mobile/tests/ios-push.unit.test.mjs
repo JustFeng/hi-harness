@@ -284,13 +284,23 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
     deviceId: 'p1',
     transportKind: 'direct-e2ee',
     hostId: 'host',
+    hostSignPublic: 'host-key',
   };
   const req = [],
     permissions = [];
   let phase,
     receive,
     permission = 'unknown';
+  const grants = [];
   const native = {
+    async authorize(host, device, token, kinds) {
+      grants.push({ host, device, token, kinds });
+    },
+    async revoke(host, device) {
+      grants.push({ host, device });
+    },
+    async clearDelivered() {},
+
     async permission(prompt) {
       permissions.push(prompt);
       return permission;
@@ -339,6 +349,12 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   await setImmediate();
   assert.equal(phase, 'ready');
   assert.deepEqual(req[0].body.kinds, push.kinds());
+  assert.deepEqual(grants[0], {
+    host: 'host-key',
+    device: 'p1',
+    token: 'aacc',
+    kinds: push.kinds(),
+  });
   push.setKind('progress', false);
   await setImmediate();
   assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
@@ -352,6 +368,7 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   await setImmediate();
   assert.equal(phase, 'denied');
   assert.equal(req.at(-1).path, '/v1/devices/push/disable');
+  assert.deepEqual(grants.at(-1), { host: 'host-key', device: 'p1' });
   permission = 'allowed';
   await push.register(false);
   await setImmediate();

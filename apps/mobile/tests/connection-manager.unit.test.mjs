@@ -301,19 +301,15 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   t.after(() => delete globalThis.expo);
   await reconnect();
   assert.equal(state.phase, 'connected');
-  assert.equal(state.iosPush.phase, 'off');
+  // A standalone TLS login has no verified host signing key.
+  assert.equal(state.iosPush, null);
   const connected = respond;
-  respond = (req) => (req.url.endsWith('/devices/push') ? ok({ ok: true }) : connected(req));
-  await act(async () => state.iosPush.enable());
-  assert.equal(state.iosPush.phase, 'ready');
-  const pushRequest = calls.at(-1);
-  assert.deepEqual(JSON.parse(pushRequest.bodyText), { token: '01'.repeat(32) });
   assert.equal(await loadDeviceToken(saved.profileId), 'fixture');
   const count = calls.length;
   await reconnect();
   assert.equal(state.phase, 'connected');
   assert.ok(calls.slice(count).some((req) => req.url.endsWith('/auth/session')));
-  assert.ok(calls.slice(count).some((req) => req.url.endsWith('/devices/push')));
+  assert.ok(!calls.slice(count).some((req) => req.url.endsWith('/devices/push')));
   await act(async () => state.signOut());
   assert.deepEqual(cleared, ['phone']);
   assert.equal(state.iosPush, null);
