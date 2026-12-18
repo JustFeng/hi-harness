@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { MobileReminderSettingsPanel } from './mobile-reminder-settings.js';
 import QRCode from 'qrcode';
 import { Button } from '@heroui/react/button';
 import type {
@@ -680,6 +681,12 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           {t('settings.devices.loadFailed')}
         </FeedbackToast>
       )}
+      <MobileReminderSettingsPanel
+        key={session.agent.agentId}
+        devices={devices}
+        showError={showError}
+        showNotice={showNotice}
+      />
       <SettingsFieldGroup
         title={t('settings.devices.authorizedTitle')}
         description={t('settings.devices.authorizedDescription')}

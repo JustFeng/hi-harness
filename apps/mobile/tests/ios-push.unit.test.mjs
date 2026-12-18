@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { setImmediate } from 'node:timers/promises';
+import { installTestStorage } from './connection-fixtures.mjs';
+
+// The mobile profile store holds one database for the app process.
+const db = new DatabaseSync(':memory:');
+installTestStorage({ after }, db);
+after(() => db.close());
+
+test('APNs registration and tests follow only the opted-in grant and current token', async (t) => {
+  const { createIosPush, forgetPush } = await import('../dist/session/ios-push.js');
+  const profile = { profileId: 'runtime::a', deviceId: 'phone' };
+  const prompts = [],
+    cleared = [],
+    requests = [],
+    errors = [];
+  let permission = 'denied',
+    listener,
+    state;
+  const native = {
+    async permission(prompt) {
+      prompts.push(prompt);
+      return permission;
+    },
+    async register() {},
+    addListener(name, callback) {
+      assert.equal(name, 'registration');
+      assert.equal(listener, undefined);
+      listener = callback;
+      return {
+        remove() {
+          listener = undefined;
+        },
+      };
+    },
+    async clearDelivered(id) {
+      cleared.push(id);
+    },
+  };
+  globalThis.expo = { modules: { HhPush: native } };
+  t.after(() => delete globalThis.expo);
+  const slow = Promise.withResolvers();
+  const old = { token: '01'.repeat(32), fingerprint: 'a'.repeat(64) };
+  const v2 = {
+    appId: 'com.hiharness.mobile',
+    installationId: '84fcac02-2df5-43ab-88cc-2771c9c88d82',
+  };
+  const next = { ...v2, token: '02'.repeat(32), fingerprint: 'b'.repeat(64) };
+  let response = { accepted: true };
+  let lastSignal;
+  const gateway = {
+    async request(method, path, body, signal) {
+      assert.equal(signal.aborted, false);
+      lastSignal = signal;
+      requests.push([path, method, body]);
+      if (body.token === old.token) return slow.promise;
+      return body.token ? { ok: true } : response;
+    },
+  };
+  const start = (p) =>
+    createIosPush(
+      native,
+      p,
+      gateway,
+      () => true,
+      (s) => (state = s),
+      (e) => errors.push(e),
+    );
+  let push = start(profile);
+  await push.register(false);
+  assert.equal(state.phase, 'off');
+  assert.deepEqual(prompts, []);
+  await push.register(true);
+  assert.equal(state.phase, 'denied');
+  assert.equal(listener, undefined);
+  permission = 'allowed';
+  await push.register(false);
+  assert.deepEqual(prompts, [true, false]);
+  listener(old);
+  await setImmediate();
+  listener(next);
+  listener(next);
+  assert.equal(requests.length, 1);
+  slow.resolve({ ok: true });
+  await setImmediate();
+  assert.deepEqual(state, { phase: 'ready', fingerprint: next.fingerprint });
+  const bind = (token) => [
+    '/v1/devices/push',
+    'POST',
+    token === next.token ? { ...v2, v: 2, provider: 'apns', token } : { token },
+  ];
+  assert.deepEqual(requests, [bind(old.token), bind(next.token)]);
+  push.sendTest();
+  push.sendTest();
+  await setImmediate();
+  assert.deepEqual(requests.slice(2), [bind(next.token), ['/v1/devices/push/test', 'POST', {}]]);
+  assert.equal(state.phase, 'accepted');
+  response = { accepted: false };
+  push.sendTest();
+  await setImmediate();
+  assert.equal(state.phase, 'sendFailed');
+  assert.equal(errors.length, 1);
+
+  const stale = listener;
+  push.stop();
+  assert.equal(lastSignal.aborted, true);
+  assert.equal(listener, undefined);
+  const before = requests.length;
+  stale(old);
+  await setImmediate();
+  assert.equal(requests.length, before);
+  push = start({ ...profile, deviceId: 'new-grant' });
+  await push.register(false);
+  assert.equal(state.phase, 'off');
+  push.stop();
+  push = start(profile);
+  await push.register(false);
+  listener({ failed: true });
+  assert.equal(state.phase, 'registrationFailed');
+  await push.register(true);
+  listener(next);
+  await setImmediate();
+  push.sendTest();
+  push.stop();
+  forgetPush(profile);
+  await setImmediate();
+  assert.deepEqual(cleared, ['phone']);
+  assert.equal(requests.length, before + 1);
+  await start(profile).register(false);
+  assert.equal(state.phase, 'off');
+});
+
+test('disabling notifications ignores delayed callbacks and retries removal after reconnect', async (t) => {
+  const { createIosPush } = await import('../dist/session/ios-push.js');
+  const profile = { profileId: 'runtime::a', deviceId: 'phone' };
+  const calls = [],
+    cleared = [],
+    failures = [];
+  let state,
+    listener,
+    online = false;
+  const native = {
+    async permission() {
+      return 'allowed';
+    },
+    async register() {},
+    addListener(_event, fn) {
+      listener = fn;
+      return {
+        remove() {
+          listener = undefined;
+        },
+      };
+    },
+    async clearDelivered(device) {
+      cleared.push(device);
+    },
+  };
+  globalThis.expo = { modules: { HhPush: native } };
+  t.after(() => delete globalThis.expo);
+  const delayed = Promise.withResolvers();
+  const gateway = {
+    async request(method, path, body) {
+      calls.push([method, path, body]);
+      if (path === '/v1/devices/push') return delayed.promise;
+      if (!online) throw Error('offline');
+      return { ok: true };
+    },
+  };
+  const start = () =>
+    createIosPush(
+      native,
+      profile,
+      gateway,
+      () => true,
+      (s) => (state = s.phase),
+      (e) => failures.push(e),
+    );
+  const push = start();
+  await push.register(true);
+  const stale = listener;
+  stale({ token: 'aabb', fingerprint: 'x' });
+  await setImmediate();
+  push.disable();
+  assert.equal(listener, undefined);
+  stale({ token: 'ccdd', fingerprint: 'y' });
+  delayed.resolve({ ok: true });
+  await setImmediate();
+  assert.equal(state, 'disableFailed');
+  assert.equal(failures.length, 1);
+  assert.deepEqual(cleared, ['phone']);
+  const removal = ['POST', '/v1/devices/push/disable', {}];
+  assert.deepEqual(calls, [['POST', '/v1/devices/push', { token: 'aabb' }], removal]);
+  push.stop();
+  online = true;
+  const restored = start();
+  await restored.register(false);
+  await setImmediate();
+  assert.equal(state, 'off');
+  assert.deepEqual(calls[2], removal);
+  restored.sendTest();
+  await restored.register(false);
+  assert.equal(calls.length, 3);
+  assert.equal(listener, undefined);
+  await restored.register(true);
+  assert.ok(listener);
+  restored.stop();
+});
+
+test('foreground refresh rebinds an unchanged token and stops on opt-out or teardown', async (t) => {
+  const { createIosPush } = await import('../dist/session/ios-push.js');
+  const { pushRefreshIntervalMs, startPushRefresh } = await import(
+    '../dist/session/push-refresh.js'
+  );
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const profile = { profileId: 'test::periodic', deviceId: 'periodic' };
+  const requests = [];
+  let callback,
+    active = true;
+  const native = {
+    async permission() {
+      return 'allowed';
+    },
+    addListener(_event, cb) {
+      callback = cb;
+      return {
+        remove() {
+          callback = undefined;
+        },
+      };
+    },
+    async register() {
+      callback({ token: 'aabb', fingerprint: 'test' });
+    },
+  };
+  const push = createIosPush(
+    native,
+    profile,
+    {
+      async request(_method, path) {
+        requests.push(path);
+        return { ok: true };
+      },
+    },
+    () => true,
+    () => {},
+    assert.fail,
+  );
+  const stop = startPushRefresh(() => active, push.refresh);
+  const tick = async () => {
+    t.mock.timers.tick(pushRefreshIntervalMs);
+    await setImmediate();
+  };
+  await tick();
+  assert.deepEqual(requests, []);
+  await push.register(true);
+  await setImmediate();
+  await tick();
+  assert.deepEqual(requests, ['/v1/devices/push', '/v1/devices/push']);
+  active = false;
+  await tick();
+  assert.equal(requests.length, 2);
+  active = true;
+  push.disable();
+  await setImmediate();
+  await tick();
+  assert.deepEqual(requests.slice(2), ['/v1/devices/push/disable']);
+  await push.register(true);
+  await setImmediate();
+  stop();
+  await tick();
+  assert.equal(requests.length, 4);
+  push.stop();
+});

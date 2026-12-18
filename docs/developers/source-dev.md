@@ -72,6 +72,27 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
+### Test an iPhone notification
+
+Use a development-signed build of `com.hiharness.mobile` on an iPhone with Push Notifications enabled and `aps-environment` set to `development`. Regenerate the native project and rebuild after adding the module. Both senders default to APNs Sandbox. Set `HH_APNS_ENVIRONMENT=sandbox` on the sender and `ios.production: false` on GoRush. Use a Sandbox-only key on the machine that contacts Apple. TestFlight uses production APNs and a separate device token.
+
+1. Give the Runtime process `HH_PUSH_SERVICE_URL` (an HTTPS origin such as `https://push.example.org`) and `HH_PUSH_SERVICE_TOKEN` (a separate random secret shared only with the sender). Leave both unset to disable push.
+2. Sign in via Direct or Hub. Under **Settings → General → This device**, turn on **Notifications for this sign-in**, allow alerts and tap **Copy push fingerprint**. The app registers the APNs token for this sign-in. A new token requires a new fingerprint approval.
+3. Set the same service secret and the approved fingerprint in `HH_PUSH_ALLOWED_SHA256` on the sender. Run `node apps/push-service/server.mjs` behind a local TLS proxy forwarding only `POST /v1/push/test` to `127.0.0.1:8790`. Choose a provider before starting the sender.
+   - For GoRush, set `HH_GORUSH_URL` (such as `https://127.0.0.1:8088`) and a separate `HH_GORUSH_TOKEN` on the sender. Configure the Apple key, Bearer authentication, sync mode and local queue on GoRush as described in `apps/push-service/README.md`. Moving GoRush to another HTTPS origin requires only a sender configuration change.
+   - For direct APNs, leave both GoRush variables unset and configure `HH_APNS_TEAM_ID`, `HH_APNS_KEY_ID` and `HH_APNS_KEY_FILE` (path to the private `.p8`) on the sender.
+4. Tap **Send test notification**. Verify the service response and the fixed alert on the phone separately. Allow 30 seconds between attempts. Turning notifications off removes this sign-in’s registration and alerts. Retry if removal fails. An expired, signed-out or revoked session cannot start another test. An alert already in transit may still appear.
+
+### Configure mobile reminders on Mac
+
+Upgrade the Runtime first. The pairing code stays unchanged. An authorized iPhone registers over the existing encrypted channel at `POST /v1/devices/push`. Version 2 carries `v`, `provider`, `appId`, `installationId` and `token`. Older clients may still send only `token`. The session determines the device grant. The installation ID helps deduplicate alerts. Encrypted Direct and Hub share the same grant. The Runtime restores registrations from encrypted device bindings at startup and checks authorization again before delivery. Standalone TLS logins without a pairing record retain session-only registrations. With notifications enabled, iOS registers at session start, on foreground entry, on token changes and every 15 minutes while active.
+
+In **Settings → Multi-device → Mobile reminders**, select iPhones and set proactive messages, new progress and new to-dos independently. All three start off. Normal reminders wait 15 seconds by default, with 5, 15, 30 and 60 seconds available. Urgent reminders skip the delay. Delivery time is never guaranteed. Ordinary chat does not trigger phone alerts. After a list entry is saved, the Runtime rechecks read status and authorization before dispatch. Each selected installation gets at most one attempt. Timeouts are not retried. Submitted alerts may still appear after the item is read.
+
+**Test push** next to each iPhone is a temporary diagnostic. Enable notifications for the current sign-in on the phone first. The Mac sends only a grant ID. The host looks up the registered address. Manual tests leave automatic delivery disabled. Allow 30 seconds between attempts to the same token and at most 30 attempts per minute per sender. Match the trace prefix in the success notice to `traceId` in Runtime and sender logs. Sources distinguish `mac_test`, `ios_test` and each automatic category. Check the phone separately for actual display.
+
+Automatic delivery is off by default. For a controlled deployment, also forward `POST /v1/push/notice` through the sender’s HTTPS proxy and explicitly set `HH_PUSH_AUTO_DELIVERY=1` on the Runtime. The same fingerprint allowlist and rate limits apply. Run `node --test tests/accounts/remote-access.e2e.test.mjs` to exercise read cancellation and single dispatch over Direct and Hub using ephemeral keys and a local APNs fixture.
+
 ## Verify a change
 
 Run `pnpm check` and the tests that cover your change. `pnpm check:full` builds the workspace and runs its broader checks. Native coverage depends on the host platform.

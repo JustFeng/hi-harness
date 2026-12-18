@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { startPushRefresh } from './push-refresh';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
@@ -29,6 +30,7 @@ import {
 } from '../transport/direct-tls';
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
+import { createIosPush, iosPushModule, type PushStatus } from './ios-push';
 import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
   bindEncryptedProfile,
@@ -138,6 +140,7 @@ export interface ConnectionContextValue {
   readonly isOfflineBrowsing: boolean;
   readonly isNetworkOnline: boolean;
   readonly foregroundCount: number;
+  readonly iosPush: (PushStatus & { enable(): void; disable(): void; sendTest(): void }) | null;
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
@@ -992,6 +995,44 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [handleAuthInvalidated, retryLastConnection]);
 
+  const [iosPush, setIosPush] = useState<ConnectionContextValue['iosPush']>(null);
+  const pushRef = useRef<ReturnType<typeof createIosPush> | null>(null);
+  useEffect(() => {
+    const native = Platform.OS === 'ios' && iosPushModule();
+    if (!session || !native) {
+      setIosPush(null);
+      return;
+    }
+    const push = createIosPush(
+      native,
+      session.profile,
+      session.transport.gateway,
+      () => attemptIdRef.current === session.attempt,
+      (state) =>
+        setIosPush({
+          ...state,
+          enable: () => void push.register(true),
+          disable: push.disable,
+          sendTest: push.sendTest,
+        }),
+      (error) => {
+        if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
+      },
+    );
+    pushRef.current = push;
+    void push.register(false);
+    const stopRefresh = startPushRefresh(() => AppState.currentState === 'active', push.refresh);
+    return () => {
+      stopRefresh();
+      push.stop();
+      pushRef.current = null;
+    };
+  }, [session, handleAuthInvalidated]);
+
+  useEffect(() => {
+    void pushRef.current?.register(false);
+  }, [foregroundCount]);
+
   const value = useMemo<ConnectionContextValue>(
     () => ({
       phase,
@@ -1016,6 +1057,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       isOfflineBrowsing,
       isNetworkOnline,
       foregroundCount,
+      iosPush,
     }),
     [
       phase,
@@ -1039,6 +1081,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       isOfflineBrowsing,
       isNetworkOnline,
       foregroundCount,
+      iosPush,
     ],
   );
 

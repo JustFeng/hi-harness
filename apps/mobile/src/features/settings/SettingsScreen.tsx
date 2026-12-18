@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { PushSettings } from './PushSettings';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import { ConnectionFlowScreen } from '../connection/ConnectionFlowScreen';
@@ -628,6 +629,7 @@ export function SettingsScreen({
             showDivider
             onPress={() => setLanguageSheetOpen(true)}
           />
+          <PushSettings />
           <ListRow
             title={t('settings.about')}
             icon="info"

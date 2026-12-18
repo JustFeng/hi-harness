@@ -1,3 +1,4 @@
+import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -1613,6 +1614,7 @@ export function ChatView({
     (item) => item.conversationId === chat?.conversationId,
   );
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
+  const readMessage = useVisibleReceipts('speak', !hidden && !attention, chat?.conversationId);
   const displayMessages = useMemo(() => {
     const messages = chat?.messages ?? [];
     const extra = submittedMessages.filter(
@@ -3413,6 +3415,7 @@ export function ChatView({
               key={message.clientMessageId ? 'submitted:' + message.clientMessageId : message.id}
               className={'message-group ' + message.role}
               data-chat-turn={turnIds.has(message.id) ? message.id : undefined}
+              ref={message.role === 'assistant' ? readMessage : undefined}
               data-chat-message={message.id}
               tabIndex={-1}
             >

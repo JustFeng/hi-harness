@@ -76,6 +76,22 @@ export interface GatewayDependencies {
   canManageHost?(credential: string): Promise<boolean>;
   /** Resolves the bound device grant (if any) for an authenticated bearer token. */
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
+  mobileReminders?: Pick<
+    ReturnType<typeof import('@hi-harness/notifications').createMobileReminders>,
+    'configure' | 'settings' | 'mark'
+  >;
+  testDevicePush?: (ctx: RequestContext, deviceId: string) => Promise<string>;
+  iosPush?: {
+    register(
+      sessionHash: string,
+      deviceId: string,
+      registration: import('@hi-harness/contracts').PushRegistration,
+      context: RequestContext,
+      isActive: () => Promise<boolean>,
+    ): Promise<void>;
+    test(context: RequestContext, deviceId: string, sessionHash?: string): Promise<string>;
+    forgetSession(sessionHash: string): Promise<void>;
+  };
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
   directAccess?: DirectAccessGatewayPort;
   encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
