@@ -10,7 +10,6 @@ export async function localPushService(t) {
   const token = randomBytes(32).toString('hex');
   const issued = [],
     traces = [],
-    revoked = [],
     hosts = new Set();
   const server = createServer({ key, cert }, async (req, res) => {
     const reply = (status, result = { accepted: false }) =>
@@ -52,10 +51,6 @@ export async function localPushService(t) {
         )
       )
         return reply(401);
-      if (req.url === '/v1/push/revoke') {
-        revoked.push(body.binding);
-        return reply(200, { ok: true });
-      }
       if (body.token !== token) return reply(403);
       if (issued.length) return reply(429);
       traces.push({ source, traceId });
@@ -69,5 +64,5 @@ export async function localPushService(t) {
   await once(server, 'listening');
   const origin = 'https://127.0.0.1:' + server.address().port;
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return { caPem, token, issued, traces, hosts, revoked, env: { HH_PUSH_SERVICE_URL: origin } };
+  return { caPem, token, issued, traces, hosts, env: { HH_PUSH_SERVICE_URL: origin } };
 }

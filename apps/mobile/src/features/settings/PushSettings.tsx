@@ -71,8 +71,9 @@ export function PushSettings() {
       {phase === 'needsPermission' && action(t('push.needsPermission'), t('push.allow'), enable)}
       {phase === 'denied' && action(t('push.denied'), t('push.settings'), openSettings)}
       {phase === 'disableFailed' && action(t('push.disableFailed'), t('push.retry'), disable)}
-      {(phase === 'registrationFailed' || phase === 'bindingFailed') &&
-        action(t('push.syncFailed'), t('push.retry'), enable)}
+      {phase === 'registrationFailed' &&
+        action(t('push.registrationFailed'), t('push.retry'), enable)}
+      {phase === 'bindingFailed' && action(t('push.bindingFailed'), t('push.retry'), enable)}
       {enabled && (
         <>
           <Divider />

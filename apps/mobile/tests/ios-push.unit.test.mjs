@@ -154,11 +154,6 @@ test('disabling notifications ignores delayed callbacks and retries removal afte
       return 'allowed';
     },
     async register() {},
-    async authorize() {},
-    async mute(host, device) {
-      calls.push(['phone-mute', host, device]);
-      if (!online) throw Error('offline');
-    },
     addListener(_event, fn) {
       listener = fn;
       return {
@@ -204,7 +199,7 @@ test('disabling notifications ignores delayed callbacks and retries removal afte
   assert.equal(state, 'disableFailed');
   assert.equal(failures.length, 1);
   assert.deepEqual(cleared, ['phone']);
-  const removal = ['phone-mute', 'mac', 'phone'];
+  const removal = ['POST', '/v1/devices/push/disable', {}];
   assert.deepEqual(calls, [['POST', '/v1/devices/push', { token: 'aabb' }], removal]);
   push.stop();
   online = true;
@@ -234,8 +229,7 @@ test('registration retries failures only and does not poll or replay tests', asy
   };
   let callback,
     online = true,
-    fail = true,
-    muted = 0;
+    fail = true;
   const calls = [],
     events = [],
     cleared = [];
@@ -245,10 +239,6 @@ test('registration retries failures only and does not poll or replay tests', asy
     },
     async register() {
       callback({ token: 'aabb', fingerprint: 'test' });
-    },
-    async authorize() {},
-    async mute() {
-      muted++;
     },
     addListener(_event, cb) {
       callback = cb;
@@ -268,6 +258,7 @@ test('registration retries failures only and does not poll or replay tests', asy
     {
       async request(_, path) {
         calls.push(path);
+        if (path.endsWith('/disable')) return { ok: true };
         if (fail || path.endsWith('/test')) throw Error('unreachable');
         return { ok: true };
       },
@@ -313,14 +304,14 @@ test('registration retries failures only and does not poll or replay tests', asy
   push.disable();
   await setImmediate();
   await tick(3600_000);
-  assert.equal(calls.length, 7);
-  assert.equal(muted, 1);
+  assert.equal(calls.length, 8);
+  assert.equal(calls.at(-1), '/v1/devices/push/disable');
   assert.deepEqual(cleared, [profile.deviceId]);
   await push.register(true);
   await setImmediate();
   push.stop();
   await tick(3600_000);
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 9);
 });
 
 test('paired iOS preferences default on, respect iOS authorization and persist explicit opt-outs', async () => {
@@ -337,14 +328,7 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   let phase,
     receive,
     permission = 'unknown';
-  const grants = [];
   const native = {
-    async authorize(host, device, token, kinds) {
-      grants.push({ host, device, token, kinds });
-    },
-    async mute(host, device) {
-      grants.push({ host, device });
-    },
     async clearDelivered() {},
 
     async permission(prompt) {
@@ -395,12 +379,14 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   await setImmediate();
   assert.equal(phase, 'ready');
   assert.deepEqual(req[0].body.kinds, push.kinds());
-  assert.deepEqual(grants[0], {
-    host: 'host-key',
-    device: 'p1',
-    token: 'aacc',
-    kinds: push.kinds(),
-  });
+  assert.deepEqual(Object.keys(req[0].body).sort(), [
+    'appId',
+    'installationId',
+    'kinds',
+    'provider',
+    'token',
+    'v',
+  ]);
   push.setKind('progress', false);
   await setImmediate();
   assert.deepEqual(req.at(-1).body.kinds, ['speak', 'todo']);
@@ -413,10 +399,7 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   await push.register(false);
   await setImmediate();
   assert.equal(phase, 'denied');
-  assert.deepEqual(req.at(-1).body.kinds, []);
-  assert.equal(req.at(-1).body.phoneManaged, true);
-  assert.ok(req.every((r) => r.path === '/v1/devices/push'));
-  assert.deepEqual(grants.at(-1), { host: 'host-key', device: 'p1' });
+  assert.deepEqual(req.at(-1), { path: '/v1/devices/push/disable', body: {} });
   permission = 'allowed';
   await push.register(false);
   await setImmediate();

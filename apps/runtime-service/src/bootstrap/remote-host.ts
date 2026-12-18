@@ -30,7 +30,6 @@ interface Binding {
 export interface RemoteHostOptions {
   accounts: AccountAuthentication;
   pushRegistry?: Pick<ReturnType<typeof createPushRegistry>, 'attach' | 'detach' | 'forgetDevice'>;
-  restorePush?: boolean;
   checkDeviceSession(
     session: AuthenticatedSession,
   ): Promise<{ account: AccountRequestContext; device: { deviceId: string } | null }>;
@@ -140,6 +139,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     if (displayPlatform(binding.device) === 'ios')
       options.pushRegistry?.attach(handle, {
         signer,
+        belongsTo: (ctx) => sameOwner(binding, ctx),
         deviceId: binding.grantId,
         read: () => (handles.get(id) === handle ? bindings.get(id)?.push : undefined),
         async isActive() {

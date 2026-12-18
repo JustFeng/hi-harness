@@ -70,7 +70,12 @@ function PhonePreferences({ device }: { device: DeviceGrantView }) {
       .filter((kind) => kinds?.includes(kind) === allowed)
       .map((kind) => t(`settings.mobilePush.${kind}`))
       .join(desktopLanguage() === 'zh-CN' ? '、' : ', ');
-  if (!kinds) return t('settings.mobilePush.unknown');
+  if (!kinds)
+    return t(
+      device.mobilePushRegistered
+        ? 'settings.mobilePush.registered'
+        : 'settings.mobilePush.unknown',
+    );
   const on = labels(true),
     off = labels(false);
   return (
@@ -109,16 +114,18 @@ export function MobileReminderSettingsPanel({
       if (result.accepted !== true) throw new Error('unknown_outcome');
       showNotice(t('settings.mobilePush.accepted', { trace: result.traceId.slice(0, 8) }));
     } catch (error) {
-      const code = error instanceof Error ? error.message : '';
+      const code = error instanceof Error ? error.message : String(error);
       showError(
         t(
-          code === 'rate_limited'
-            ? 'settings.mobilePush.wait'
-            : code === 'conflict'
-              ? 'settings.mobilePush.missing'
-              : code === 'forbidden'
-                ? 'settings.mobilePush.blocked'
-                : 'settings.mobilePush.unavailable',
+          code === 'unavailable'
+            ? 'settings.mobilePush.serviceUnavailable'
+            : code === 'rate_limited'
+              ? 'settings.mobilePush.wait'
+              : code === 'conflict'
+                ? 'settings.mobilePush.missing'
+                : code === 'forbidden'
+                  ? 'settings.mobilePush.blocked'
+                  : 'settings.mobilePush.unavailable',
         ),
       );
     } finally {
@@ -126,14 +133,8 @@ export function MobileReminderSettingsPanel({
     }
   }
   const phones = devices.filter((d) => d.platform === 'ios');
-  // The parent updates device presence regularly. Reload only when push
-  // registration changes, not on every heartbeat.
-  const registered = JSON.stringify(
-    phones
-      .filter((d) => d.mobilePushRegistered)
-      .map((d) => d.deviceId)
-      .sort(),
-  );
+  // Reload the selection on pairing changes, independently of token delivery.
+  const paired = JSON.stringify(phones.map((d) => d.deviceId).sort());
   useEffect(() => {
     let alive = true;
     deviceClient.pushSettings().then(
@@ -150,7 +151,7 @@ export function MobileReminderSettingsPanel({
     return () => {
       alive = false;
     };
-  }, [registered]);
+  }, [paired]);
   const settings = view?.settings;
   async function change(patch: Partial<MobileReminderSettings>) {
     if (!settings || busy) return;

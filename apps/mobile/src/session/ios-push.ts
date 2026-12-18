@@ -15,9 +15,6 @@ type Registration =
 interface NativePush {
   permission(prompt: boolean): Promise<'allowed' | 'denied' | 'unknown'>;
   register(): Promise<void>;
-  authorize(host: string, device: string, token: string, kinds: MobileNoticeKind[]): Promise<void>;
-  mute(host: string, device: string): Promise<void>;
-  revoke(host: string, device: string): Promise<void>;
   addListener(event: 'registration', callback: (result: Registration) => void): { remove(): void };
   clearDelivered(deviceId: string): Promise<void>;
 }
@@ -34,10 +31,6 @@ function preference(profile: SavedRuntimeProfile) {
 export function forgetPush(profile: SavedRuntimeProfile) {
   const native = iosPushModule();
   if (!native) return;
-  if ('hostId' in profile)
-    void native
-      .revoke(profile.hostSignPublic, profile.deviceId)
-      .catch(() => console.warn('Unable to confirm removal of push authorization'));
   deletePreference(preference(profile));
   void native.clearDelivered(profile.deviceId).catch(() => {
     console.warn('Could not clear delivered notifications for this sign-in');
@@ -84,7 +77,6 @@ export function createIosPush(
   let listener: { remove(): void } | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let latest: Extract<Registration, { token: string }> | undefined;
-  let reported: typeof latest;
   let generation = 0;
   let disabling = false;
   let registering = false;
@@ -152,7 +144,6 @@ export function createIosPush(
             appId,
             installationId,
             kinds: selected,
-            ...('hostId' in profile ? { phoneManaged: true } : {}),
           }
         : { token },
       controller.signal,
@@ -162,30 +153,14 @@ export function createIosPush(
   // Keep rotating tokens in order. A late response cannot replace a newer binding.
   function bind(registration: NonNullable<typeof latest>, test: boolean) {
     cancelRetry();
-    const { token, fingerprint } = registration;
+    const { fingerprint } = registration;
     const valid = () => active() && latest === registration;
     const { signal } = controller;
     pending = pending.then(async () => {
       try {
         if (!valid()) return;
-        const selected = kinds();
-        if ('hostId' in profile) {
-          await native.authorize(profile.hostSignPublic, profile.deviceId, token, selected);
-          if (!valid()) return;
-        }
-        const snapshotOnly = !test && reported?.token === token && 'hostId' in profile;
-        if (snapshotOnly) {
-          // A stale desktop display must not undo the phone's committed choice.
-          try {
-            await report(registration, selected);
-          } catch (error) {
-            if (valid()) onError(error);
-          }
-        } else {
-          const bound = await report(registration, selected);
-          if (bound?.ok !== true) throw Error('Push registration failed');
-          reported = registration;
-        }
+        const bound = await report(registration, kinds());
+        if (bound?.ok !== true) throw Error('Push registration failed');
         if (!valid()) return;
         writePreference(registeredKey, '1');
         retryIndex = 0;
@@ -221,19 +196,15 @@ export function createIosPush(
     bind(result, false);
   }
 
-  // Muting preserves the address and pairing. Only logout and revocation
-  // remove a grant. The Mac may be offline while the phone is silenced.
-  async function mutePhone() {
-    if ('hostId' in profile) {
-      await native.mute(profile.hostSignPublic, profile.deviceId);
-      if (active() && reported?.installationId && reported.appId) {
-        try {
-          await report(reported, []);
-        } catch (error) {
-          if (active()) onError(error);
-        }
-      }
-    }
+  // Remove only this login's push address. Pairing remains active.
+  async function removeAddress() {
+    const result = await gateway.request<{ ok: boolean }>(
+      'POST',
+      '/v1/devices/push/disable',
+      {},
+      controller.signal,
+    );
+    if (result?.ok !== true) throw Error('Push removal failed');
     if (active()) deletePreference(registeredKey);
   }
 
@@ -250,7 +221,7 @@ export function createIosPush(
     pending = pending.then(async () => {
       try {
         if (!active()) return;
-        await mutePhone();
+        await removeAddress();
         if (!active()) return;
         writePreference(key, '0');
         publish({ phase: 'off' });
@@ -287,12 +258,12 @@ export function createIosPush(
       if (status !== 'allowed') {
         registering = false;
         publish({ phase: status === 'denied' ? 'denied' : 'needsPermission' });
-        // Keep the address. A return from Settings can restore the allowed kinds.
+        // Returning from Settings will register the current address again.
         if (readPreference(registeredKey) === '1') {
           pending = pending.then(async () => {
             if (!isCurrent()) return;
             try {
-              await mutePhone();
+              await removeAddress();
             } catch (error) {
               if (isCurrent()) {
                 scheduleRetry();

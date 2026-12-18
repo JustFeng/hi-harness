@@ -523,13 +523,10 @@ async function startWithProvider(
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
   const tracePush = (stage: string, fields: Record<string, string | number>) =>
     log.info('mobile_push.' + stage, fields);
-  const iosPush = createPushRegistry(
-    config.iosPush && createIosPush(config.iosPush),
-    tracePush,
-    (ctx, deviceId): Promise<void> => reminders.deviceRegistered(ctx, deviceId),
-  );
+  const iosPush = createPushRegistry(config.iosPush && createIosPush(config.iosPush), tracePush);
   const reminders = createMobileReminders({
     storage,
+    pairedDevices: iosPush.pairedDevices,
     registeredDevices: iosPush.registeredDevices,
     onError: () => log.warn('mobile_reminder.unconfirmed', {}),
     trace: tracePush,
@@ -3292,7 +3289,6 @@ async function startWithProvider(
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
         accounts,
         pushRegistry: iosPush,
-        restorePush: !!config.iosPush,
         checkDeviceSession: verifyAccountSession,
         createDirectGatewayDependencies,
       });
