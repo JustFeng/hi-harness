@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
   dataScopeKey,
+  mobileReminderDeviceLimit,
   type RequestContext,
   type MobileNotice,
   type PushRegistration,
@@ -40,7 +41,11 @@ function missing(): never {
 
 // Persistent slots reference the encrypted pairing record. A local handle is only an
 // index for the current process. Only the paired host can sign for this slot.
-export function createPushRegistry(provider: PushProvider | undefined, trace: PushTrace) {
+export function createPushRegistry(
+  provider: PushProvider | undefined,
+  trace: PushTrace,
+  onRegistration: (ctx: RequestContext, deviceId: string) => Promise<void>,
+) {
   const slots = new Map<string, Slot>();
 
   function remove(session: string) {
@@ -141,6 +146,15 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     missing();
   }
   return {
+    registeredDevices(ctx: RequestContext) {
+      const devices = new Set<string>();
+      const owner = pushScope(ctx);
+      for (const slot of slots.values()) {
+        if (slot.read()?.scope === owner) devices.add(slot.deviceId);
+        if (devices.size === mobileReminderDeviceLimit) break;
+      }
+      return [...devices];
+    },
     attach(handle: string, slot: Slot) {
       slots.set(digest(handle), slot);
       if (slot.read())
@@ -163,6 +177,8 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
       const next = { scope: pushScope(ctx), registration };
       const same = JSON.stringify(previous) === JSON.stringify(next);
       if (!same) await slot.save(next);
+      if (previous?.scope !== next.scope && current(session, slot, next))
+        await onRegistration(ctx, deviceId);
       trace(same ? 'refreshed' : 'registered', {
         device: digest(deviceId).slice(0, 12),
         provider: 'apns',

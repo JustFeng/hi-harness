@@ -347,13 +347,12 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   });
   function deviceProfile(binding: Binding, owner: RequestContext) {
     const registration = binding.push?.registration;
-    const kinds =
-      binding.push?.scope === pushScope(owner) && registration && 'v' in registration
-        ? registration.kinds
-        : undefined;
+    const registered = binding.push?.scope === pushScope(owner) && !!registration;
+    const kinds = registered && 'v' in registration ? registration.kinds : undefined;
     const { deviceName, deviceId, alias, deviceModel } = binding.device;
     return {
       deviceId: binding.grantId,
+      ...(registered ? { mobilePushRegistered: true } : {}),
       ...(kinds ? { mobileReminderKinds: [...kinds] } : {}),
       deviceName,
       online: host.isOnline(deviceId),

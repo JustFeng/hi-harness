@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   dataScopeKey,
+  mobileReminderDeviceLimit,
   type MobileNotice,
   type MobileReminderSettings,
   type RequestContext,
@@ -9,12 +10,17 @@ import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import { hasAttentionReceipt } from './read-receipts.js';
 
 type Pending = { notice: MobileNotice; due: number; devices: string[] };
-type Inbox = { settings: MobileReminderSettings; pending: Pending[] };
+type Inbox = {
+  settings: MobileReminderSettings;
+  pending: Pending[];
+  // An explicit opt-out survives token replacement and temporary loss of registration.
+  disabledDeviceIds?: string[];
+};
 type Outcome = 'read' | 'muted' | 'claimed';
 const inboxes = 'mobile-reminder-settings',
   outcomes = 'mobile-reminder-outcomes';
-const initial = (): Inbox => ({
-  settings: { speak: 'off', progress: 'off', todo: 'off', delaySeconds: 15, deviceIds: [] },
+const initial = (deviceIds: string[]): Inbox => ({
+  settings: { speak: 'normal', progress: 'normal', todo: 'normal', delaySeconds: 15, deviceIds },
   pending: [],
 });
 const key = (ctx: RequestContext, n: MobileNotice) =>
@@ -26,6 +32,7 @@ const scopeKey = (ctx: RequestContext) =>
 
 export interface MobileReminderDependencies {
   storage: StorageService;
+  registeredDevices?: (ctx: RequestContext) => string[];
   // Resolve active sessions before the final read check. No external send occurs here.
   prepare?: (
     ctx: RequestContext,
@@ -47,6 +54,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
     deps.storage.transaction(ctx, f);
   const get = async (t: StorageTransaction, ctx: RequestContext) =>
     t.get<Inbox>(inboxes, ctx.principalId);
+  const defaults = (ctx: RequestContext) => initial(deps.registeredDevices?.(ctx) ?? []);
   async function done(t: StorageTransaction, ctx: RequestContext, n: MobileNotice, state: Outcome) {
     const id = key(ctx, n);
     if (await t.get(outcomes, id)) return false;
@@ -60,7 +68,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
   ) {
     const result = await transaction(ctx, async (t) => {
       const row = await get(t, ctx),
-        box = row?.value ?? initial();
+        box = row?.value ?? defaults(ctx);
       const before = JSON.stringify(box);
       const value = await op(box, t);
       if (before !== JSON.stringify(box))
@@ -143,13 +151,28 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
       return {
         settings: await transaction(
           ctx,
-          async (t) => (await get(t, ctx))?.value.settings ?? initial().settings,
+          async (t) => (await get(t, ctx))?.value.settings ?? defaults(ctx).settings,
         ),
         deliveryEnabled: !!deps.prepare,
       };
     },
+    async deviceRegistered(ctx: RequestContext, deviceId: string) {
+      // A first registration can happen after preferences or pending reminders
+      // were saved. Only future notifications may include the new phone.
+      await change(ctx, async (box) => {
+        if (box.disabledDeviceIds?.includes(deviceId) || box.settings.deviceIds.includes(deviceId))
+          return;
+        if (box.settings.deviceIds.length < mobileReminderDeviceLimit)
+          box.settings.deviceIds.push(deviceId);
+      });
+    },
     async configure(ctx: RequestContext, settings: MobileReminderSettings) {
       await change(ctx, async (box, t) => {
+        const disabled = new Set(box.disabledDeviceIds);
+        for (const id of box.settings.deviceIds)
+          if (!settings.deviceIds.includes(id)) disabled.add(id);
+        for (const id of settings.deviceIds) disabled.delete(id);
+        box.disabledDeviceIds = [...disabled];
         box.settings = settings;
         const keep: Pending[] = [];
         for (const row of box.pending) {

@@ -125,11 +125,23 @@ export function MobileReminderSettingsPanel({
       setTesting(undefined);
     }
   }
+  const phones = devices.filter((d) => d.platform === 'ios');
+  // The parent updates device presence regularly. Reload only when push
+  // registration changes, not on every heartbeat.
+  const registered = JSON.stringify(
+    phones
+      .filter((d) => d.mobilePushRegistered)
+      .map((d) => d.deviceId)
+      .sort(),
+  );
   useEffect(() => {
     let alive = true;
     deviceClient.pushSettings().then(
       (result) => {
-        if (alive) setView(result);
+        if (alive) {
+          setView(result);
+          setFailed(false);
+        }
       },
       () => {
         if (alive) setFailed(true);
@@ -138,8 +150,7 @@ export function MobileReminderSettingsPanel({
     return () => {
       alive = false;
     };
-  }, []);
-  const phones = devices.filter((d) => d.platform === 'ios');
+  }, [registered]);
   const settings = view?.settings;
   async function change(patch: Partial<MobileReminderSettings>) {
     if (!settings || busy) return;
