@@ -1,10 +1,38 @@
-import { ActivityIndicator, Alert, Linking, Switch, Text, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { Alert, Linking, StyleSheet, Switch, Text, View } from 'react-native';
+import { mobileNoticeKinds } from '@hi-harness/contracts';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
-import { mobileNoticeKinds } from '@hi-harness/contracts';
-import { ListRow, SectionHeader } from '../../ui';
+import { Button, Divider, SectionHeader } from '../../ui';
+
+function NotificationSwitch({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  disabled: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.row}>
+      <Text style={[theme.typography.body, styles.label, { color: theme.colors.ink }]}>
+        {label}
+      </Text>
+      <Switch
+        accessibilityLabel={label}
+        value={value}
+        disabled={disabled}
+        onValueChange={onChange}
+        trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
+        thumbColor={theme.colors.canvas}
+      />
+    </View>
+  );
+}
 
 export function PushSettings() {
   const { iosPush } = useConnection();
@@ -12,100 +40,74 @@ export function PushSettings() {
   const { t } = useLocale();
   if (!iosPush) return null;
 
-  const { phase, fingerprint, enable, disable, sendTest, kinds, setKind } = iosPush;
+  const { phase, enable, disable, kinds, setKind } = iosPush;
   const busy = phase === 'registering' || phase === 'sending' || phase === 'disabling';
   const enabled = !['off', 'disabling', 'disableFailed'].includes(phase);
   const openSettings = () => {
     void Linking.openSettings().catch(() => Alert.alert(t('push.openFailed')));
   };
-  const copy = async () => {
-    if (!fingerprint) return;
-    try {
-      const copied = await Clipboard.setStringAsync(fingerprint);
-      Alert.alert(t(copied ? 'push.copied' : 'push.copyFailed'));
-    } catch {
-      Alert.alert(t('push.copyFailed'));
-    }
-  };
+  function action(message: string, label: string, onPress: () => void) {
+    return (
+      <View style={styles.action}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[theme.typography.subtext, styles.label, { color: theme.colors.inkMuted }]}
+        >
+          {message}
+        </Text>
+        <Button size="pill-sm" variant="secondary" label={label} onPress={onPress} />
+      </View>
+    );
+  }
+
   return (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View style={{ flex: 1 }}>
-          <ListRow title={t('push.manage')} icon="bell" />
-        </View>
-        <Switch
-          accessibilityLabel={t('push.manage')}
-          value={enabled}
-          disabled={phase === 'disabling'}
-          onValueChange={(value) => (value ? enable() : disable())}
-          trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
-          thumbColor={theme.colors.canvas}
-        />
-      </View>
-      <Text
-        accessibilityLiveRegion="polite"
-        style={[
-          theme.typography.meta,
-          { color: theme.colors.inkMuted, marginHorizontal: 4, marginBottom: 12 },
-        ]}
-      >
-        {t(`push.${phase}`)}
-      </Text>
-      {phase === 'disableFailed' && <ListRow title={t('push.retryDisable')} onPress={disable} />}
-      {(phase === 'registrationFailed' || phase === 'bindingFailed') && (
-        <ListRow title={t('push.retry')} onPress={enable} />
-      )}
-      <SectionHeader label={t('push.types')} />
-      {mobileNoticeKinds.map((kind) => {
-        const title = t(`push.kind.${kind}`);
-        return (
-          <View key={kind} style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <View style={{ flex: 1 }}>
-              <ListRow title={title} showDivider={kind !== 'todo'} />
+      <NotificationSwitch
+        label={t('push.manage')}
+        value={enabled}
+        disabled={phase === 'disabling'}
+        onChange={(value) => (value ? enable() : disable())}
+      />
+      {phase === 'needsPermission' && action(t('push.needsPermission'), t('push.allow'), enable)}
+      {phase === 'denied' && action(t('push.denied'), t('push.settings'), openSettings)}
+      {phase === 'disableFailed' && action(t('push.disableFailed'), t('push.retry'), disable)}
+      {(phase === 'registrationFailed' || phase === 'bindingFailed') &&
+        action(t('push.syncFailed'), t('push.retry'), enable)}
+      {enabled && (
+        <>
+          <Divider />
+          <SectionHeader label={t('push.types')} />
+          {mobileNoticeKinds.map((kind, index) => (
+            <View key={kind}>
+              {index > 0 && <Divider />}
+              <NotificationSwitch
+                label={t(`push.kind.${kind}`)}
+                value={kinds.includes(kind)}
+                disabled={busy}
+                onChange={(value) => setKind(kind, value)}
+              />
             </View>
-            <Switch
-              accessibilityLabel={title}
-              disabled={!enabled || busy}
-              value={kinds.includes(kind)}
-              onValueChange={(value) => setKind(kind, value)}
-              trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
-              thumbColor={theme.colors.canvas}
-            />
-          </View>
-        );
-      })}
-      <Text
-        style={[
-          theme.typography.meta,
-          { color: theme.colors.inkMuted, marginHorizontal: 4, marginBottom: 12 },
-        ]}
-      >
-        {t('push.typesHint')}
-      </Text>
-      <SectionHeader label={t('push.system')} />
-      {phase === 'needsPermission' ? (
-        <ListRow title={t('push.allow')} showChevron onPress={enable} />
-      ) : (
-        <ListRow title={t('push.settings')} showChevron onPress={openSettings} />
-      )}
-      {fingerprint && phase !== 'bindingFailed' && (
-        <ListRow
-          title={t('push.test')}
-          icon="bell"
-          trailing={busy ? <ActivityIndicator /> : null}
-          showDivider
-          onPress={busy ? undefined : sendTest}
-        />
-      )}
-      {fingerprint && (
-        <ListRow
-          title={t('push.copy')}
-          subtitle={fingerprint.slice(0, 12) + '…' + fingerprint.slice(-12)}
-          icon="copy"
-          showDivider
-          onPress={() => void copy()}
-        />
+          ))}
+        </>
       )}
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  label: { flex: 1 },
+  action: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    gap: 12,
+    paddingBottom: 16,
+  },
+});

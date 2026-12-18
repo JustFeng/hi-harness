@@ -10,7 +10,7 @@ The notice endpoint accepts the same authenticated `token` and `binding` as the 
 
 ## Diagnostic routing
 
-The temporary Mac action calls the host-only `POST /v1/devices/push/settings/test` endpoint with a single device ID. The phone can still test only its own registration. Both use the existing sender test endpoint and share the automatic rate limiter. Every v2 attempt checks the registered app ID against the configured topic.
+Click the **Receiving devices** heading 20 times to reveal the temporary Mac action for this visit. Only pressing **Send test notification** calls the host-only `POST /v1/devices/push/settings/test` endpoint with a single device ID. The phone can still test only its own registration. Both use the existing sender test endpoint and share the automatic rate limiter. Every v2 attempt checks the registered app ID against the configured topic.
 
 For troubleshooting, correlate `mobile_push.dispatch` and `mobile_push.result` in the Runtime with `push.sender` by `traceId`. Sources are `mac_test`, `ios_test`, `speak`, `progress` and `todo`. Keep request bodies and authorization headers out of the logs. The sender emits a status only for authenticated, tagged requests. A success does not prove display on a phone.
 
@@ -25,9 +25,9 @@ TestFlight uses production APNs. Keep its signing key, device tokens and allowli
 ## Configure one controlled Runtime
 
 1. Generate a separate random service secret, for example with `openssl rand -hex 32`. Provision it as `HH_PUSH_SERVICE_TOKEN` on the sender and one trusted Runtime. Anyone with this secret and an approved device token can send the fixed test alert. Never bundle the secret with distributed clients or reuse a Hub or account credential.
-2. On the Runtime, set `HH_PUSH_SERVICE_URL` to the public HTTPS origin of the sender, for example `https://push.example.org`. Sign in on the iPhone and enable notifications. Verify the displayed fingerprint with the device owner before authorizing that phone.
+2. On the Runtime, set `HH_PUSH_SERVICE_URL` to the public HTTPS origin of the sender, for example `https://push.example.org`. Sign in on the iPhone and enable notifications. In a development build, copy the fingerprint from **UI Workbench → Push diagnostics** and verify it with the device owner before authorizing that phone. The release app hides diagnostics.
 3. On the sender, select one provider below, configure the shared variables and start `node apps/push-service/server.mjs`. The process only listens on HTTP at `127.0.0.1`. Terminate HTTPS on the same host and forward only `POST /v1/push/test` to the loopback port. Preserve the Authorization header. Disable request body and credential logging.
-4. Request a test from the iPhone. Verify the visible alert separately from the server response. To revoke approval or replace a rotated token, update the allowlist and restart the sender. For a key rotation, switch the signing key and key ID together, restart and verify before retiring the old key.
+4. Request a test below the target phone in the Mac settings or from the development build’s UI Workbench. Verify the visible alert separately from the server response. To revoke approval or replace a rotated token, update the allowlist and restart the sender. For a key rotation, switch the signing key and key ID together, restart and verify before retiring the old key.
 
 ## Send through GoRush
 

@@ -1,18 +1,67 @@
 import { Button } from '@heroui/react/button';
-import { useEffect, useState } from 'react';
-import type {
-  DeviceGrantView,
-  MobileReminderView,
-  MobileReminderSettings,
+import { useEffect, useId, useState } from 'react';
+import {
+  mobileNoticeKinds,
+  type DeviceGrantView,
+  type MobileReminderView,
+  type MobileReminderSettings,
 } from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
 import { t, desktopLanguage } from '../../i18n/locale.js';
-import { mobileNoticeKinds } from '@hi-harness/contracts';
+import { UiTooltip } from '../../ui/ui-tooltip.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
-import { SettingsFormRow } from './settings-form-row.js';
+import { SettingsFormGroup, SettingsFormRow } from './settings-form-row.js';
+import './mobile-reminder-settings.css';
+
+const revealAt = 20;
+const hintAfter = 10;
+
+function ReceiverTitle({ onReveal }: { onReveal: () => void }) {
+  const [clicks, setClicks] = useState(0);
+  const [showHint, setShowHint] = useState(false);
+  const id = useId();
+  const remaining = revealAt - clicks;
+  useEffect(() => {
+    if (!showHint) return;
+    const timer = window.setTimeout(() => setShowHint(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [clicks, showHint]);
+  function countClick() {
+    if (!remaining) return;
+    const next = clicks + 1;
+    setClicks(next);
+    setShowHint(next >= hintAfter && next < revealAt);
+    if (next === revealAt) onReveal();
+  }
+  return (
+    <span className="mobile-reminder-title">
+      <button
+        type="button"
+        onClick={countClick}
+        aria-describedby={showHint ? id : undefined}
+        onBlur={() => setShowHint(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && showHint) {
+            e.stopPropagation();
+            setShowHint(false);
+          }
+        }}
+      >
+        {t('settings.mobilePush.devices')}
+      </button>
+      {showHint && (
+        <UiTooltip id={id} role="tooltip" aria-live="polite" className="mobile-reminder-count">
+          {remaining === 1
+            ? t('settings.mobilePush.revealLast')
+            : t('settings.mobilePush.reveal', { count: remaining })}
+        </UiTooltip>
+      )}
+    </span>
+  );
+}
 
 function PhonePreferences({ device }: { device: DeviceGrantView }) {
   const kinds = device.mobileReminderKinds;
@@ -21,29 +70,14 @@ function PhonePreferences({ device }: { device: DeviceGrantView }) {
       .filter((kind) => kinds?.includes(kind) === allowed)
       .map((kind) => t(`settings.mobilePush.${kind}`))
       .join(desktopLanguage() === 'zh-CN' ? '、' : ', ');
+  if (!kinds) return t('settings.mobilePush.unknown');
   const on = labels(true),
     off = labels(false);
   return (
     <>
-      {t('settings.mobilePush.phone', { id: device.deviceId.slice(-6) })}
-      {!kinds && (
-        <>
-          <br />
-          {t('settings.mobilePush.unknown')}
-        </>
-      )}
-      {on && (
-        <>
-          <br />
-          {t('settings.mobilePush.allow', { types: on })}
-        </>
-      )}
-      {off && (
-        <>
-          <br />
-          {t('settings.mobilePush.mute', { types: off })}
-        </>
-      )}
+      {on && t('settings.mobilePush.allow', { types: on })}
+      {on && off && <br />}
+      {off && t('settings.mobilePush.mute', { types: off })}
     </>
   );
 }
@@ -57,7 +91,10 @@ export function MobileReminderSettingsPanel({
   devices: DeviceGrantView[];
   showError: (message: string) => void;
 }) {
+  const [showTests, setShowTests] = useState(false);
   const [view, setView] = useState<MobileReminderView>();
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState<string>();
   async function testPush(id: string) {
     if (testing || busy) return;
@@ -83,8 +120,6 @@ export function MobileReminderSettingsPanel({
       setTesting(undefined);
     }
   }
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
     deviceClient.pushSettings().then(
@@ -113,120 +148,162 @@ export function MobileReminderSettingsPanel({
       setBusy(false);
     }
   }
-  const modes = (['off', 'normal', 'urgent'] as const).map((value) => ({
+  const modes = (['normal', 'urgent'] as const).map((value) => ({
     value,
     label: t(`settings.mobilePush.${value}`),
   }));
   const delays = [5, 15, 30, 60] as const;
+  const title = t('settings.mobilePush.title');
+  if (!settings)
+    return (
+      <SettingsFieldGroup title={title}>
+        {failed ? (
+          <SettingsFormRow label={t('settings.devices.loadFailed')} />
+        ) : (
+          <LoadingLabel>{t('settings.devices.loading')}</LoadingLabel>
+        )}
+      </SettingsFieldGroup>
+    );
+  const normal = mobileNoticeKinds.some((kind) => settings[kind] === 'normal');
+  const urgent = mobileNoticeKinds.some((kind) => settings[kind] === 'urgent');
+  const name = (device: DeviceGrantView) => device.alias || device.deviceName;
   return (
-    <SettingsFieldGroup
-      title={t('settings.mobilePush.title')}
-      description={t('settings.mobilePush.hint')}
-      cardClassName="settings-rows-card"
-    >
-      {failed ? (
-        <SettingsFormRow label={t('settings.devices.loadFailed')} />
-      ) : !settings ? (
-        <LoadingLabel>{t('settings.devices.loading')}</LoadingLabel>
-      ) : (
-        <>
-          {view?.deliveryEnabled ? null : (
-            <SettingsFormRow
-              label={t('settings.mobilePush.paused')}
-              description={t('settings.mobilePush.pausedHint')}
-            />
-          )}
+    <>
+      <SettingsFieldGroup
+        title={title}
+        description={t(
+          view.deliveryEnabled ? 'settings.mobilePush.hint' : 'settings.mobilePush.paused',
+        )}
+        cardClassName="settings-rows-card mobile-reminder-card"
+      >
+        <SettingsFormGroup>
           {mobileNoticeKinds.map((kind) => {
             const label = t(`settings.mobilePush.${kind}`);
+            const checked = settings[kind] !== 'off';
             return (
               <SettingsFormRow
                 key={kind}
                 label={label}
                 action={
-                  <UiSelect
-                    appearance="compact"
-                    label={label}
-                    value={settings[kind]}
-                    options={modes}
-                    disabled={busy}
-                    onChange={(value) => {
-                      const mode = modes.find((option) => option.value === value);
-                      if (mode) void change({ [kind]: mode.value });
-                    }}
-                  />
+                  <div className="settings-inline-actions mobile-reminder-controls">
+                    {checked && (
+                      <UiSelect
+                        appearance="compact"
+                        label={t('settings.mobilePush.timing', { type: label })}
+                        value={settings[kind]}
+                        options={modes}
+                        disabled={busy}
+                        onChange={(value) => {
+                          if (value === 'normal' || value === 'urgent')
+                            void change({ [kind]: value });
+                        }}
+                      />
+                    )}
+                    <UiSwitch
+                      aria-label={label}
+                      checked={checked}
+                      disabled={busy}
+                      onClick={() => void change({ [kind]: checked ? 'off' : 'normal' })}
+                    />
+                  </div>
                 }
               />
             );
           })}
-          <SettingsFormRow
-            label={t('settings.mobilePush.delay')}
-            description={t('settings.mobilePush.urgentHint')}
-            action={
-              <UiSelect
-                appearance="compact"
-                label={t('settings.mobilePush.delay')}
-                value={String(settings.delaySeconds)}
-                options={delays.map((n) => ({
-                  value: String(n),
-                  label: t('settings.mobilePush.seconds', { count: String(n) }),
-                }))}
-                disabled={busy}
-                onChange={(value) => {
-                  const delaySeconds = delays.find((n) => String(n) === value);
-                  if (delaySeconds) void change({ delaySeconds });
-                }}
-              />
-            }
-          />
-          {phones.length === 0 ? (
-            <SettingsFormRow label={t('settings.mobilePush.empty')} />
-          ) : (
-            phones.map((d) => {
-              const checked = settings.deviceIds.includes(d.deviceId);
-              const label = d.alias || d.deviceName;
-              return (
-                <SettingsFormRow
-                  key={d.deviceId}
-                  label={label}
-                  description={<PhonePreferences device={d} />}
-                  action={
-                    <div className="multi-device-actions">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        aria-label={t('settings.mobilePush.testPhone', { name: label })}
-                        isDisabled={busy || !!testing}
-                        onPress={() => void testPush(d.deviceId)}
-                      >
-                        {t(
-                          testing === d.deviceId
-                            ? 'settings.mobilePush.testing'
-                            : 'settings.mobilePush.test',
-                        )}
-                      </Button>
-                      <UiSwitch
-                        checked={checked}
-                        aria-label={label}
-                        disabled={busy}
-                        onClick={() => {
-                          const deviceIds = phones
-                            .filter((p) =>
-                              p.deviceId === d.deviceId
-                                ? !checked
-                                : settings.deviceIds.includes(p.deviceId),
-                            )
-                            .map((p) => p.deviceId);
-                          void change({ deviceIds });
-                        }}
-                      />
-                    </div>
-                  }
+          {normal && (
+            <SettingsFormRow
+              label={t('settings.mobilePush.delay')}
+              description={t('settings.mobilePush.delayHint')}
+              action={
+                <UiSelect
+                  appearance="compact"
+                  label={t('settings.mobilePush.delay')}
+                  value={String(settings.delaySeconds)}
+                  options={delays.map((n) => ({
+                    value: String(n),
+                    label: t('settings.mobilePush.seconds', { count: String(n) }),
+                  }))}
+                  disabled={busy}
+                  onChange={(value) => {
+                    const delaySeconds = delays.find((n) => String(n) === value);
+                    if (delaySeconds) void change({ delaySeconds });
+                  }}
                 />
-              );
-            })
+              }
+            />
           )}
-        </>
-      )}
-    </SettingsFieldGroup>
+          {urgent && (
+            <p className="settings-form-description mobile-reminder-note">
+              {t('settings.mobilePush.urgentHint')}
+            </p>
+          )}
+        </SettingsFormGroup>
+      </SettingsFieldGroup>
+      <SettingsFieldGroup
+        title={
+          phones.length ? (
+            <ReceiverTitle onReveal={() => setShowTests(true)} />
+          ) : (
+            t('settings.mobilePush.devices')
+          )
+        }
+        cardClassName="settings-rows-card mobile-reminder-card"
+      >
+        <SettingsFormGroup>
+          {!phones.length && <SettingsFormRow label={t('settings.mobilePush.empty')} />}
+          {phones.map((d) => {
+            const checked = settings.deviceIds.includes(d.deviceId);
+            const label = phones.some((p) => p !== d && name(p) === name(d))
+              ? name(d) + ' · ' + d.deviceId.slice(-6)
+              : name(d);
+            return (
+              <SettingsFormRow
+                key={d.deviceId}
+                label={label}
+                action={
+                  <UiSwitch
+                    aria-label={t('settings.mobilePush.receive', { name: label })}
+                    checked={checked}
+                    disabled={busy}
+                    onClick={() => {
+                      const deviceIds = phones
+                        .filter((p) =>
+                          p.deviceId === d.deviceId
+                            ? !checked
+                            : settings.deviceIds.includes(p.deviceId),
+                        )
+                        .map((p) => p.deviceId);
+                      void change({ deviceIds });
+                    }}
+                  />
+                }
+              >
+                <div className="mobile-reminder-device">
+                  <span className="settings-form-description">
+                    <PhonePreferences device={d} />
+                  </span>
+                  {showTests && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mobile-reminder-test"
+                      aria-label={t('settings.mobilePush.testPhone', { name: label })}
+                      isDisabled={busy || !!testing}
+                      onPress={() => void testPush(d.deviceId)}
+                    >
+                      {t(
+                        testing === d.deviceId
+                          ? 'settings.mobilePush.testing'
+                          : 'settings.mobilePush.test',
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </SettingsFormRow>
+            );
+          })}
+        </SettingsFormGroup>
+      </SettingsFieldGroup>
+    </>
   );
 }
