@@ -162,6 +162,7 @@ test('push tracing links requests without revealing credentials and late 410 can
   let value,
     authorized = true;
   registry.attach(handle, {
+    signer: { publicKey: 'fixture', sign: assert.fail },
     deviceId,
     read: () => value,
     isActive: async () => authorized,
@@ -170,8 +171,7 @@ test('push tracing links requests without revealing credentials and late 410 can
       changes.push(next);
     },
   });
-  const register = (token) =>
-    registry.register(session, deviceId, { token }, ctx, async () => true);
+  const register = (token) => registry.register(session, deviceId, { token }, ctx);
   const first = 'aa'.repeat(32),
     second = 'bb'.repeat(32);
   await register(first);
@@ -228,8 +228,22 @@ test('each phone filters its own categories without changing the host policy or 
     token: 'bbbb',
     kinds: ['progress'],
   };
-  const update = (n, registration) =>
-    registry.register('s' + n, devices[n], registration, ctx, async () => true);
+  const { createHash } = await import('node:crypto');
+  const sessions = devices.map((deviceId, n) => {
+    const handle = 's' + n;
+    let value;
+    registry.attach(handle, {
+      deviceId,
+      signer: { publicKey: 'fixture', sign: assert.fail },
+      read: () => value,
+      async save(next) {
+        value = next;
+      },
+      isActive: async () => true,
+    });
+    return createHash('sha256').update(handle).digest('hex');
+  });
+  const update = (n, registration) => registry.register(sessions[n], devices[n], registration, ctx);
   await update(0, one);
   await update(1, two);
   for (const kind of ['speak', 'progress', 'todo']) {

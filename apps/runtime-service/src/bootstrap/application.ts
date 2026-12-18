@@ -3163,7 +3163,7 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
-                if (revoked) iosPush.forgetDevice(id);
+                if (revoked) await iosPush.forgetDevice(id);
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },

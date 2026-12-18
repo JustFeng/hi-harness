@@ -72,28 +72,23 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
 3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
 
-### 在 iPhone 上测试推送
+### 配置 iPhone 通知
 
-在 iPhone 上使用 `com.hiharness.mobile` 的开发签名包。开启 Push Notifications，确认签名中的 `aps-environment` 为 `development`。加入原生模块后需重新生成原生项目并构建 App。两种发送方式默认使用 APNs Sandbox。推送服务设为 `HH_APNS_ENVIRONMENT=sandbox`，GoRush 设为 `ios.production: false`。只在连接 Apple 的机器上配置 Sandbox 专用密钥。TestFlight 使用 Production，设备令牌不能混用。
+Mac 与 iPhone 分发版默认连接 `https://push.hi-harness.com`，使用标准 HTTPS 端口。部署方在 TLS 代理后运行独立的 `hi-harness-push-service`。GoRush 只在内网监听并保管 Apple 推送私钥。可选的只读管理页 `/admin` 单独登录。安装包不携带共享发送凭据。
 
-1. 给 Runtime 进程设置 `HH_PUSH_SERVICE_URL`（如 `https://push.example.org`，只填 HTTPS 源站）和 `HH_PUSH_SERVICE_TOKEN`（仅与推送服务共用的独立随机密钥）。两项都不设时关闭推送。
-2. 通过 Direct 或 Hub 登录。在**设置 → 通知管理**中打开**启用通知**，按提示允许系统通知。开发版登录后打开 UI 工作台（`hiharness://dev?screen=workbench`），在**推送调试**中点**复制推送指纹**。发布版不显示调试入口。令牌更新后需重新核准指纹。
-3. 在推送服务端设置相同的服务密钥，将核准的指纹填入 `HH_PUSH_ALLOWED_SHA256`。运行 `node apps/push-service/server.mjs`，由同机 TLS 反向代理仅向 `127.0.0.1:8790` 转发 `POST /v1/push/test`。启动前选择一种发送方式。
-   - 使用 GoRush 时，给推送服务设置 `HH_GORUSH_URL`（如 `https://127.0.0.1:8088`）和独立的 `HH_GORUSH_TOKEN`。按 `apps/push-service/README.md` 在 GoRush 上配置 Apple 私钥、Bearer 鉴权、同步模式和本地队列。迁移到外部 HTTPS 地址时只需调整推送服务的上游配置。
-   - 保留原来的 APNs 直连方式时，不设置这两个 GoRush 变量，在推送服务端设置 `HH_APNS_TEAM_ID`、`HH_APNS_KEY_ID` 和 `HH_APNS_KEY_FILE`（私钥 `.p8` 的路径）。
-4. 在 Mac 端点 **接收设备** 标题 20 次，第 10 次起提示剩余次数。再点目标 iPhone 下方的 **发送测试通知** 才会发送。离开多端连接页后按钮重新隐藏。也可以在开发版 UI 工作台发送测试。分别核对服务回执和手机显示的固定提醒。两次测试至少间隔 30 秒。关闭通知会停止当前登录的登记并清除对应提醒，若移除登记失败可重试。登录过期、退出或授权撤销后，旧会话不能再发起测试，已在途的提醒仍可能显示。
+1. 为 `com.hiharness.mobile` 启用 Push Notifications 和 App Attest，更新描述文件并重新构建。TestFlight 与 Ad Hoc 使用生产 APNs 和生产 App Attest。开发签名包使用隔离的 Sandbox 服务地址和对应的开发权限。设备需要支持 App Attest。
+2. Mac 分发版已设置服务地址并启用投递能力。独立 Runtime 要将 `HH_PUSH_SERVICE_URL` 设为与 iPhone 的 `HHPushServiceOrigin` 一致的 HTTPS 源站，需要自动投递时设置 `HH_PUSH_AUTO_DELIVERY=1`。移除旧版共享发送密钥。独立 Runtime 留空地址时不启用推送。
+3. 通过加密 Direct 或 Hub 扫码配对，在 iOS 允许通知。仅通过 TLS 登录的设备没有配对主机公钥，无法授权推送。手机通过 App Attest 为当前设备授权、token 摘要及允许的类型绑定主机公钥。发送服务逐次验证主机 Ed25519 签名。无需审批设备指纹。推送地址与登录凭据分别管理。
 
 ### 在 Mac 配置手机提醒
 
-先升级 Runtime，再升级手机。配对码不变。已授权的 iPhone 通过原来的加密通道向 `POST /v1/devices/push` 提交第 2 版登记，字段为 `v`、`provider`、`appId`、`installationId`、`token` 和可选的 `kinds`。旧版仅传 `token` 也可用。安装标识用于去重，设备身份取自已验证的会话。Direct 加密直连和 Hub 共用设备授权。Runtime 把登记写入该设备的加密配对记录，重启后自动恢复并在发送前核验当前授权。原有独立 TLS 登录没有配对记录，仍只保留会话期登记。iOS 开启通知后，在会话建立、回到前台和 token 变化时上报。前台每 15 分钟重新向系统注册并上报一次。
+沿用现有配对码。iPhone 通过加密通道向 Runtime 的 `POST /v1/devices/push` 上报推送地址。第二版协议包含 `v`、`provider`、`appId`、`installationId`、`token` 和 `kinds`。Runtime 重启时从加密配对记录恢复登记。手机在登录、回到前台、token 更新时上报，前台每 15 分钟刷新。旧客户端需要升级才能向独立服务授权。
 
-已配对的 iPhone 在**设置 → 通知管理**中默认开启当前登录的通知和三类提醒。若尚未授权，点**允许**。手动关闭的选项在重新连接后仍保留。手机上关闭某类只影响本机，列表内容保持不变。Mac 能看到手机上报的选择。仅当宿主和手机都允许时才自动投递，展示样式由 iOS 决定。旧客户端未上报类型时沿用宿主设置。
+iPhone 在**设置 → 通知管理**中默认开启已配对设备和三类提醒。系统权限和展示方式由 iOS 决定。Mac 在**设置 → 多端连接 → 手机提醒**中选择接收设备，主动提醒消息、新的进展、新的待办默认关闭。只有两端都允许的类型才自动投递。普通聊天不推送。通知先入列表，发送前再次检查跨端已读和设备授权。普通提醒默认等待 15 秒，可选 5、15、30 或 60 秒。立即提醒跳过等待，每个安装实例最多尝试一次，无法保证送达时间。
 
-在**设置 → 多端连接 → 手机提醒**选择 iPhone，分别设置主动提醒消息、新的进展、新的待办。Mac 上三类默认关闭，打开相应开关后可选择延迟提醒或立即提醒。普通提醒默认等待 15 秒，可选 5、15、30 或 60 秒。紧急提醒跳过等待，送达时间没有保证。普通聊天不触发手机推送。列表先保存，Runtime 提交发送前复查已读和设备授权。每个选中的安装实例最多尝试一次，超时不补发。已经提交的通知无法保证撤回。
+连续点**接收设备** 20 次显示临时测试按钮，从第 10 次起显示倒计时，离开页面后隐藏。手动发送不改变自动提醒开关。同一地址至少间隔 30 秒，同一主机每分钟最多尝试 30 次。可在受保护的管理页用追踪号前缀查询。服务受理后，手机是否展示取决于系统。
 
-**发送测试通知**是每台 iPhone 下方的独立按钮，不会改变接收开关。手机先为当前登录开启通知，再在 Mac 点选对应设备。管理端只传设备 ID，宿主从有效登记中选择地址。手动测试不打开自动投递。同一 token 至少间隔 30 秒，单个发送服务每分钟最多 30 次。服务受理后可用界面的追踪号前缀匹配 Runtime 和发送服务日志里的 `traceId`。来源 `mac_test`、`ios_test` 和业务类型分开记录。服务受理与系统展示需要分别验证。
-
-自动投递默认关闭。受控测试时还需在发送服务的 HTTPS 代理放行 `POST /v1/push/notice`，并在 Runtime 进程显式设置 `HH_PUSH_AUTO_DELIVERY=1`。沿用指纹白名单与限流。用 `node --test tests/accounts/remote-access.e2e.test.mjs` 可在本机验证 Direct 和 Hub 的已读取消与未读单发，测试使用临时密钥和本地模拟 APNs。
+会话过期后查看正文需要重新认证。退出登录或关闭通知会移除当前登记。撤销设备后宿主停止后续发送。服务离线时远端撤销可能未成功，已提交的通知仍可能展示。打开 App 后按当前登录和设备授权读取内容。
 
 ## 验证改动
 

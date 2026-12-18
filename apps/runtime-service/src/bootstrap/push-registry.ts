@@ -10,13 +10,19 @@ import {
 export type PushTarget = { scope: string; registration: PushRegistration };
 export type PushSource = 'mac_test' | 'ios_test' | MobileNotice['kind'];
 export type PushTrace = (event: string, fields: Record<string, string | number>) => void;
-export type PushProvider = (data: {
-  target: PushRegistration;
-  binding: string;
-  source: PushSource;
-  traceId: string;
-}) => Promise<number>;
+export type PushSigner = { publicKey: string; sign(message: string): string };
+export interface PushProvider {
+  (data: {
+    signer: PushSigner;
+    target: PushRegistration;
+    binding: string;
+    source: PushSource;
+    traceId: string;
+  }): Promise<number>;
+  revoke?: (signer: PushSigner, binding: string, traceId: string) => Promise<number>;
+}
 type Slot = {
+  signer: PushSigner;
   deviceId: string;
   read: () => PushTarget | undefined;
   save: (next: PushTarget | undefined, expected?: PushTarget) => Promise<void>;
@@ -33,13 +39,12 @@ function missing(): never {
 }
 
 // Persistent slots reference the encrypted pairing record. A local handle is only an
-// index for the current process. Legacy TLS login sessions have no pairing record.
+// index for the current process. Only the paired host can sign for this slot.
 export function createPushRegistry(provider: PushProvider | undefined, trace: PushTrace) {
   const slots = new Map<string, Slot>();
-  const temporary = new Set<string>();
+
   function remove(session: string) {
     slots.delete(session);
-    temporary.delete(session);
   }
   function current(session: string, slot: Slot, target: PushTarget) {
     return slots.get(session) === slot && slot.read() === target;
@@ -53,12 +58,19 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
   ) {
     if (!provider) unavailable();
     if (!current(session, slot, target)) missing();
+    if (!slot.signer) throw new ApplicationError('forbidden', 'Encrypted device pairing required');
     const binding = digest(slot.deviceId);
     const fields = { source, traceId, device: binding.slice(0, 12), provider: 'apns' };
     trace('dispatch', fields);
     let status: number;
     try {
-      status = await provider({ target: target.registration, binding, source, traceId });
+      status = await provider({
+        signer: slot.signer,
+        target: target.registration,
+        binding,
+        source,
+        traceId,
+      });
     } catch {
       trace('unknown', fields);
       throw new ApplicationError('unknown_outcome', 'Could not confirm push acceptance');
@@ -71,12 +83,27 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
         if (current(session, slot, target)) await slot.save(undefined, target);
         throw new ApplicationError('conflict', 'APNs rejected this device token');
       case 403:
-        throw new ApplicationError('forbidden', 'This phone is not approved for push testing');
+        throw new ApplicationError(
+          'forbidden',
+          'Push authorization is no longer valid for this device',
+        );
       case 429:
-        throw new ApplicationError('rate_limited', 'Wait before sending another test');
+        throw new ApplicationError('rate_limited', 'Wait before sending another notification');
       default:
         throw new ApplicationError('unavailable', 'Push service did not confirm acceptance');
     }
+  }
+  async function notifyRevocation(slot: Slot) {
+    if (!provider?.revoke) return;
+    const traceId = randomUUID();
+    const status = await provider
+      .revoke(slot.signer, digest(slot.deviceId), traceId)
+      .catch(() => 0);
+    trace(status === 200 ? 'revocation_confirmed' : 'revocation_pending', {
+      traceId,
+      status,
+      device: digest(slot.deviceId).slice(0, 12),
+    });
   }
   function candidates(ctx: RequestContext, devices: string[]) {
     const owner = pushScope(ctx);
@@ -113,25 +140,11 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
       deviceId: string,
       registration: PushRegistration,
       ctx: RequestContext,
-      isActive: () => Promise<boolean>,
     ) {
       if (!provider) unavailable();
-      let slot = slots.get(session);
-      if (!slot) {
-        if (temporary.size >= 256) remove(temporary.values().next().value!);
-        let value: PushTarget | undefined;
-        slot = {
-          deviceId,
-          isActive,
-          read: () => value,
-          async save(next, expected) {
-            if (!expected || expected === value) value = next;
-          },
-        };
-        slots.set(session, slot);
-        temporary.add(session);
-      }
-      if (slot.deviceId !== deviceId) throw new ApplicationError('forbidden', 'Device mismatch');
+      const slot = slots.get(session);
+      if (!slot?.signer || slot.deviceId !== deviceId)
+        throw new ApplicationError('forbidden', 'Encrypted device pairing required');
       const previous = slot.read();
       const next = { scope: pushScope(ctx), registration };
       const same = JSON.stringify(previous) === JSON.stringify(next);
@@ -147,11 +160,16 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
       const slot = slots.get(session);
       if (!slot) return;
       await slot.save(undefined);
-      if (temporary.has(session)) remove(session);
+      await notifyRevocation(slot);
+
       trace('removed', { device: digest(slot.deviceId).slice(0, 12) });
     },
-    forgetDevice(deviceId: string) {
-      for (const [session, slot] of slots) if (slot.deviceId === deviceId) remove(session);
+    async forgetDevice(deviceId: string) {
+      for (const [session, slot] of slots)
+        if (slot.deviceId === deviceId) {
+          remove(session);
+          await notifyRevocation(slot);
+        }
       trace('revoked', { device: digest(deviceId).slice(0, 12) });
     },
     test,
