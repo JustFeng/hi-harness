@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
-      "buildNumber": "1",
+      "buildNumber": "7",
       "bundleIdentifier": "com.hiharness.mobile",
       "entitlements": {
         "aps-environment": "development"
