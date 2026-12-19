@@ -16,6 +16,9 @@ import {
 import { chatAttachmentUploadPath } from '@hi-harness/client-sdk';
 import { ActivityScreen } from './features/activity/ActivityScreen';
 import { ArtifactPreviewScreen } from './features/artifacts/ArtifactPreviewScreen';
+import { ImageReferenceContext } from './features/chat/ChatImage';
+import { withImageFile, type ChatImageSource } from './features/chat/image-file';
+import { cacheImage, cachedImage } from './features/chat/image-preview-cache';
 import type { ChatDemoMode } from './features/chat/fixtures';
 import { LiveChatScreen, type PendingAttachmentChip } from './features/chat/LiveChatScreen';
 import { NewSidechatScreen } from './features/chat/NewSidechatScreen';
@@ -85,6 +88,7 @@ function AuthenticatedWorkspace({
   const { t } = useLocale();
   const {
     target,
+    snapshot,
     sidechats,
     goals,
     unreadNotifications,
@@ -124,10 +128,12 @@ function AuthenticatedWorkspace({
         : target.conversationId;
   const composerKey = JSON.stringify([session?.epoch, session?.agentId, targetKey]);
   const pickerGeneration = useRef(0);
+  const uploadInFlight = useRef(false);
   useLayoutEffect(() => {
     setPendingAttachments([]);
     setUploadError(null);
     setUploadingAttachment(false);
+    uploadInFlight.current = false;
     return () => {
       // Also invalidate pickers still open when leaving and returning to the same chat.
       pickerGeneration.current++;
@@ -155,47 +161,77 @@ function AuthenticatedWorkspace({
     onClearDevRoute?.();
   }, [devRouteRequest, onClearDevRoute]);
 
-  const uploadLocalUri = useCallback(
-    async (generation: number, fileUri: string, filename: string, fileSize?: number | null) => {
-      if (!session || generation !== pickerGeneration.current) return;
+  const addAttachment = useCallback(
+    async (
+      generation: number,
+      source:
+        | { fileUri: string; filename: string; fileSize?: number | null | undefined }
+        | ChatImageSource,
+    ) => {
+      if (!session || generation !== pickerGeneration.current || uploadInFlight.current) return;
       setUploadError(null);
+      const image = 'sourceKey' in source ? source : undefined;
+      if (
+        image &&
+        pendingAttachments.some(
+          (item) => item.sourceKey === image.sourceKey || item.attachmentId === image.attachmentId,
+        )
+      )
+        return;
       if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) {
         setUploadError(
           t('chat.attachmentLimitReached', { count: String(CHAT_ATTACHMENT_MAX_PER_MESSAGE) }),
         );
         return;
       }
-      if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) {
-        setUploadError(t('chat.attachmentTooLarge'));
-        return;
-      }
+      const upload = async (fileUri: string, filename: string, fileSize?: number | null) => {
+        if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) {
+          throw new Error(t('chat.attachmentTooLarge'));
+        }
+        const res = await session.transport.uploadFile(chatAttachmentUploadPath(filename), fileUri);
+        if (res.status < 200 || res.status >= 300 || !res.bodyText) {
+          throw new Error(t('chat.attachmentFailed'));
+        }
+        return JSON.parse(res.bodyText) as ChatAttachmentView;
+      };
+
+      uploadInFlight.current = true;
       setUploadingAttachment(true);
       try {
-        const res = await session.transport.uploadFile(chatAttachmentUploadPath(filename), fileUri);
+        const attachment: ChatAttachmentView =
+          'fileUri' in source
+            ? await upload(source.fileUri, source.filename, source.fileSize)
+            : source.attachmentId
+              ? { attachmentId: source.attachmentId, name: source.label, kind: 'image' }
+              : await withImageFile(source, (file, name) => upload(file.uri, name, file.size));
         if (generation !== pickerGeneration.current) return;
-        if (res.status >= 200 && res.status < 300 && res.bodyText) {
-          const uploaded = JSON.parse(res.bodyText) as ChatAttachmentView;
-          setPendingAttachments((prev) => [
-            ...prev,
-            {
-              attachmentId: uploaded.attachmentId,
-              name: uploaded.name,
-              kind: uploaded.kind,
-            },
-          ]);
-        } else {
-          setUploadError(t('chat.attachmentFailed'));
+        const { attachmentId, name, kind } = attachment;
+        if (image) {
+          if (kind !== 'image') throw new Error(t('chat.attachmentFailed'));
+          cacheImage(session.transport, attachmentId, image.uri);
         }
+        const previewUri =
+          kind === 'image' && 'fileUri' in source
+            ? source.fileUri
+            : cachedImage(session.transport, attachmentId);
+        setPendingAttachments((prev) =>
+          prev.some((item) => item.attachmentId === attachmentId)
+            ? prev
+            : [...prev, { attachmentId, name, kind, sourceKey: image?.sourceKey, previewUri }],
+        );
       } catch (error) {
         if (generation !== pickerGeneration.current) return;
         setUploadError(
           error instanceof Error && error.message ? error.message : t('chat.attachmentFailed'),
         );
       } finally {
-        if (generation === pickerGeneration.current) setUploadingAttachment(false);
+        if (generation === pickerGeneration.current) {
+          uploadInFlight.current = false;
+          setUploadingAttachment(false);
+        }
       }
     },
-    [pendingAttachments.length, session, t],
+    [pendingAttachments, session, t],
   );
 
   const handlePickPhoto = useCallback(async () => {
@@ -214,8 +250,12 @@ function AuthenticatedWorkspace({
     if (picked.canceled || !picked.assets.length) return;
     const asset = picked.assets[0]!;
     const name = asset.fileName || `photo-${Date.now()}.jpg`;
-    await uploadLocalUri(generation, asset.uri, name, asset.fileSize);
-  }, [t, uploadLocalUri]);
+    await addAttachment(generation, {
+      fileUri: asset.uri,
+      filename: name,
+      fileSize: asset.fileSize,
+    });
+  }, [t, addAttachment]);
 
   const handlePickFile = useCallback(async () => {
     const generation = pickerGeneration.current;
@@ -226,8 +266,12 @@ function AuthenticatedWorkspace({
     });
     if (picked.canceled || !picked.assets.length) return;
     const asset = picked.assets[0]!;
-    await uploadLocalUri(generation, asset.uri, asset.name || 'attachment', asset.size);
-  }, [uploadLocalUri]);
+    await addAttachment(generation, {
+      fileUri: asset.uri,
+      filename: asset.name || 'attachment',
+      fileSize: asset.size,
+    });
+  }, [addAttachment]);
 
   const primary = stack[0]!.kind;
   const handleSelectDestination = (destination: DrawerDestination) => {
@@ -257,6 +301,18 @@ function AuthenticatedWorkspace({
   const openGoalDetails = (goalId: string) => push({ kind: 'work', goalId });
   const overlay = drawer.visible || Boolean(selectedSidechat);
 
+  const readOnly =
+    !!snapshot?.extensions?.externalCodex ||
+    (target.kind === 'conversation' &&
+      !!sidechats?.sessions.find((item) => item.conversationId === target.conversationId)
+        ?.external);
+  const referenceImage = useCallback(
+    (image: ChatImageSource) => {
+      if (stack.at(-1)?.kind === 'artifact') dispatch({ type: 'back' });
+      void addAttachment(pickerGeneration.current, image);
+    },
+    [addAttachment, stack],
+  );
   function renderPage(route: WorkspaceRoute) {
     return __DEV__ && route.kind === 'workbench' ? (
       <UiWorkbenchScreen
@@ -313,6 +369,7 @@ function AuthenticatedWorkspace({
       />
     ) : (
       <LiveChatScreen
+        readOnly={readOnly}
         key={composerKey}
         covered={overlay || stack.length > 1}
         onOpenDrawer={drawer.open}
@@ -346,7 +403,20 @@ function AuthenticatedWorkspace({
               : undefined
           }
         >
-          {renderPage(route)}
+          <ImageReferenceContext.Provider
+            value={
+              !readOnly &&
+              !uploadingAttachment &&
+              snapshot &&
+              index === stack.length - 1 &&
+              (route.kind === 'main-chat' ||
+                (route.kind === 'artifact' && route.conversationId === snapshot.conversationId))
+                ? referenceImage
+                : undefined
+            }
+          >
+            {renderPage(route)}
+          </ImageReferenceContext.Provider>
         </NavigationPage>
       ))}
 

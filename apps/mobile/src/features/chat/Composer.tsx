@@ -1,5 +1,6 @@
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +18,8 @@ export interface PendingAttachmentChip {
   readonly attachmentId: string;
   readonly name: string;
   readonly kind: 'image' | 'file';
+  readonly sourceKey?: string | undefined;
+  readonly previewUri?: string | undefined;
 }
 
 export interface ActiveQuoteDraft {
@@ -185,11 +188,19 @@ export function Composer({
                 },
               ]}
             >
-              <MobileIcon
-                name={att.kind === 'image' ? 'photo' : 'file'}
-                size={13}
-                color={theme.colors.inkSecondary}
-              />
+              {att.previewUri ? (
+                <Image
+                  source={{ uri: att.previewUri }}
+                  style={styles.thumbnail}
+                  resizeMode="cover"
+                />
+              ) : (
+                <MobileIcon
+                  name={att.kind === 'image' ? 'photo' : 'file'}
+                  size={13}
+                  color={theme.colors.inkSecondary}
+                />
+              )}
               <Text
                 numberOfLines={1}
                 style={[styles.chipText, theme.typography.meta, { color: theme.colors.ink }]}
@@ -363,6 +374,7 @@ export function Composer({
 }
 
 const styles = StyleSheet.create({
+  thumbnail: { width: 28, height: 28, borderRadius: 6 },
   outer: {},
   flex: { flex: 1 },
   quoteBar: {
