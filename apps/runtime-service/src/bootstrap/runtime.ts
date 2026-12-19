@@ -20,6 +20,7 @@ import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-h
 import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
+import { usesHostHistory } from '../session-reference-sources.js';
 import {
   createArtifactToolService,
   createOutputToolService,
@@ -1235,11 +1236,7 @@ export async function assembleRuntime(
     },
   );
   const conversations = bundle.chat;
-  const hostFiles = new Set(
-    profiles
-      .filter(({ kind }) => kind === 'claude-code' || kind === 'antigravity' || kind === 'gemini')
-      .map(({ profileId }) => profileId),
-  );
+  const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
   return {
     previewRuntimeFile,
     chatInlineImages,
