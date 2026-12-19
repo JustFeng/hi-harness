@@ -1235,6 +1235,11 @@ export async function assembleRuntime(
     },
   );
   const conversations = bundle.chat;
+  const hostFiles = new Set(
+    profiles
+      .filter(({ kind }) => kind === 'claude-code' || kind === 'antigravity' || kind === 'gemini')
+      .map(({ profileId }) => profileId),
+  );
   return {
     previewRuntimeFile,
     chatInlineImages,
@@ -1251,7 +1256,12 @@ export async function assembleRuntime(
     outputReviewModels,
     runtimes,
     conversations,
-    referenceProviders: bundle.referenceProviders,
+    referenceProviders(context: RequestContext, allowHostHistory: boolean) {
+      const sources = bundle.referenceProviders(context);
+      return allowHostHistory
+        ? sources
+        : sources.filter((source) => !source.profileId || !hostFiles.has(source.profileId));
+    },
     queue: {
       ...bundle.conversations,
       async resume(context: RequestContext) {
