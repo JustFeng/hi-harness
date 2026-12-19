@@ -5,8 +5,7 @@ import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-
 import { createHarness, harnessModelProtocols, type Harness } from '@hi-harness/harness-adapter';
 import {
   createRuntimeHost as createHost,
-  acpReferences,
-  dshReferences,
+  nativeReferences,
   type RuntimeProfileConfiguration as HostProfile,
 } from '@hi-harness/runtime';
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
@@ -14,7 +13,7 @@ import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/code
 import { acpEntryIdentity } from './install/harness-tools.js';
 import { geminiLaunch, readSavedGeminiApiKey } from './install/gemini-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
-import { withPrivateTempDirectory } from '@hi-harness/fs';
+import { isLocalDirectoryEmptyOrMissing, withPrivateTempDirectory } from '@hi-harness/fs';
 import { createCodexInferenceConnection } from './codex-inference.js';
 import { completeHarnessInference, createNativeInference } from './native-inference.js';
 import type {
@@ -83,13 +82,140 @@ function configureRuntimeProfile(
     configured.kind === 'opencode' && configured.options.transport === 'acp'
       ? configured.options
       : undefined;
-  const openCodeSource = {
-    id: 'opencode:' + profile.profileId,
-    profileId: profile.profileId,
-    label: 'OpenCode',
-    iconUrl: '/source-opencode.png',
-    searchable: true,
-  };
+  function piSessionDir(context: import('@hi-harness/contracts').RequestContext) {
+    if (configured.kind !== 'pi' || !configured.historyDirectory)
+      throw new Error('pi_history_directory_required');
+    const key = JSON.stringify([
+      dataScopeKey(context.scope),
+      context.principalId,
+      profile.profileId,
+    ]);
+    return join(
+      configured.historyDirectory,
+      createHash('sha256').update(key).digest('hex'),
+      'sessions',
+    );
+  }
+
+  type ReferenceSource = NonNullable<HostProfile['referenceSource']>;
+  function references(
+    label: string,
+    iconUrl: string,
+    open: ReferenceSource['open'],
+  ): ReferenceSource {
+    const source = {
+      id: configured.kind + ':' + profile.profileId,
+      profileId: profile.profileId,
+      label,
+      iconUrl,
+      searchable: true,
+      crossProfile: true,
+    };
+    return {
+      ...source,
+      open,
+      provider: (resource, readTranscript) =>
+        nativeReferences(source, resource, {
+          ...(openCodeAcp && { readTranscript }),
+          ...(configured.kind === 'pi' && { pageSize: 10 }),
+        }),
+    };
+  }
+  const missingReader = () =>
+    new ApplicationError('harness_cli_missing', 'Reference CLI is unavailable');
+  function referenceSource(): ReferenceSource | undefined {
+    if (configured.kind === 'codex')
+      return {
+        searchable: true,
+        id: 'codex:' + profile.profileId,
+        label: 'Codex',
+        iconUrl: '/source-codex.png',
+        open: async () => {
+          const native = referenceCodexOptions(configured);
+          const selected = await entry(
+            'codex',
+            native,
+            () =>
+              new ApplicationError('harness_cli_missing', 'No usable Codex installation was found'),
+          );
+          let reader: Harness | undefined;
+          try {
+            reader = createHarness('codex', {
+              ...native,
+              ...selected,
+              preserveNativeSession: true,
+              excludeHistory: isHhHistory,
+            });
+            if ((await reader.describe()).availability === 'ready') return reader;
+          } catch {
+            // Driver startup errors can contain private command lines and paths.
+          }
+          await reader?.dispose();
+          throw new ApplicationError(
+            'harness_startup_failed',
+            'Codex reference reader could not start',
+          );
+        },
+      };
+    if (configured.kind === 'pi' && nativeHistory && configured.historyDirectory)
+      return references('Pi', '/source-pi.svg', async (context) => {
+        const sessionDir = piSessionDir(context);
+        if (await isLocalDirectoryEmptyOrMissing(sessionDir))
+          throw new ApplicationError('not_found', 'No native Pi history');
+        return createHarness('pi', {
+          ...configured.options,
+          sessionDir,
+          ...(await entry('pi', configured.options, missingReader)),
+        });
+      });
+    if (openCodeAcp && nativeHistory)
+      return references('OpenCode', '/source-opencode.png', async () =>
+        createHarness('opencode', {
+          ...openCodeAcp,
+          ...(await entry('opencode', openCodeAcp, missingReader)),
+        }),
+      );
+    if (configured.kind === 'dsh' && nativeHistory)
+      return references('DeepSeek Harness', '/source-deepseek.svg', async () => {
+        const { entryIdentity: _identity, ...resolved } = await entry(
+          'dsh',
+          configured.options,
+          missingReader,
+        );
+        return createHarness('dsh', { ...configured.options, ...resolved });
+      });
+    if (configured.kind === 'claude-code')
+      return references('Claude Code', '/source-claude.svg', () =>
+        createHarness('claude-code', { ...configured.options, historyOnly: true }),
+      );
+    if (configured.kind === 'antigravity')
+      return references('Antigravity', '/source-antigravity.svg', () =>
+        createHarness('antigravity', { ...configured.options, historyOnly: true }),
+      );
+    if (configured.kind === 'gemini')
+      return references('Gemini CLI', '/source-gemini.svg', async () => {
+        const managedHome =
+          geminiRoot && (await readSavedGeminiApiKey(geminiRoot, 'gemini'))
+            ? join(geminiRoot, 'harnesses', 'gemini-home')
+            : undefined;
+        return createHarness('gemini', {
+          ...configured.options,
+          historyOnly: true,
+          ...(managedHome && { env: { GEMINI_CLI_HOME: managedHome } }),
+        });
+      });
+    if (configured.kind === 'opencode' && !openCodeAcp)
+      return references('OpenCode', '/source-opencode.png', async () => {
+        await profile.waitUntilReady?.();
+        return createHarness('opencode', configured.options);
+      });
+    if (configured.kind === 'openclaw')
+      return references('OpenClaw', '/source-openclaw.svg', async () => {
+        await profile.waitUntilReady?.();
+        return createHarness('openclaw', configured.options);
+      });
+    return base.referenceSource;
+  }
   const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
     kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
@@ -137,6 +263,7 @@ function configureRuntimeProfile(
       commandArgs,
     };
   }
+  const source = referenceSource();
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
@@ -175,79 +302,7 @@ function configureRuntimeProfile(
       : configured.kind === 'pi'
         ? { nativeSessionScope: 'conversation-model' as const }
         : {}),
-    ...(configured.kind === 'codex'
-      ? {
-          referenceSource: {
-            searchable: true,
-            id: 'codex:' + profile.profileId,
-            label: 'Codex',
-            iconUrl: '/source-codex.png',
-            open: async () => {
-              const native = referenceCodexOptions(configured);
-              const selected = await entry(
-                'codex',
-                native,
-                () =>
-                  new ApplicationError(
-                    'harness_cli_missing',
-                    'No usable Codex installation was found',
-                  ),
-              );
-              let reader: Harness | undefined;
-              try {
-                reader = createHarness('codex', {
-                  ...native,
-                  ...selected,
-                  preserveNativeSession: true,
-                  excludeHistory: isHhHistory,
-                });
-                if ((await reader.describe()).availability === 'ready') return reader;
-              } catch {
-                // Driver startup errors can contain private command lines and paths.
-              }
-              await reader?.dispose();
-              throw new ApplicationError(
-                'harness_startup_failed',
-                'Codex reference reader could not start',
-              );
-            },
-          },
-        }
-      : openCodeAcp && nativeHistory
-        ? {
-            referenceSource: {
-              ...openCodeSource,
-              open: async () =>
-                createHarness('opencode', {
-                  ...openCodeAcp,
-                  ...(await entry('opencode', openCodeAcp)),
-                }),
-              provider: (resource, readTranscript) =>
-                acpReferences(openCodeSource, resource, { readTranscript }),
-            },
-          }
-        : configured.kind === 'dsh' && nativeHistory
-          ? {
-              referenceSource: {
-                searchable: true,
-                id: 'dsh:' + profile.profileId,
-                profileId: profile.profileId,
-                label: 'DeepSeek Harness',
-                iconUrl: '/source-deepseek.svg',
-                open: async () => {
-                  const { entryIdentity: _identity, ...resolved } = await entry(
-                    'dsh',
-                    configured.options,
-                  );
-                  return createHarness('dsh', {
-                    ...configured.options,
-                    ...resolved,
-                  });
-                },
-                provider: (resource) => dshReferences(profile.profileId, resource),
-              },
-            }
-          : {}),
+    ...(source && { referenceSource: source }),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
@@ -393,26 +448,9 @@ function configureRuntimeProfile(
       }
       if (nativeSession && connectionProfile.driver.kind === 'pi') {
         const driver = connectionProfile.driver;
-        if (!driver.historyDirectory) throw new Error('pi_history_directory_required');
-        // Stable actual account/Agent/principal/Profile scope; unrelated model routes share native history.
-        const scopeKey = JSON.stringify([
-          dataScopeKey(trusted.scope),
-          trusted.principalId,
-          profile.profileId,
-        ]);
         connectionProfile = {
           ...connectionProfile,
-          driver: {
-            ...driver,
-            options: {
-              ...driver.options,
-              sessionDir: join(
-                driver.historyDirectory,
-                createHash('sha256').update(scopeKey).digest('hex'),
-                'sessions',
-              ),
-            },
-          },
+          driver: { ...driver, options: { ...driver.options, sessionDir: piSessionDir(trusted) } },
         };
       }
       const config = connectionProfile.driver;
