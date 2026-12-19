@@ -274,19 +274,29 @@ test('local references list, search and freeze only visible text without startin
   }
 });
 
-test('host session files are inaccessible without local owner access', async (t) => {
+test('without local owner access, host files are hidden while scoped history stays available', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-references-private-'));
+  const local = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
+    kind,
+    profileId: 'local-' + kind,
+    cwd: root,
+  }));
   const { client } = await startService(
     t,
     root,
-    [{ kind: 'claude-code', profileId: 'cc', cwd: root }],
+    [...local, { kind: 'pi', profileId: 'scoped', cwd: root }],
     false,
   );
-  assert.deepEqual(await client.referenceSources(), []);
-  await assert.rejects(client.referenceSessions({ sourceId: 'claude-code:cc' }), { status: 404 });
-  await assert.rejects(client.prepareReference({ sourceId: 'claude-code:cc', id: 'guess' }), {
-    status: 404,
-  });
+  assert.deepEqual(
+    (await client.referenceSources()).map((source) => source.id),
+    ['pi:scoped'],
+  );
+  assert.deepEqual(await client.referenceSessions({ sourceId: 'pi:scoped' }), { items: [] });
+  for (const { kind, profileId } of local) {
+    const sourceId = kind + ':' + profileId;
+    await assert.rejects(client.referenceSessions({ sourceId }), { status: 404 });
+    await assert.rejects(client.prepareReference({ sourceId, id: 'guess' }), { status: 404 });
+  }
 });
 
 test('Runtime Service supports creating and continuing multi-turn sidechats on Antigravity, Claude Code, and OpenCode 1.x while keeping native history gated', async (t) => {
