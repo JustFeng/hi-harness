@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,7 +14,7 @@ import { readChatInlineImage, splitChatInlineImages } from '@hi-harness/client-s
 import { useLocale } from '../../i18n/locale';
 import { useConnection, type ActiveSessionContext } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
-import { AppBar, IconButton, Screen } from '../../ui';
+import { AppBar, IconButton, MobileIcon, Screen } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
 import { cacheImage, cachedImage } from './image-preview-cache';
 import type { ChatImageScope } from './image-viewport';
@@ -22,35 +22,63 @@ import type { ChatImageScope } from './image-viewport';
 export function ChatMarkdown({
   content,
   source,
+  onLongPress,
+  onFile,
 }: {
   content: string;
+  onLongPress?: (() => void) | undefined;
+  onFile?: ((path: string) => boolean) | undefined;
   source?: (ChatImageScope & { messageId: string }) | undefined;
 }) {
   const { t } = useLocale();
+  const { theme } = useTheme();
+  const { conversationId, messageId, viewport } = source ?? {};
+  const renderImages = useCallback(
+    (text: string, renderText: (text: string) => ReactNode) => {
+      const parts = splitChatInlineImages(
+        text,
+        conversationId && messageId ? { conversationId, messageId } : undefined,
+      );
+      return parts.map((part, index) => {
+        // Adjacent native views already start on a new line.
+        if (part.kind === 'text') {
+          const value = part.text.replace(/^\n|\n$/g, '');
+          return value ? <Fragment key={index}>{renderText(value)}</Fragment> : null;
+        }
+        const label = part.alt || t('chat.image');
+        return viewport && part.path ? (
+          <InlineImage
+            key={`${index}:${part.path}`}
+            path={part.path}
+            label={label}
+            viewport={viewport}
+          />
+        ) : (
+          <View
+            key={index}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={label}
+            style={styles.imageLabel}
+          >
+            <MobileIcon name="photo" size={16} color={theme.colors.inkMuted} />
+            <Text
+              style={[theme.typography.subtext, { color: theme.colors.inkMuted, flexShrink: 1 }]}
+            >
+              {label}
+            </Text>
+          </View>
+        );
+      });
+    },
+    [conversationId, messageId, viewport, t, theme],
+  );
   return (
     <MarkdownView
       content={content}
-      renderImages={(text, renderText) => {
-        const parts = splitChatInlineImages(text, source);
-        return parts.map((part, index) => {
-          // Adjacent native views already start on a new line.
-          if (part.kind === 'text') {
-            const value = part.text.replace(/^\n|\n$/g, '');
-            return value ? <Fragment key={index}>{renderText(value)}</Fragment> : null;
-          }
-          const label = part.alt || t('chat.image');
-          return source && part.path ? (
-            <InlineImage
-              key={`${index}:${part.path}`}
-              path={part.path}
-              label={label}
-              viewport={source.viewport}
-            />
-          ) : (
-            <Fragment key={index}>{renderText(label)}</Fragment>
-          );
-        });
-      }}
+      renderImages={renderImages}
+      onLongPress={onLongPress}
+      onFile={onFile}
     />
   );
 }
@@ -163,6 +191,7 @@ function ImagePreview({
       >
         <Image
           source={{ uri }}
+          accessibilityLabel={label}
           style={styles.fill}
           resizeMode="contain"
           onLoad={() => cacheImage(transport, path, uri)}
@@ -207,8 +236,9 @@ function ImagePreview({
 }
 
 const styles = StyleSheet.create({
+  imageLabel: { flexDirection: 'row', gap: 5, alignItems: 'center', marginVertical: 4 },
   frame: {
-    minWidth: 144,
+    width: '100%',
     height: 208,
     justifyContent: 'center',
     borderRadius: 12,
