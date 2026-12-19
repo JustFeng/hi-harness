@@ -16,6 +16,10 @@ export type ProgressCoverInput =
   | { path: string; alt?: string };
 
 export interface GoalToolServiceOptions extends GoalMutationHooks {
+  onMobileNotice?(
+    context: RequestContext,
+    notice: import('@hi-harness/contracts').MobileNotice,
+  ): Promise<void>;
   enabled?(): boolean;
   /**
    * 解析可信调用来源对应的 Task 归属：Goal 会话归该 Goal，其他会话归该会话。

@@ -17,6 +17,7 @@ test('settings and the account shortcut return to their actual source', () => {
     assert.deepEqual(back(push(original, account)), original);
     const inSettings = push(original, settings);
     assert.deepEqual(back(inSettings), original);
+    assert.deepEqual(back(push(inSettings, { kind: 'settings', subview: 'push' })), inSettings);
     const manage = push(inSettings, account);
     assert.deepEqual(back(manage), inSettings);
     assert.deepEqual(back(push(manage, { kind: 'add-connection' })), manage);

@@ -72,6 +72,26 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
+### Set up iPhone notifications
+
+The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.
+
+1. Enable Push Notifications for `com.hiharness.mobile` and rebuild the app. TestFlight and Ad Hoc use production APNs. Development builds need an isolated Sandbox origin and matching entitlements.
+2. The packaged Mac forwards the service URL and automatic delivery setting to Runtime. For standalone Runtime, set `HH_PUSH_SERVICE_URL` to the HTTPS sender origin and `HH_PUSH_AUTO_DELIVERY=1` for automatic delivery. Without a sender origin, Runtime can store registrations but cannot send.
+3. Pair over encrypted Direct or Hub and allow notifications in iOS. Runtime signs requests with the paired host key. The sender checks the request format, signature, timestamp and rate limits without enrolling phones. Keep APNs tokens separate from login credentials.
+
+### Configure mobile reminders on Mac
+
+The pairing code is unchanged. The phone reports the current APNs address via `POST /v1/devices/push`. The v2 registration carries `provider`, `appId`, `installationId`, `token` and the allowed `kinds`. Runtime restores encrypted registrations on restart. The phone syncs on sign-in, foregrounding, token rotation and preference changes. It retries transient failures a limited number of times and does not poll after success.
+
+On iPhone, **Settings → Notifications** defaults to on for paired devices and all three categories. iOS controls system permission and presentation. In **Settings → Multi-device → Mobile reminders** on Mac, choose destinations and enable proactive reminders, new progress and new to-dos independently. All three default to delayed reminders. An iPhone is selected as soon as it pairs. Delivery requires a push address, whose status is shown separately. Turning a category off or deselecting a phone persists across token changes and restarts. It records the notification first and checks host settings, authorization and read status before submitting. Normal reminders wait 15 seconds by default, configurable to 5, 15, 30 or 60 seconds. Immediate reminders skip the delay. Regular chat stays silent. Each installation gets at most one attempt.
+
+For automatic alerts, the sender maps `speak`, `progress`, `todo` and the reserved `custom` kind to `PUSH_SPEAK_BODY`, `PUSH_PROGRESS_BODY`, `PUSH_TODO_BODY` and `PUSH_CUSTOM_BODY`. iOS resolves `aps.alert.loc-key` from the main bundle’s English or Simplified Chinese `Localizable.strings`. Install build 1.0.0 (6) or later before updating the sender. Alerts contain no fallback body, substitution arguments or private content. The test button still uses a fixed test message.
+
+Mac displays the latest phone preferences and includes them with automatic reminders. The sender returns HTTP 202 for muted categories and skips GoRush. Click **Receiving devices** 20 times to reveal the test button, with a countdown after click 10. Testing leaves the host settings unchanged. Limits are one attempt per address every 30 seconds and 30 attempts per host per minute. Search for a trace ID prefix on the protected admin page.
+
+When notifications are disabled on iPhone, the phone removes the push address for that login through the paired connection. Pairing remains active. Enabling notifications registers the current address again. Sign-out and device revocation also stop future sends. Changes take effect after synchronization with the Mac. In-flight alerts can still appear. An expired session requires authentication before reading content.
+
 ## Verify a change
 
 Run `pnpm check` and the tests that cover your change. `pnpm check:full` builds the workspace and runs its broader checks. Native coverage depends on the host platform.
