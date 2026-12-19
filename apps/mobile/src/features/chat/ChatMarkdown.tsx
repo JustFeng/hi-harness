@@ -1,20 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { readChatInlineImage, splitChatInlineImages } from '@hi-harness/client-sdk';
 import { useLocale } from '../../i18n/locale';
 import { useConnection, type ActiveSessionContext } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
-import { AppBar, IconButton, MobileIcon, Screen } from '../../ui';
+import { ChatImage } from './ChatImage';
+import { MobileIcon } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
 import { cacheImage, cachedImage } from './image-preview-cache';
 import type { ChatImageScope } from './image-viewport';
@@ -130,7 +121,6 @@ function ImagePreview({
   const { theme } = useTheme();
   const { t } = useLocale();
   const [uri, setUri] = useState<string | null>();
-  const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -180,58 +170,17 @@ function ImagePreview({
   }
   if (!uri) return <ActivityIndicator color={theme.colors.calloutBar} />;
 
-  const close = () => setOpen(false);
   return (
-    <>
-      <Pressable
-        style={styles.fill}
-        accessibilityRole="imagebutton"
+    <ChatImage image={{ uri, label, sourceKey: path }} style={styles.fill}>
+      <Image
+        source={{ uri }}
         accessibilityLabel={label}
-        onPress={() => setOpen(true)}
-      >
-        <Image
-          source={{ uri }}
-          accessibilityLabel={label}
-          style={styles.fill}
-          resizeMode="contain"
-          onLoad={() => cacheImage(transport, path, uri)}
-          onError={() => setUri(null)}
-        />
-      </Pressable>
-      {open ? (
-        <Modal animationType="fade" onRequestClose={close}>
-          <SafeAreaProvider>
-            <Screen
-              header={
-                <AppBar
-                  title={label}
-                  right={
-                    <IconButton
-                      icon="close"
-                      accessibilityLabel={t('common.close')}
-                      onPress={close}
-                    />
-                  }
-                />
-              }
-            >
-              <ScrollView
-                contentContainerStyle={styles.fill}
-                maximumZoomScale={5}
-                minimumZoomScale={1}
-              >
-                <Image
-                  source={{ uri }}
-                  style={styles.fill}
-                  resizeMode="contain"
-                  accessibilityLabel={label}
-                />
-              </ScrollView>
-            </Screen>
-          </SafeAreaProvider>
-        </Modal>
-      ) : null}
-    </>
+        style={styles.fill}
+        resizeMode="contain"
+        onLoad={() => cacheImage(transport, path, uri)}
+        onError={() => setUri(null)}
+      />
+    </ChatImage>
   );
 }
 

@@ -46,6 +46,7 @@ import {
 export type { PendingAttachmentChip } from './Composer';
 
 export function LiveChatScreen({
+  readOnly,
   covered,
   onOpenDrawer,
   openGesture,
@@ -59,6 +60,7 @@ export function LiveChatScreen({
   uploadingAttachment = false,
   uploadError = null,
 }: {
+  readOnly: boolean;
   covered: boolean;
   onOpenDrawer(): void;
   openGesture: PanGesture;
@@ -176,7 +178,6 @@ export function LiveChatScreen({
       : undefined;
   const project = currentThread && projectFor(currentThread, projectsFor(sidechats));
   const sideChat = snapshot?.purpose === 'history' || !!currentThread;
-  const readOnly = !!currentThread?.external || !!snapshot?.extensions?.externalCodex;
   const sourceName = currentThread
     ? sidechatSource(currentThread, sidechats)
     : snapshot?.kind && harnessName(snapshot.kind);
