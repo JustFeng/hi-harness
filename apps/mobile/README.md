@@ -38,7 +38,11 @@ The chat title and current saved sign-in show the Runtime sync connection. Green
 
 If iOS reports an untrusted issuer for your own automatic Direct certificate, follow the [iPhone root verification and installation steps](../../docs/developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone). Never trust a mismatched fingerprint.
 
-Under Settings → General → Account, sign out to end the current login and keep its entry. On either the sign-in screen or the account screen, swipe left on one method and tap Delete, then confirm to remove only that local entry and credential. Other methods and remote data remain intact. The last credential's removal clears that account's local drafts and cache.
+On iOS, swipe right from the left edge of the chat to open the drawer. Back from Settings returns to the previous screen. Scroll wide tables and code horizontally within each block. A file link opens a matching conversation artifact or offers to copy the path on the host.
+
+Filter side chats by project. Expand folders to see their subfolders and chats across Harnesses. Each chat shows its Harness and status. Use the folder menu to add a subfolder, rename, move or delete the folder. Deleting a folder moves its contents up one level. Restoring an archived chat keeps its folder. Tap + to choose a project, Harness and model. The first send creates the thread. Repository filters only affect the list. To use another Harness, start a new side chat from the title menu.
+
+Tap the account in the drawer footer or go to Settings → Accounts & connections to choose a saved sign-in. The checkmark identifies the active method. Go to Settings → General to switch assistants. Sign out to end the current login and keep its entry. On either the sign-in screen or the account screen, swipe left on one method and tap Delete, then confirm to remove only that local entry and credential. Other methods and remote data remain intact. The last credential's removal clears that account's local drafts and cache.
 
 直连和 Hub 均可扫码免密登录。竖屏取景时上滑放大，下滑缩小，双击重置。iOS 优先使用可用的后置标准主摄。也可以从相册识别二维码或粘贴配对链接。手动直连适用于支持 HTTPS 地址、账号和密码登录的 Runtime。连接失败或授权过期后可以直接重扫。返回或取消会停止重试并回到登录首页，保留已保存的登录。
 
@@ -48,4 +52,8 @@ Under Settings → General → Account, sign out to end the current login and ke
 
 如果 iOS 提示不信任证书签发者，且自己的 Runtime 使用自动自签，请按[开发指南](../../docs/zh/developers/source-dev.md)中的「iPhone 首次信任 Direct 自签证书」核对指纹并安装。指纹不一致时请停止。
 
-在「设置 → 通用 → 账号」中退出当前登录，会保留该条记录。要移除某一种方式，可在登录首页或账号页左滑对应行，点「删除」并确认。只删除该方式的本机记录和凭据，保留其他登录和远端数据。清除该账号最后一份凭据时，同时清除其本机草稿和缓存。
+在 iOS 聊天页从左缘右滑打开侧边栏。从设置返回会回到原页面。宽表和代码可在块内横滑。文件链接可预览匹配的会话产物，其他主机文件可复制路径。
+
+旁聊可按项目筛选。展开文件夹可查看子文件夹和不同 Harness 的旁聊，每行显示执行器和状态。点文件夹的「…」可新建子文件夹、重命名、移动或删除文件夹。删除文件夹会将其中的内容移到上一级，恢复归档旁聊会保留文件夹归属。点「＋」选择项目、Harness 和模型，首次发送时创建会话。仓库筛选仅影响列表。要改用其他 Harness，请从标题菜单新建旁聊。
+
+点侧边栏底部的账号，或从「设置 → 账号与连接」选择已保存的登录方式。对勾表示当前方式。切换助手请前往「设置 → 通用」。退出当前登录会保留该条记录。要移除某一种方式，可在登录首页或账号页左滑对应行，点「删除」并确认。只删除该方式的本机记录和凭据，保留其他登录和远端数据。清除该账号最后一份凭据时，同时清除其本机草稿和缓存。
