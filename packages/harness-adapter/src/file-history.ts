@@ -109,12 +109,20 @@ async function transcript(config: FileHistory, entry: Entry, preview: boolean) {
       }
       const text = buffer.toString('utf8');
       const lines = json ? [text] : text.split('\n');
-      if (bytesRead < stat.size) lines.pop();
-      const records = lines
-        .filter((line) => line.trim())
-        .map((line) => JSON.parse(line))
-        .filter((row) => row && typeof row === 'object' && !Array.isArray(row));
-      const result = config.parse(entry, records);
+      const tail = json ? undefined : lines.pop();
+      const records = lines.filter((line) => line.trim()).map((line) => JSON.parse(line));
+      // A writer can still be appending the last JSONL record. Completed lines must parse.
+      if (bytesRead === stat.size && tail?.trim()) {
+        try {
+          records.push(JSON.parse(tail));
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+      }
+      const result = config.parse(
+        entry,
+        records.filter((row) => row && typeof row === 'object' && !Array.isArray(row)),
+      );
       if (!result?.id || result.id.length > 1000 || /[/\\\0]/.test(result.id)) return;
       result.messages = visibleReferenceMessages(result.messages);
       const title =
