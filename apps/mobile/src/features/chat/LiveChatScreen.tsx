@@ -517,7 +517,8 @@ export function LiveChatScreen({
         </Text>
       ) : (
         <Composer
-          dictationScope={chatVisible && !submittingComposer ? conversationId : undefined}
+          dictationScope={conversationId}
+          dictationPaused={!chatVisible}
           assistantName={assistantDisplayName}
           value={draft}
           onChangeText={setDraft}

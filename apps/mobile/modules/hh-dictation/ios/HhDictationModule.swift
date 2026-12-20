@@ -21,7 +21,10 @@ public final class HhDictationModule: Module {
     AsyncFunction("prepare") { [weak self] (id: String, locale: String) in
       guard let self else { return }
       self.active?.cancel()
-      let session = DictationSession(id: id) { [weak self] kind, text, reason in
+      let session = DictationSession(id: id, onLevel: { [weak self] level in
+        guard let self, self.active?.id == id else { return }
+        self.sendEvent("onDictation", ["id": id, "kind": "level", "level": level])
+      }) { [weak self] kind, text, reason in
         guard let self, self.active?.id == id else { return }
         let online = self.active?.requiresLocal == false
         if kind == "error" || kind == "final" { self.active = nil }
