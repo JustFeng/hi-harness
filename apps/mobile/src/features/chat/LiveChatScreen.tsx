@@ -28,6 +28,7 @@ import {
 } from '../../ui';
 import { SwitchLoginButton } from '../connection/SwitchLoginButton';
 import { RemoteStatusDot } from '../connection/RemoteStatusDot';
+import { ImageVisibilityContext } from './ChatImage';
 import { Composer, type PendingAttachmentChip } from './Composer';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
@@ -117,6 +118,7 @@ export function LiveChatScreen({
   } | null>(null);
   const [references, setReferences] = useState<MessageReference[]>([]);
 
+  const [imageOpen, setImageOpen] = useState(false);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [refSheetOpen, setRefSheetOpen] = useState(false);
   const [optionsSheetOpen, setOptionsSheetOpen] = useState(false);
@@ -235,6 +237,7 @@ export function LiveChatScreen({
   );
   const chatVisible =
     !covered &&
+    !imageOpen &&
     !actionMessage &&
     !addSheetOpen &&
     !refSheetOpen &&
@@ -420,74 +423,76 @@ export function LiveChatScreen({
 
   return (
     <Screen edges={['top', 'bottom']} keyboardAvoiding header={header}>
-      <GestureDetector gesture={openGesture}>
-        <View style={styles.flex}>
-          <MessageList
-            key={conversationId}
-            conversationId={conversationId}
-            activeRunId={isRunning ? snapshot?.runId : undefined}
-            onRead={
-              chatVisible &&
-              !readOnly &&
-              client &&
-              conversationId &&
-              !isOfflineBrowsing &&
-              isNetworkOnline
-                ? markRead
-                : undefined
-            }
-            listRef={messageListRef}
-            messages={visibleMessages}
-            sidechats={target.kind === 'main' ? sidechats : undefined}
-            onOpenSidechat={openConversation}
-            artifacts={snapshot?.artifacts}
-            optimisticSends={optimisticSends}
-            failedSends={failedSends}
-            assistantName={assistantDisplayName}
-            loading={loading}
-            error={chatError}
-            onRetryLoad={() => void refreshCurrentChat()}
-            hasEarlier={Boolean(snapshot?.hasEarlier)}
-            loadingEarlier={loadingEarlier}
-            onLoadEarlier={() => void loadEarlierMessages()}
-            isRunning={isRunning && !readOnly}
-            runStatus={snapshot?.status === 'awaiting_approval' ? 'awaiting_approval' : 'running'}
-            streamingText={streamingText}
-            pendingApprovals={pendingApprovals}
-            submittingApproval={submittingApproval}
-            onApprovalDecision={(approvalId, decision) => {
-              setSubmittingApproval(true);
-              void respondApproval(approvalId, decision)
-                .then(() =>
-                  showToast(
-                    decision === 'deny'
-                      ? t('chat.approval.deniedNotice')
-                      : t('chat.approval.approvedNotice'),
-                  ),
-                )
-                .catch(() => showToast(t('connect.failedGeneric')))
-                .finally(() => setSubmittingApproval(false));
-            }}
-            userInputRequests={snapshot?.userInputRequests ?? []}
-            submittingInput={submittingInput}
-            onSubmitUserInput={(runId, requestId, answers) => {
-              setSubmittingInput(true);
-              void respondUserInput(runId, requestId, answers)
-                .catch(() => showToast(t('connect.failedGeneric')))
-                .finally(() => setSubmittingInput(false));
-            }}
-            onLongPressMessage={readOnly ? undefined : setActionMessage}
-            onCopyMessage={(msg) => {
-              void Clipboard.setStringAsync(msg.text);
-              showToast(t('chat.copied'));
-            }}
-            onOpenArtifact={showArtifact}
-            onViewSteps={openRunSteps}
-            onRetryFailedSend={(id) => void retryFailedSend(id)}
-            onDismissFailedSend={dismissFailedSend}
-          />
-        </View>
-      </GestureDetector>
+      <ImageVisibilityContext.Provider value={setImageOpen}>
+        <GestureDetector gesture={openGesture}>
+          <View style={styles.flex}>
+            <MessageList
+              key={conversationId}
+              conversationId={conversationId}
+              activeRunId={isRunning ? snapshot?.runId : undefined}
+              onRead={
+                chatVisible &&
+                !readOnly &&
+                client &&
+                conversationId &&
+                !isOfflineBrowsing &&
+                isNetworkOnline
+                  ? markRead
+                  : undefined
+              }
+              listRef={messageListRef}
+              messages={visibleMessages}
+              sidechats={target.kind === 'main' ? sidechats : undefined}
+              onOpenSidechat={openConversation}
+              artifacts={snapshot?.artifacts}
+              optimisticSends={optimisticSends}
+              failedSends={failedSends}
+              assistantName={assistantDisplayName}
+              loading={loading}
+              error={chatError}
+              onRetryLoad={() => void refreshCurrentChat()}
+              hasEarlier={Boolean(snapshot?.hasEarlier)}
+              loadingEarlier={loadingEarlier}
+              onLoadEarlier={() => void loadEarlierMessages()}
+              isRunning={isRunning && !readOnly}
+              runStatus={snapshot?.status === 'awaiting_approval' ? 'awaiting_approval' : 'running'}
+              streamingText={streamingText}
+              pendingApprovals={pendingApprovals}
+              submittingApproval={submittingApproval}
+              onApprovalDecision={(approvalId, decision) => {
+                setSubmittingApproval(true);
+                void respondApproval(approvalId, decision)
+                  .then(() =>
+                    showToast(
+                      decision === 'deny'
+                        ? t('chat.approval.deniedNotice')
+                        : t('chat.approval.approvedNotice'),
+                    ),
+                  )
+                  .catch(() => showToast(t('connect.failedGeneric')))
+                  .finally(() => setSubmittingApproval(false));
+              }}
+              userInputRequests={snapshot?.userInputRequests ?? []}
+              submittingInput={submittingInput}
+              onSubmitUserInput={(runId, requestId, answers) => {
+                setSubmittingInput(true);
+                void respondUserInput(runId, requestId, answers)
+                  .catch(() => showToast(t('connect.failedGeneric')))
+                  .finally(() => setSubmittingInput(false));
+              }}
+              onLongPressMessage={readOnly ? undefined : setActionMessage}
+              onCopyMessage={(msg) => {
+                void Clipboard.setStringAsync(msg.text);
+                showToast(t('chat.copied'));
+              }}
+              onOpenArtifact={showArtifact}
+              onViewSteps={openRunSteps}
+              onRetryFailedSend={(id) => void retryFailedSend(id)}
+              onDismissFailedSend={dismissFailedSend}
+            />
+          </View>
+        </GestureDetector>
+      </ImageVisibilityContext.Provider>
       {toast ? (
         <View
           style={[
@@ -512,6 +517,7 @@ export function LiveChatScreen({
         </Text>
       ) : (
         <Composer
+          dictationScope={chatVisible && !submittingComposer ? conversationId : undefined}
           assistantName={assistantDisplayName}
           value={draft}
           onChangeText={setDraft}

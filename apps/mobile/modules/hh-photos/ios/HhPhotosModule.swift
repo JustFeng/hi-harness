@@ -7,6 +7,17 @@ public final class HhPhotosModule: Module {
   public func definition() -> ModuleDefinition {
     Name("HhPhotos")
 
+    View(MarkupView.self) {
+      Events("onMarkupChange", "onImageError")
+      Prop("imageData") { (view, data: [String: String]) in view.load(data) }
+      Prop("tool") { (view, tool: String) in view.rectangle = tool == "rectangle" }
+      AsyncFunction("undo") { view in view.undoStroke() }
+      AsyncFunction("clear") { view in view.clearStrokes() }
+      AsyncFunction("exportImage") { (view: MarkupView, maxBytes: Int, promise: Promise) in
+        view.exportImage(maxBytes: maxBytes, promise: promise)
+      }
+    }
+
     AsyncFunction("saveImage") { (base64: String) async throws -> String in
       guard let data = Data(base64Encoded: base64),
             let source = CGImageSourceCreateWithData(data as CFData, nil),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { act, Children, createElement, useImperativeHandle } from 'react';
+import { act, Children, createElement, Fragment, useImperativeHandle } from 'react';
 import { createRoot } from 'react-dom/client';
 import { chatInlineImagePath } from '@hi-harness/client-sdk';
 import { createImageViewport } from '../dist/features/chat/image-viewport.js';
@@ -21,7 +21,15 @@ test('chat renders scoped images in order, loads visible ones and previews cache
 
   // Mount the chat, Markdown, viewport and SDK code with native host views represented in JS.
   const output = [];
-  let image, press, dismiss, longPress, menu;
+  let image, press, dismiss, longPress, menu, markup, zoomActions;
+  let acceptAttachment = true;
+  const buttons = new Map();
+  const click = (label) =>
+    act(async () => {
+      const button = buttons.get(label);
+      assert.ok(button && !button.disabled, 'expected an enabled ' + label);
+      await button.onPress();
+    });
   let saveResult = 'saved';
   const saved = [],
     alerts = [],
@@ -34,6 +42,32 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   };
   globalThis.chatHost = {
     session: { transport, epoch: 1 },
+    requireNativeView(name) {
+      assert.equal(name, 'HhPhotos');
+      return function MarkupView(props) {
+        markup = props;
+        useImperativeHandle(
+          props.ref,
+          () => ({
+            async exportImage() {
+              return { id: 'edit-1', base64: 'cG5n', thumbnail: 'aWNvbg==' };
+            },
+          }),
+          [],
+        );
+        return null;
+      };
+    },
+    AppBar({ left, right }) {
+      return createElement(Fragment, null, left, right);
+    },
+    Screen({ header, children }) {
+      return createElement(Fragment, null, header, children);
+    },
+    IconButton(props) {
+      buttons.set(props.accessibilityLabel, props);
+      return null;
+    },
     requireNativeModule(name) {
       assert.equal(name, 'HhPhotos');
       return photos;
@@ -67,7 +101,17 @@ test('chat renders scoped images in order, loads visible ones and previews cache
       );
       return null;
     },
-    Pressable({ children, onPress, onLongPress, accessibilityRole }) {
+    Pressable({
+      children,
+      onPress,
+      onLongPress,
+      accessibilityRole,
+      accessibilityLabel,
+      accessibilityActions,
+      disabled,
+    }) {
+      if (accessibilityRole === 'button') buttons.set(accessibilityLabel, { onPress, disabled });
+      if (accessibilityActions) zoomActions = accessibilityActions;
       if (accessibilityRole === 'imagebutton') {
         press = onPress;
         longPress = onLongPress;
@@ -84,7 +128,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     },
   };
   const mocks = {
-    expo: 'export const {requireNativeModule}=globalThis.chatHost',
+    expo: 'export const {requireNativeModule,requireNativeView}=globalThis.chatHost',
     'react-native': `export const {View,Text,Pressable,Image,Modal,ActionSheetIOS}=globalThis.chatHost,
       Platform={OS:'ios'},
       ScrollView=View,StyleSheet={create:v=>v},ActivityIndicator=()=>null,Linking={},Alert={alert:globalThis.chatHost.alert}`,
@@ -96,9 +140,9 @@ test('chat renders scoped images in order, loads visible ones and previews cache
     }, Paths = {}`,
     'expo-sharing': 'export {}',
     '../../session/connection-manager': 'export const useConnection=()=>globalThis.chatHost',
-    '../../ui': `export const AppBar=()=>null,IconButton=AppBar,Screen=({children})=>children,
-      HaiAvatar=AppBar,MobileIcon=AppBar,StatusLabel=AppBar,AppBottomSheet=AppBar,
-      Button=AppBar,TextField=AppBar`,
+    '../../ui': `export const {AppBar,IconButton,Screen}=globalThis.chatHost;export const NullView=()=>null,
+      HaiAvatar=NullView,MobileIcon=NullView,StatusLabel=NullView,AppBottomSheet=NullView,
+      Button=NullView,TextField=NullView`,
     './Icon': 'export const MobileIcon=()=>null',
   };
   const hooks = registerHooks({
@@ -139,7 +183,14 @@ test('chat renders scoped images in order, loads visible ones and previews cache
       root.render(
         createElement(
           ImageReferenceContext.Provider,
-          { value: readOnly ? undefined : (item) => references.push(item) },
+          {
+            value: readOnly
+              ? undefined
+              : async (item) => {
+                  if (acceptAttachment) references.push(item);
+                  return acceptAttachment;
+                },
+          },
           createElement(AssistantMessage, {
             assistantName: 'Agent',
             imageScope,
@@ -213,8 +264,9 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   assert.equal(temporary.exists, false);
   assert.equal(calls.length, 1);
   await act(async () => press());
-  assert.ok(output.includes('chat.zoomIn'));
-  assert.ok(output.includes('chat.referenceImage'));
+  assert.equal(zoomActions[0].label, 'chat.zoomImage');
+  for (const action of ['chat.saveImage', 'chat.referenceImage', 'chat.markup'])
+    assert.ok(buttons.has(action));
   assert.equal(image.accessibilityLabel, 'diagram');
   assert.equal(image.source.uri, 'data:image/png;base64,YWJj');
   await act(async () => dismiss());
@@ -233,11 +285,38 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   assert.equal(alerts[0][2][1].text, 'chat.openSettings');
   await act(async () => menu.select(1));
   assert.equal(references.at(-1).attachmentId, 'example-image');
+  await act(async () => press());
+  await click('chat.markup');
+  assert.equal(markup.imageData.base64, 'YWJj');
+  assert.equal(buttons.get('chat.markup.attach').disabled, true);
+  await act(async () => markup.onMarkupChange({ nativeEvent: { count: 1 } }));
+  const source = markup.imageData;
+  await click('chat.markup.rectangle');
+  assert.equal(markup.tool, 'rectangle');
+  assert.deepEqual(markup.imageData, source);
+  saveResult = 'saved';
+  await click('chat.markup.save');
+  assert.equal(saved.at(-1), 'cG5n');
+  assert.equal(references.length, 2);
+  acceptAttachment = false;
+  await click('chat.markup.attach');
+  assert.equal(alerts.at(-1)[0], 'chat.markup.attachFailed');
+  acceptAttachment = true;
+  await click('chat.markup.attach');
+  assert.equal(references.length, 3);
+  const marked = references.at(-1);
+  assert.equal(marked.attachmentId, undefined);
+  assert.equal(marked.sourceKey, 'markup:edit-1');
+  assert.equal(marked.uri, 'data:image/png;base64,cG5n');
+  assert.equal(marked.thumbnailUri, 'data:image/png;base64,aWNvbg==');
+  buttons.clear();
   await render('attached', [attachment], true);
   await act(async () => longPress());
   assert.deepEqual(menu.options, ['chat.saveImage', 'chat.artifactShare', 'common.cancel']);
   await act(async () => press());
   assert.equal(image.accessibilityLabel, 'photo.png');
+  assert.equal(buttons.has('chat.markup'), false);
+  assert.equal(buttons.has('chat.referenceImage'), false);
   await act(async () => dismiss());
   transport.fetchBinaryBase64 = async () => ({ status: 404, headers: {} });
   await render(`![missing](${chatInlineImagePath('chat', 'reply', 1)})`);
