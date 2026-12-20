@@ -11,6 +11,12 @@ private final class AudioFeed {
 
   private var pauseHandler: (() -> Void)?
   private var silence: TimeInterval = 0
+  private var meter = DictationMeter()
+  private let onLevel: (Float) -> Void
+
+  init(onLevel: @escaping (Float) -> Void) {
+    self.onLevel = onLevel
+  }
 
   func onPause(_ handler: @escaping () -> Void) {
     lock.lock()
@@ -21,13 +27,19 @@ private final class AudioFeed {
   func append(_ buffer: AVAudioPCMBuffer) {
     lock.lock()
     defer { lock.unlock() }
-    destination?.append(buffer)
-    guard let pauseHandler, let channel = buffer.floatChannelData?[0],
+    guard let destination else { return }
+    destination.append(buffer)
+    guard let channel = buffer.floatChannelData?[0],
           buffer.frameLength > 0 else { return }
-    // Only meter near the rollover. Prefer a brief pause to splitting a word.
+    let duration = Double(buffer.frameLength) / buffer.format.sampleRate
     var rms: Float = 0
-    vDSP_rmsqv(channel, 1, &rms, vDSP_Length(buffer.frameLength))
-    silence = rms < 0.012 ? silence + Double(buffer.frameLength) / buffer.format.sampleRate : 0
+    vDSP_rmsqv(channel, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
+    if let level = meter.append(rms: rms, duration: duration) {
+      DispatchQueue.main.async { [onLevel] in onLevel(level) }
+    }
+    // Prefer a brief pause to splitting a word near the rollover.
+    guard let pauseHandler else { return }
+    silence = rms < 0.012 ? silence + duration : 0
     if silence >= 0.16 {
       self.pauseHandler = nil
       DispatchQueue.main.async(execute: pauseHandler)
@@ -46,12 +58,12 @@ private final class AudioFeed {
 }
 
 /// Session state and all Speech callbacks are serialized on the main queue.
-/// The React Native bridge receives only text and status, never raw audio.
+/// The bridge receives text, status and a normalized level, never raw audio.
 final class DictationSession {
   let id: String
   private let emit: (String, String, String) -> Void
   private let audio = AVAudioSession.sharedInstance()
-  private let feed = AudioFeed()
+  private let feed: AudioFeed
   private var engine: AVAudioEngine?
   private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
   private var recognizer: SFSpeechRecognizer?
@@ -62,12 +74,13 @@ final class DictationSession {
   private var idle: DispatchWorkItem?
   private var observers: [NSObjectProtocol] = []
   private(set) var requiresLocal = true
-  private var latest = ""
+  private var transcript = DictationTranscript()
   private var stopping = false
   private var closed = false
 
-  init(id: String, emit: @escaping (String, String, String) -> Void) {
+  init(id: String, onLevel: @escaping (Float) -> Void, emit: @escaping (String, String, String) -> Void) {
     self.id = id
+    self.feed = AudioFeed(onLevel: onLevel)
     self.emit = emit
   }
 
@@ -123,7 +136,7 @@ final class DictationSession {
 
   func beginCapture(allowOnline: Bool) {
     guard !closed, !stopping, engine == nil else { return }
-    guard UIApplication.shared.applicationState == .active else { return interrupt() }
+    guard UIApplication.shared.applicationState == .active else { return fail("interrupted") }
     guard let recognizer, recognizer.isAvailable else { return fail("unavailable") }
     // Recheck immediately before opening the microphone. Never downgrade a
     // local session to server recognition partway through a long utterance.
@@ -160,24 +173,34 @@ final class DictationSession {
   }
 
   private func recognize(_ current: SFSpeechAudioBufferRecognitionRequest) {
+    // The preceding task is already committed, even if starting this one fails.
+    transcript = DictationTranscript()
     guard let recognizer, !requiresLocal || recognizer.supportsOnDeviceRecognition else {
       return fail("unsupported")
     }
     guard recognizer.isAvailable else { return fail("unavailable") }
     request = current
-    latest = ""
     task = recognizer.recognitionTask(with: current) { [weak self, weak current] result, error in
       guard let self, !self.closed, let current, self.request === current else { return }
       if let result {
-        let text = result.bestTranscription.formattedString
-        if !text.isEmpty && text != self.latest {
-          self.latest = text
-          self.emit("partial", text, "")
+        let best = result.bestTranscription
+        let previous = self.transcript.latest
+        let sealed = self.transcript.update(
+          best.formattedString,
+          start: best.segments.first?.timestamp,
+          end: best.segments.last.map { $0.timestamp + $0.duration }
+        )
+        if let sealed { self.emit("segment", sealed, "") }
+        if sealed != nil || previous != self.transcript.latest {
+          self.emit("partial", self.transcript.latest, "")
           if !self.stopping { self.resetIdleTimeout() }
         }
         if result.isFinal { return self.completeSegment() }
       }
-      if error != nil { self.fail(self.latest.isEmpty ? "noSpeech" : "interrupted") }
+      if error != nil {
+        if self.queued != nil { return self.completeSegment() }
+        self.fail(self.transcript.latest.isEmpty ? "noSpeech" : "interrupted")
+      }
     }
     // Rotate before the single-task duration limit. While the previous result
     // finalizes, the same uninterrupted tap fills the next local request.
@@ -204,6 +227,7 @@ final class DictationSession {
 
   private func completeSegment() {
     deadline?.cancel()
+    let latest = transcript.latest
     task = nil
     request = nil
     if let next = queued {
@@ -241,7 +265,14 @@ final class DictationSession {
   }
 
   private func waitForFinal() {
-    schedule(after: 3) { $0.fail("timeout") }
+    schedule(after: 3) { session in
+      // The tap is already writing to the next request. A late final must
+      // neither drop those buffers nor replace the last usable hypothesis.
+      guard session.queued != nil else { return session.fail("timeout") }
+      session.request = nil
+      session.task?.cancel()
+      session.completeSegment()
+    }
   }
 
   func finish() {
@@ -267,12 +298,15 @@ final class DictationSession {
     }
   }
 
-  func interrupt() { fail("interrupted") }
+  func interrupt() {
+    // Voice standby holds no microphone. Backgrounding it isn't a failed take.
+    if engine != nil { fail("interrupted") }
+  }
 
   private func fail(_ reason: String) {
     guard !closed else { return }
     cancel()
-    emit("error", latest, reason)
+    emit("error", transcript.latest, reason)
   }
 
   func cancel() {
