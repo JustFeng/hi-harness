@@ -36,6 +36,7 @@ export interface ActiveQuoteDraft {
 export function Composer({
   value,
   dictationScope,
+  dictationPaused = false,
   assistantName,
   onChangeText,
   isRunning = false,
@@ -59,6 +60,7 @@ export function Composer({
 }: {
   value: string;
   dictationScope?: string | undefined;
+  dictationPaused?: boolean;
   assistantName: string;
   onChangeText(text: string): void;
   isRunning?: boolean;
@@ -83,7 +85,12 @@ export function Composer({
   const { theme } = useTheme();
   const { t } = useLocale();
 
-  const dictation = useDictation(value, onChangeText, dictationScope);
+  const dictation = useDictation(
+    value,
+    onChangeText,
+    dictationScope,
+    dictationPaused || submitting,
+  );
   const action = resolveComposerAction({
     text: value,
     isRunning,
@@ -95,12 +102,53 @@ export function Composer({
     submitting,
   });
 
+  const recording = dictation.phase === 'listening';
+  const primaryDisabled =
+    action.disabled || recording || dictation.phase === 'finishing' || dictation.phase === 'review';
   const handlePrimaryPress = () => {
-    if (action.disabled || (dictation.phase && action.kind !== 'stop')) return;
+    if (primaryDisabled) return;
     if (action.kind === 'stop') onStop();
     else if (action.kind === 'steer') onSteer();
     else if (action.kind === 'send') onSend();
   };
+
+  const addButton = (
+    <IconButton
+      icon="plus"
+      size={20}
+      color={theme.colors.ink}
+      accessibilityLabel={t('chat.sheet.addToMessage')}
+      disabled={isOffline || recording}
+      onPress={onOpenAdd}
+    />
+  );
+  const primaryButton = (
+    <Pressable
+      disabled={primaryDisabled}
+      onPress={handlePrimaryPress}
+      accessibilityRole="button"
+      accessibilityLabel={t(action.labelKey)}
+      accessibilityState={{ disabled: primaryDisabled, busy: submitting }}
+      style={({ pressed }) => [
+        styles.sendBtn,
+        {
+          backgroundColor: primaryDisabled ? theme.colors.sendDisabled : theme.colors.primaryButton,
+          borderRadius: theme.radius.pill,
+        },
+        pressed && !primaryDisabled && { opacity: 0.85 },
+      ]}
+    >
+      {submitting ? (
+        <ActivityIndicator size="small" color={theme.colors.inkMuted} />
+      ) : (
+        <MobileIcon
+          name={action.icon}
+          size={17}
+          color={primaryDisabled ? theme.colors.inkMuted : theme.colors.primaryButtonText}
+        />
+      )}
+    </Pressable>
+  );
 
   const permissionLabel =
     permission === 'ask'
@@ -283,132 +331,96 @@ export function Composer({
           },
         ]}
       >
-        <View
-          style={[
-            styles.topRow,
-            dictation.phase && !dictation.value && action.kind !== 'stop' && styles.hidden,
-          ]}
-        >
-          {!dictation.phase && (
-            <IconButton
-              icon="plus"
-              size={20}
-              color={theme.colors.ink}
-              accessibilityLabel={t('chat.sheet.addToMessage')}
-              disabled={isOffline}
-              onPress={onOpenAdd}
-            />
-          )}
-          <TextInput
-            ref={dictation.input}
-            value={dictation.value}
-            onSelectionChange={(event) => dictation.onSelectionChange(event.nativeEvent.selection)}
-            onChangeText={dictation.phase ? undefined : onChangeText}
-            placeholder={
-              isRunning
-                ? t('chat.steerPlaceholder')
-                : t('chat.messagePlaceholder', { assistant: assistantName })
-            }
-            placeholderTextColor={theme.colors.inkFaint}
-            multiline
-            editable={!submitting && !dictation.phase}
-            style={[styles.input, theme.typography.body, { color: theme.colors.inkStrong }]}
-          />
-          {dictation.visible && !dictation.phase ? (
-            <IconButton
-              icon="microphone"
-              size={21}
-              color={theme.colors.ink}
-              accessibilityLabel={t('chat.dictate')}
-              onPress={dictation.prepare}
-            />
-          ) : null}
-          {(!dictation.phase || action.kind === 'stop') && (
-            <Pressable
-              disabled={action.disabled}
-              onPress={handlePrimaryPress}
-              accessibilityRole="button"
-              accessibilityLabel={t(action.labelKey)}
-              accessibilityState={{ disabled: action.disabled, busy: submitting }}
-              style={({ pressed }) => [
-                styles.sendBtn,
-                {
-                  backgroundColor: action.disabled
-                    ? theme.colors.sendDisabled
-                    : theme.colors.primaryButton,
-                  borderRadius: theme.radius.pill,
-                },
-                pressed && !action.disabled && { opacity: 0.85 },
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-              ) : (
-                <MobileIcon
-                  name={action.icon}
-                  size={17}
-                  color={action.disabled ? theme.colors.inkMuted : theme.colors.primaryButtonText}
-                />
-              )}
-            </Pressable>
-          )}
-        </View>
         {dictation.phase ? (
           <DictationControls
             phase={dictation.phase}
             online={dictation.online}
+            draft={value}
+            transcript={dictation.transcript}
+            meter={dictation.meter}
+            primary={primaryButton}
             onKeyboard={dictation.keyboard}
             onStart={dictation.start}
             onFinish={dictation.finish}
             onCancel={dictation.cancel}
           />
         ) : (
-          <View style={[styles.metaRow, { gap: theme.spacing.md }]}>
-            <Pressable
-              onPress={onOpenModel}
-              style={styles.metaChip}
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.sheet.selectModel')}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  theme.typography.meta,
-                  styles.metaText,
-                  { color: theme.colors.inkSecondary },
-                ]}
-              >
-                {modelLabel}
-              </Text>
-              <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
-            </Pressable>
-            <Pressable
-              onPress={onOpenPermission}
-              style={styles.metaChip}
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.sheet.permission')}
-            >
-              <MobileIcon
-                name={permissionIcon}
-                size={14}
-                color={permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary}
+          <View style={styles.topRow}>
+            {addButton}
+            <TextInput
+              ref={dictation.input}
+              value={value}
+              onSelectionChange={(event) =>
+                dictation.onSelectionChange(event.nativeEvent.selection)
+              }
+              onChangeText={onChangeText}
+              placeholder={
+                isRunning
+                  ? t('chat.steerPlaceholder')
+                  : t('chat.messagePlaceholder', { assistant: assistantName })
+              }
+              placeholderTextColor={theme.colors.inkFaint}
+              multiline
+              editable={!submitting}
+              style={[styles.input, theme.typography.body, { color: theme.colors.inkStrong }]}
+            />
+            {dictation.visible && !submitting ? (
+              <IconButton
+                icon="microphone"
+                size={21}
+                color={theme.colors.ink}
+                accessibilityLabel={t('chat.dictate')}
+                onPress={dictation.prepare}
               />
-              <Text
-                numberOfLines={1}
-                style={[
-                  theme.typography.meta,
-                  styles.metaText,
-                  {
-                    color: permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary,
-                  },
-                ]}
-              >
-                {permissionLabel}
-              </Text>
-              <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
-            </Pressable>
+            ) : null}
+
+            {primaryButton}
           </View>
         )}
+        <View style={[styles.metaRow, { gap: theme.spacing.md }]}>
+          <Pressable
+            onPress={onOpenModel}
+            disabled={recording}
+            style={styles.metaChip}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.sheet.selectModel')}
+          >
+            <Text
+              numberOfLines={1}
+              style={[theme.typography.meta, styles.metaText, { color: theme.colors.inkSecondary }]}
+            >
+              {modelLabel}
+            </Text>
+            <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
+          </Pressable>
+          <Pressable
+            onPress={onOpenPermission}
+            disabled={recording}
+            style={styles.metaChip}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.sheet.permission')}
+          >
+            <MobileIcon
+              name={permissionIcon}
+              size={14}
+              color={permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                theme.typography.meta,
+                styles.metaText,
+                {
+                  color: permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary,
+                },
+              ]}
+            >
+              {permissionLabel}
+            </Text>
+            <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
+          </Pressable>
+          {dictation.phase ? <View style={styles.voiceAdd}>{addButton}</View> : null}
+        </View>
       </View>
     </View>
   );
@@ -449,7 +461,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 6,
   },
-  hidden: { display: 'none' },
+  voiceAdd: { marginLeft: 'auto' },
   topRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -475,6 +487,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   metaChip: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

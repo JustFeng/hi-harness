@@ -42,7 +42,7 @@ On iOS, swipe right from the left edge of the chat to open the drawer. Back from
 
 In the iOS image preview, double-tap or pinch to zoom. The toolbar saves the original, attaches it to the draft or opens Markup. In Markup, draw with one finger and pan or zoom with two. Undo, clear or save a copy to Photos. The checkmark attaches a new still image without sending it. The original stays unchanged.
 
-Tap the microphone to switch to voice input. Hold to talk, release to return to your editable draft, or slide up and release to cancel. Dictation inserts text at the cursor or replaces the selection. You send the message yourself. Tap the keyboard icon to type again.
+Tap the microphone to switch to voice input. Hold to talk and follow the audio level, timer and live transcript above the composer. Release to insert text at the cursor or replace the selection. Slide up and release to cancel just this recording. You can dictate more or send the draft yourself. Voice input stays selected after sending. Tap the draft or keyboard icon to type again. Model, permission and attachment controls remain available between recordings.
 
 iOS tries on-device recognition first. By default, audio may be sent to Apple if the app language is unavailable locally. Turn off **Allow Apple online recognition** in Settings → General to keep audio on this device. In that mode, dictation needs a supported language installed on this iPhone.
 
@@ -62,7 +62,7 @@ Tap the account in the drawer footer or go to Settings → Accounts & connection
 
 在 iOS 全屏图片预览中，双击或双指缩放。底栏可保存原图、引用到草稿或进入标记。标记时单指绘制，双指移动或缩放。可撤销、清空或将副本存到相册。点对勾将标记后的静态图加入草稿，原图不变，消息仍需手动发送。
 
-点麦克风切换到语音输入，按住说话，松开后回到可编辑的草稿。上滑后松开可取消并恢复原文。听写文字插入光标位置或替换选区，消息仍由你手动发送。点键盘图标可切回打字。
+点麦克风切到语音输入，按住说话时可在输入框上方查看音量、时长和实时文字。松手将文字插入光标位置或替换选区，上滑松手只取消本次听写。可以继续按住补充，也可以手动发送。发送后仍保持语音模式，点草稿或键盘图标可切回打字。未录音时仍可切换模型、权限或添加附件。
 
 iOS 优先在本机识别。应用当前语言无法在本机识别时，默认允许将音频发送给 Apple 在线识别。在「设置 → 通用」关闭「允许 Apple 在线识别」后，听写音频只在本机处理，需要本机支持并已下载相应语言。
 
