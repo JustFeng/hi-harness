@@ -1,4 +1,12 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import {
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +54,7 @@ interface Action {
 }
 
 export function ImagePreview({
+  resetZoom,
   image,
   onClose,
   onSave,
@@ -54,6 +63,7 @@ export function ImagePreview({
   onLongPress,
 }: {
   image: ChatImageSource;
+  resetZoom: Ref<() => boolean>;
   onClose(): void;
   onSave(image: ChatImageSource): Promise<void>;
   onReference: ((image: ChatImageSource) => Promise<boolean>) | undefined;
@@ -77,6 +87,17 @@ export function ImagePreview({
       active.current = false;
     };
   }, []);
+  useImperativeHandle(
+    resetZoom,
+    () => () => {
+      const { width, height } = size.current;
+      if (Platform.OS !== 'ios' || !zoomed.current || !width || !height || !scroll.current)
+        return false;
+      scroll.current.scrollResponderZoomTo({ x: 0, y: 0, width, height }, false);
+      return true;
+    },
+    [],
+  );
   const canMarkup = Boolean(
     MarkupView && onReference && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(image.uri),
   );

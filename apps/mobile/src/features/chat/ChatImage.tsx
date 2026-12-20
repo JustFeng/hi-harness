@@ -45,6 +45,12 @@ export function ChatImage({
   const { t } = useLocale();
   const reference = useContext(ImageReferenceContext);
   const [open, setOpen] = useState(false);
+  const resetZoom = useRef<(() => boolean) | null>(null);
+  const closePreview = () => {
+    // Let iOS restore its transform before Fabric recycles this scroll view.
+    if (resetZoom.current?.()) requestAnimationFrame(() => setOpen(false));
+    else setOpen(false);
+  };
   const visibility = useContext(ImageVisibilityContext);
   useLayoutEffect(() => {
     if (!open) return;
@@ -105,7 +111,7 @@ export function ChatImage({
     actions.push({
       label: t('chat.referenceImage'),
       run: () => {
-        setOpen(false);
+        closePreview();
         void reference(image);
       },
     });
@@ -142,11 +148,12 @@ export function ChatImage({
         {children}
       </Pressable>
       {open ? (
-        <Modal animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Modal animationType="fade" onRequestClose={closePreview}>
           <SafeAreaProvider>
             <ImagePreview
               image={image}
-              onClose={() => setOpen(false)}
+              resetZoom={resetZoom}
+              onClose={closePreview}
               onSave={save}
               onReference={reference}
               onShare={share}
