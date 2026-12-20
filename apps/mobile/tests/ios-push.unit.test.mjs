@@ -425,3 +425,84 @@ test('paired iOS preferences default on, respect iOS authorization and persist e
   assert.deepEqual(req.at(-1).body.kinds, ['speak', 'progress', 'todo']);
   push.stop();
 });
+
+test('taps wait for authorized lookup and cleanup removes only confirmed reads', async (t) => {
+  const { watchPushInbox, syncDelivered } = await import('../dist/session/push-inbox.js');
+  const reference = 'a'.repeat(64),
+    other = 'b'.repeat(64);
+  const notice = { kind: 'todo', id: 'selected' };
+  const opened = [],
+    cleared = [],
+    errors = [];
+  let pending = reference,
+    notify,
+    requests = 0;
+  const native = {
+    addListener(name, callback) {
+      assert.equal(name, 'opened');
+      notify = callback;
+      return {
+        remove() {
+          notify = undefined;
+        },
+      };
+    },
+    async pendingOpen(id) {
+      assert.equal(id, 'phone');
+      return pending;
+    },
+    async finishOpen(id, item) {
+      if (item !== pending) return false;
+      pending = null;
+      return true;
+    },
+    async delivered() {
+      return [reference, other];
+    },
+    async clearRead(id, items) {
+      cleared.push([id, items]);
+    },
+  };
+  globalThis.expo = { modules: { HhPush: native } };
+  t.after(() => delete globalThis.expo);
+  const session = {
+    profile: { deviceId: 'phone', hostId: 'host' },
+    transport: {
+      async request(path, method, body) {
+        requests++;
+        assert.equal(path, '/v1/devices/push/resolve');
+        assert.equal(method, 'POST');
+        assert.deepEqual(body, { ids: [reference, other] });
+        if (requests === 1) throw Error('offline');
+        return {
+          items: [
+            { reference, notice, read: false },
+            { reference: other, notice: { kind: 'progress', id: 'another' }, read: true },
+          ],
+        };
+      },
+    },
+  };
+  const stop = watchPushInbox(
+    session,
+    (n) => opened.push(n),
+    (e) => errors.push(e.message),
+  );
+  await setImmediate();
+  assert.deepEqual(errors, ['offline']);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(cleared, []);
+  await notify();
+  assert.deepEqual(opened, [notice]);
+  assert.deepEqual(cleared, [['phone', [other]]]);
+  syncDelivered(session);
+  await setImmediate();
+  assert.deepEqual(opened, [notice]);
+  pending = reference;
+  syncDelivered(session);
+  stop();
+  await setImmediate();
+  assert.equal(pending, reference);
+  assert.equal(notify, undefined);
+  assert.deepEqual(opened, [notice]);
+});

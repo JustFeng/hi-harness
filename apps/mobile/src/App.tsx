@@ -28,7 +28,8 @@ import { SettingsScreen } from './features/settings/SettingsScreen';
 import { WorkScreen, type WorkTab } from './features/work/WorkScreen';
 import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
-import { ConnectionProvider, useConnection } from './session/connection-manager';
+import { watchPushInbox } from './session/push-inbox';
+import { ConnectionProvider, useConnection, isAuthError } from './session/connection-manager';
 import { deletePreference, readPreference, writePreference } from './storage/profiles';
 import { isPairingLink } from '@hi-harness/secure-transport/client';
 import { ensureHubCryptoProvider } from './transport/hub-crypto';
@@ -51,7 +52,13 @@ export interface MobileAppProps {
 
 type ActiveRoute =
   | { kind: 'main-chat' }
-  | { kind: 'work'; tab?: WorkTab; goalId?: string | null; taskId?: string | null }
+  | {
+      kind: 'work';
+      tab?: WorkTab;
+      goalId?: string | null;
+      taskId?: string | null;
+      progressId?: string;
+    }
   | { kind: 'notifications' }
   | { kind: 'schedules'; schedule?: Schedule | null; returnTo?: 'main-chat' | 'work' }
   | { kind: 'settings'; subview?: 'root' | 'general' | 'account' | 'about' | 'output-rules' }
@@ -88,7 +95,7 @@ function AuthenticatedWorkspace({
   devRouteRequest?: string | null;
   onClearDevRoute?: () => void;
 }) {
-  const { session } = useConnection();
+  const { session, isOfflineBrowsing, isNetworkOnline, handleAuthInvalidated } = useConnection();
   const { t } = useLocale();
   const {
     target,
@@ -111,6 +118,28 @@ function AuthenticatedWorkspace({
   const [demoMode, setDemoMode] = useState<ChatDemoMode>(initialDemoMode);
   const [newSidechatOpen, setNewSidechatOpen] = useState(false);
   const [selectedSidechat, setSelectedSidechat] = useState<SidechatSummary | null>(null);
+
+  useEffect(() => {
+    if (!session || isOfflineBrowsing || !isNetworkOnline) return;
+    return watchPushInbox(
+      session,
+      (notice) => {
+        setDrawerOpen(false);
+        setNewSidechatOpen(false);
+        setSelectedSidechat(null);
+        if (notice.kind === 'speak') {
+          openConversation(notice.conversationId);
+          setRoute({ kind: 'main-chat' });
+        } else if (notice.kind === 'todo')
+          setRoute({ kind: 'work', tab: 'tasks', taskId: notice.id });
+        else setRoute({ kind: 'work', tab: 'progress', progressId: notice.id });
+      },
+      (error) => {
+        if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
+        else console.warn('Could not sync delivered reminders');
+      },
+    );
+  }, [session, isOfflineBrowsing, isNetworkOnline, openConversation, handleAuthInvalidated]);
 
   // Pending chat attachments uploaded via Generic Runtime Attachment API
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachmentChip[]>([]);
@@ -279,6 +308,8 @@ function AuthenticatedWorkspace({
         />
       ) : route.kind === 'work' ? (
         <WorkScreen
+          key={JSON.stringify([session?.epoch, route.progressId, route.taskId])}
+          initialProgressId={route.progressId}
           initialTab={route.tab ?? 'goals'}
           initialGoalId={route.goalId ?? null}
           initialTaskId={route.taskId ?? null}

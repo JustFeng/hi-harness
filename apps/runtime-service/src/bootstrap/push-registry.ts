@@ -13,12 +13,14 @@ export type PushSource = 'mac_test' | 'ios_test' | MobileNotice['kind'];
 export type PushTrace = (event: string, fields: Record<string, string | number>) => void;
 export type PushSigner = { publicKey: string; sign(message: string): string };
 export interface PushProvider {
+  reportRead?: (signer: PushSigner, traceId: string) => Promise<number>;
   (data: {
     signer: PushSigner;
     target: PushRegistration;
     binding: string;
     source: PushSource;
     traceId: string;
+    thread?: string;
   }): Promise<number>;
 }
 type Slot = {
@@ -62,6 +64,7 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
     target: PushTarget,
     source: PushSource,
     traceId: string,
+    thread?: string,
   ) {
     if (!provider) unavailable();
     if (!current(session, slot, target)) missing();
@@ -77,6 +80,7 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
         binding,
         source,
         traceId,
+        ...(thread ? { thread } : {}),
       });
     } catch {
       trace('unknown', fields);
@@ -97,7 +101,12 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
           'forbidden',
           'Push authorization is no longer valid for this device',
         );
+      case 0:
+        if (source === 'mac_test' || source === 'ios_test')
+          throw new ApplicationError('unavailable', 'Cannot connect to push service');
+        return 'retry' as const;
       case 429:
+        if (source !== 'mac_test' && source !== 'ios_test') return 'retry' as const;
         throw new ApplicationError('rate_limited', 'Wait before sending another notification');
       default:
         throw new ApplicationError('unavailable', 'Push service did not confirm acceptance');
@@ -186,12 +195,25 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
       trace('revoked', { device: digest(deviceId).slice(0, 12) });
     },
     test,
+    async reportRead(ctx: RequestContext, traceId: string, devices: string[]) {
+      if (!provider?.reportRead) return;
+      for (const { session, slot, target } of candidates(ctx, devices)) {
+        if (!(await slot.isActive()) || !current(session, slot, target)) continue;
+        const status = await provider.reportRead(slot.signer, traceId);
+        trace('read_receipt', { traceId, status });
+        return;
+      }
+    },
     async prepare(ctx: RequestContext, devices: string[]) {
       const available = candidates(ctx, devices);
       const active = await Promise.allSettled(available.map(({ slot }) => slot.isActive()));
       return async (notice: MobileNotice, selected: string[], id: string) => {
         const tokens = new Set<string>(),
           installs = new Set<string>();
+        const accepted: string[] = [],
+          retry: string[] = [];
+        const thread =
+          notice.kind === 'speak' ? digest(digest(id) + '\n' + notice.conversationId) : undefined;
         const results = await Promise.allSettled(
           available.map(async ({ session, slot, target }, i) => {
             const verified = active[i]!;
@@ -211,12 +233,15 @@ export function createPushRegistry(provider: PushProvider | undefined, trace: Pu
             if (tokens.has(reg.token) || installs.has(install)) return;
             tokens.add(reg.token);
             installs.add(install);
-            await send(session, slot, latest, notice.kind, id);
+            const outcome = await send(session, slot, latest, notice.kind, id, thread);
+            if (outcome === 'accepted') accepted.push(slot.deviceId);
+            if (outcome === 'retry') retry.push(slot.deviceId);
           }),
         );
         if (!tokens.size) trace('no_eligible_device', { source: notice.kind, traceId: id });
         if (results.some((r) => r.status === 'rejected'))
-          throw new ApplicationError('unknown_outcome', 'One or more deliveries unconfirmed');
+          trace('unconfirmed', { source: notice.kind, traceId: id });
+        return { accepted, retry };
       };
     },
   };

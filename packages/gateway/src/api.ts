@@ -78,7 +78,7 @@ export interface GatewayDependencies {
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
   mobileReminders?: Pick<
     ReturnType<typeof import('@hi-harness/notifications').createMobileReminders>,
-    'configure' | 'settings' | 'mark'
+    'configure' | 'settings' | 'mark' | 'resolveNotices'
   >;
   testDevicePush?: (
     ctx: RequestContext,

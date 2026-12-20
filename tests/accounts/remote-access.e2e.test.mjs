@@ -442,7 +442,17 @@ for (const direct of [false, true]) {
         id: push.traces[0].traceId,
         kind: push.traces[0].source,
       });
+      const reference = createHash('sha256').update(push.traces[0].traceId).digest('hex');
+      const lookup = () => createDeviceClient(mobile).resolvePushNotices([reference]);
+      const notice = { kind: 'todo', id: unread.taskId };
+      await assert.rejects(createDeviceClient(mobile).resolvePushNotices([unread.taskId]), {
+        status: 400,
+      });
+      assert.deepEqual(await lookup(), { items: [{ reference, notice, read: false }] });
       await api('notifications/items/read', { kind: 'todo', ids: [unread.taskId] });
+      assert.deepEqual(await lookup(), { items: [{ reference, notice, read: true }] });
+      for (let i = 0; i < 40 && !push.reads.length; i++) await delay(50);
+      assert.deepEqual(push.reads, [push.traces[0].traceId]);
       assert.equal(push.issued.length, 1);
     },
   );

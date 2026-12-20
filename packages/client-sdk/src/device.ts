@@ -1,6 +1,7 @@
 import type {
   AccountSessionView,
   MobileReminderView,
+  MobileNotice,
   MobileReminderSettings,
   DeviceGrantView,
   DeviceLoginResult,
@@ -426,6 +427,12 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
       >('/v1/devices/push/settings/test', 'POST', {
         deviceId,
       }),
+    resolvePushNotices: (ids: string[]) =>
+      request<{ items: { reference: string; notice: MobileNotice; read: boolean }[] }>(
+        '/v1/devices/push/resolve',
+        'POST',
+        { ids },
+      ),
     pushSettings: () => request<MobileReminderView>('/v1/devices/push/settings'),
     setPushSettings: (settings: MobileReminderSettings) =>
       request<MobileReminderView>('/v1/devices/push/settings', 'POST', settings),
