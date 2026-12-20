@@ -326,3 +326,185 @@ test('Runtime submits to selected devices even when a phone reports muted catego
   await registry.test(ctx, devices[1]);
   assert.deepEqual(sent.at(-1), ['bbbb', 'mac_test']);
 });
+
+test('partial throttling delays only rejected recipients and respects a later read', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const q = open(async () => async (n, devices) => {
+    calls.push([n, devices]);
+    return { accepted: ['primary'], retry: ['spare'] };
+  });
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  tick();
+  await q.drain(ctx);
+  tick(29999);
+  await q.drain(ctx);
+  assert.equal(calls.length, 1);
+  tick(1);
+  await q.drain(ctx);
+  assert.deepEqual(calls, [
+    [progress, settings.deviceIds],
+    [progress, ['spare']],
+  ]);
+  await q.mark(ctx, 'progress', [progress.id]);
+  tick(30000);
+  await q.drain(ctx);
+  assert.equal(calls.length, 2);
+});
+
+test('a sleeping host drops stale pushes and preserves cooldown across restart', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const prepare = async () => async (notice, devices) => {
+    calls.push(notice);
+    return { accepted: devices, retry: [] };
+  };
+  const q = open(prepare);
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  tick();
+  await q.drain(ctx);
+  const later = { kind: 'todo', id: 'later' };
+  await q.published(ctx, later);
+  await q.close();
+  const next = open(prepare);
+  tick();
+  await next.resume(ctx);
+  await next.drain(ctx);
+  assert.deepEqual(calls, [progress]);
+  tick();
+  await next.drain(ctx);
+  assert.deepEqual(calls, [progress, later]);
+  await next.published(ctx, { kind: 'todo', id: 'stale' });
+  tick(301000);
+  await next.drain(ctx);
+  assert.deepEqual(calls, [progress, later]);
+});
+
+test('only due reminders merge, navigation follows unread items in the same grant and scope', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const q = open();
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  const newest = { kind: 'progress', id: 'newest' };
+  await q.published(ctx, newest);
+  tick(1);
+  await q.published(ctx, { kind: 'progress', id: 'too-early' });
+  tick(14999);
+  await q.drain(ctx);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][0], newest);
+  const { createHash } = await import('node:crypto');
+  const reference = createHash('sha256').update(calls[0][2]).digest('hex');
+  const lookup = (device = 'primary', scope = ctx) => q.resolveNotices(scope, device, [reference]);
+  assert.deepEqual(await lookup('unknown'), []);
+  assert.deepEqual(
+    await lookup('primary', { ...ctx, scope: { ...ctx.scope, agentId: 'other' } }),
+    [],
+  );
+  assert.deepEqual(await lookup(), [{ reference, notice: newest, read: false }]);
+  await q.mark(ctx, 'progress', [newest.id]);
+  assert.deepEqual(await lookup(), [{ reference, notice: progress, read: false }]);
+  await q.mark(ctx, 'progress', [progress.id]);
+  assert.deepEqual(await lookup(), [{ reference, notice: newest, read: true }]);
+  tick(1);
+  await q.drain(ctx);
+  assert.equal(calls.length, 2);
+  tick(7 * 86400_000);
+  assert.deepEqual(await lookup(), []);
+});
+
+test('automatic retries are bounded and different chats never merge', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const q = open(async () => async (n, devices) => {
+    calls.push(n);
+    return { accepted: [], retry: devices };
+  });
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  tick();
+  for (let i = 0; i < 5; i++) {
+    await q.drain(ctx);
+    tick(30000);
+  }
+  assert.equal(calls.length, 3);
+  const chats = open();
+  await q.close();
+  for (const id of ['thread-a', 'thread-b'])
+    await chats.published(ctx, { kind: 'speak', id, conversationId: id });
+  tick();
+  await chats.drain(ctx);
+  assert.equal(calls.length, 5);
+});
+
+test('a read racing a provider response reports only accepted devices and never resends', async (t) => {
+  const { storage } = await fixture(t);
+  const entered = Promise.withResolvers(),
+    response = Promise.withResolvers();
+  const receipts = [],
+    calls = [];
+  let time = 100000;
+  const q = createMobileReminders({
+    storage,
+    now: () => time,
+    prepare: async () => async (n, devices, traceId) => {
+      calls.push(traceId);
+      entered.resolve();
+      return response.promise;
+    },
+    reportRead: async (_ctx, id, devices) => {
+      receipts.push([id, devices]);
+    },
+    onError: assert.fail,
+  });
+  await q.configure(ctx, settings);
+  await q.published(ctx, progress);
+  time += 15000;
+  const sending = q.drain(ctx);
+  await entered.promise;
+  await q.mark(ctx, 'progress', [progress.id]);
+  assert.deepEqual(receipts, []);
+  response.resolve({ accepted: ['primary'], retry: ['spare'] });
+  await sending;
+  time += 31000;
+  await q.drain(ctx);
+  await q.close();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(receipts, [[calls[0], ['primary']]]);
+});
+
+test('automatic delivery retries only throttled or unconnected targets, never ambiguous results', async () => {
+  const { createPushRegistry } = await import(
+    '../../apps/runtime-service/dist/bootstrap/push-registry.js'
+  );
+  const { createHash } = await import('node:crypto');
+  const sent = [];
+  const registry = createPushRegistry(
+    async ({ target }) => {
+      const status = Number(target.token);
+      sent.push(status);
+      if (status === 504) throw new Error('Response lost');
+      return status;
+    },
+    () => {},
+  );
+  const devices = ['200', '429', '502', '504', '0', '202'];
+  for (const id of devices) {
+    let value;
+    registry.attach(id, {
+      belongsTo: () => true,
+      deviceId: id,
+      signer: { publicKey: 'fixture', sign: assert.fail },
+      isActive: async () => true,
+      read: () => value,
+      save: async (next) => {
+        value = next;
+      },
+    });
+    await registry.register(createHash('sha256').update(id).digest('hex'), id, { token: id }, ctx);
+  }
+  const deliver = await registry.prepare(ctx, devices);
+  const result = await deliver(progress, devices, 'b'.repeat(64));
+  assert.deepEqual(result.accepted, ['200']);
+  assert.deepEqual(result.retry.sort(), ['0', '429']);
+  assert.equal(sent.length, devices.length);
+});

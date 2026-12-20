@@ -9,6 +9,7 @@ export async function localPushService(t) {
   const { caPem, leafCertPem: cert, leafKeyPem: key } = createLocalCaAndLeafCert();
   const token = randomBytes(32).toString('hex');
   const issued = [],
+    reads = [],
     traces = [],
     hosts = new Set();
   const server = createServer({ key, cert }, async (req, res) => {
@@ -51,6 +52,16 @@ export async function localPushService(t) {
         )
       )
         return reply(401);
+      if (req.url === '/v1/push/read') {
+        if (
+          source !== 'read' ||
+          Object.keys(body).length ||
+          !traces.some((item) => item.traceId === traceId)
+        )
+          return reply(400);
+        reads.push(traceId);
+        return reply(200, { accepted: true });
+      }
       if (body.token !== token) return reply(403);
       if (issued.length) return reply(429);
       traces.push({ source, traceId });
@@ -64,5 +75,5 @@ export async function localPushService(t) {
   await once(server, 'listening');
   const origin = 'https://127.0.0.1:' + server.address().port;
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return { caPem, token, issued, traces, hosts, env: { HH_PUSH_SERVICE_URL: origin } };
+  return { caPem, token, issued, traces, reads, hosts, env: { HH_PUSH_SERVICE_URL: origin } };
 }

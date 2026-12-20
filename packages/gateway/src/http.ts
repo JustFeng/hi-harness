@@ -445,6 +445,26 @@ export class ConversationController {
     await this.deps.mobileReminders?.mark(request.context, kind, ids as string[]);
     return { ok: true };
   }
+  @Post('devices/push/resolve')
+  @HttpCode(200)
+  async resolveNotifications(@Req() request: GatewayRequest) {
+    const input = await body(request, 8192);
+    const ids = input.ids;
+    if (
+      Object.keys(input).length !== 1 ||
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 64 ||
+      ids.some((id) => typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id))
+    )
+      throw new ApplicationError('invalid_request', 'Invalid notification references');
+    const { deviceId } = await this.pushTarget(request);
+    if (!this.deps.mobileReminders)
+      throw new ApplicationError('unavailable', 'Reminders unavailable');
+    return {
+      items: await this.deps.mobileReminders.resolveNotices(request.context, deviceId, ids),
+    };
+  }
   @Post('devices/push')
   @HttpCode(200)
   async registerPush(@Req() request: GatewayRequest) {

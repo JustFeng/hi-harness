@@ -1,3 +1,4 @@
+import { syncDelivered } from './push-inbox';
 import {
   createContext,
   useCallback,
@@ -391,6 +392,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     }
 
     if (notifRes.status === 'fulfilled') {
+      syncDelivered(activeSession);
       const items = notifRes.value?.items ?? [];
       setUnreadNotifications(items.filter((item) => !item.seen).length);
     }

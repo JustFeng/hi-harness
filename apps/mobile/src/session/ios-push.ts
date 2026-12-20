@@ -13,6 +13,12 @@ type Registration =
   | { failed: true };
 
 interface NativePush {
+  addListener(event: 'opened', callback: () => void): { remove(): void };
+  pendingOpen(deviceId: string): Promise<string | null>;
+  finishOpen(deviceId: string, reference: string): Promise<boolean>;
+  setVisibleChat(deviceId: string, conversation: string | null): Promise<void>;
+  delivered(deviceId: string): Promise<string[]>;
+  clearRead(deviceId: string, references: string[]): Promise<void>;
   permission(prompt: boolean): Promise<'allowed' | 'denied' | 'unknown'>;
   register(): Promise<void>;
   addListener(event: 'registration', callback: (result: Registration) => void): { remove(): void };

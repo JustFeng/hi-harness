@@ -1567,6 +1567,13 @@ test('direct_access allows sidechat draft creation while blocking host history d
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sources'), false);
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sessions'), false);
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/resume'), false);
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/devices/push/resolve'), true);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/devices/push/resolve'), false);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/goal-updates/v2/items/demo'), true);
+  assert.equal(
+    isDirectAccessRouteAllowed('GET', '/v1/goal-updates/v2/items/demo/attachments/ref/preview'),
+    false,
+  );
   // B6: notification read receipt route allowed
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/notifications/read'), true);
 

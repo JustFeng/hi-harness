@@ -530,7 +530,9 @@ async function startWithProvider(
     registeredDevices: iosPush.registeredDevices,
     onError: () => log.warn('mobile_reminder.unconfirmed', {}),
     trace: tracePush,
-    ...(config.iosPush?.automatic ? { prepare: iosPush.prepare } : {}),
+    ...(config.iosPush?.automatic
+      ? { prepare: iosPush.prepare, reportRead: iosPush.reportRead }
+      : {}),
   });
   const goalTasks = createGoalTaskService(storage, async (ctx, task) => {
     if (task.worker === 'human' && task.state === 'open')
@@ -1155,7 +1157,7 @@ async function startWithProvider(
   let gateway: GatewayHandle | undefined;
   let remoteAccessManager: RemoteAccessManager | undefined;
   let directAccessManager: DirectAccessManager | undefined;
-  const attentionReads = createAttentionReadReceipts(storage);
+  const attentionReads = createAttentionReadReceipts(storage, reminders.markConversation);
   const browserConnection = browser?.open(config.storage.dataRoot, {
     storage,
     secrets: pluginSecrets,
