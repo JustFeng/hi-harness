@@ -26,6 +26,12 @@ export function historyDriver({ env = process.env }: GeminiOptions) {
             if (discard) messages.delete(id);
           }
         }
+        if (Array.isArray(row?.$patch?.removeIds)) {
+          for (const id of row.$patch.removeIds) {
+            if (typeof id === 'string') messages.delete(id);
+          }
+          continue;
+        }
         if (row?.type !== 'user' && row?.type !== 'gemini') continue;
         const id = typeof row.id === 'string' ? row.id : String(messages.size);
         const text = visibleText(row.displayContent ?? row.content);

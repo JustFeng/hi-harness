@@ -236,6 +236,17 @@ test('local references list, search and freeze only visible text without startin
       { $rewindTo: 'old' },
     ),
   );
+  await writeFile(
+    join(gemini, 'session-c.jsonl'),
+    log(
+      { sessionId: 'patched', projectHash: 'workspace' },
+      { id: 'removed-user', type: 'user', content: 'private question' },
+      { id: 'u', type: 'user', content: 'Question' },
+      { id: 'removed-reply', type: 'gemini', content: 'private answer' },
+      { id: 'a', type: 'gemini', content: 'Answer' },
+      { $patch: { removeIds: ['removed-user', 'removed-reply'] } },
+    ),
+  );
   const { client } = await startService(t, root, profiles);
   const sources = await client.referenceSources();
   assert.deepEqual(
@@ -258,7 +269,7 @@ test('local references list, search and freeze only visible text without startin
         ['session-11'],
       );
       assert.equal(items[0].project.name, 'work');
-    } else assert.equal(items.length, source.profileId === 'gemini' ? 2 : 1);
+    } else assert.equal(items.length, source.profileId === 'gemini' ? 3 : 1);
     for (const item of items) {
       assert.match(item.title, /^Question/);
       const ref = await client.prepareReference({ sourceId, id: item.id });
