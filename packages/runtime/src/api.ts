@@ -74,6 +74,8 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   cardTools?: 'host' | 'native';
   /** Whether this trusted Profile supports creating and continuing hi harness sidechats. */
   sidechat?: boolean;
+  /** Driver-declared native sidechat forks available without opening a connection. */
+  sidechatForks?: import('@hi-harness/harness-adapter').SidechatForkCapabilities;
   /** Whether this trusted Profile supports browsing and reading external native history. */
   nativeHistory?: boolean;
   /**
@@ -246,6 +248,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   ): ReturnType<import('@hi-harness/harness-adapter').Harness['workspace']>;
   /** Authorized profiles that support creating and continuing hi harness sidechats. */
   sidechatSources?(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
+  sidechatForkCapabilities?(
+    context: RequestContext,
+    profileId: string,
+  ): RuntimeProfileConfiguration['sidechatForks'];
   /** Authorized profiles that expose external native history browsing and reading. */
   historySources(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
   historyRoute?(
@@ -262,6 +268,16 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       cursor?: string;
     },
   ): Promise<import('@hi-harness/contracts').RuntimeHistorySessionPage>;
+  forkSidechat?(
+    context: RequestContext,
+    session: Pick<
+      import('@hi-harness/contracts').ConversationSession,
+      'nativeSessionId' | 'nativeSessionVersion' | 'profileId' | 'kind'
+    >,
+    lastTurnId: string | undefined,
+    beforeDispatch: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
+  ): Promise<string>;
   readHistorySession(
     context: RequestContext,
     profileId: string,

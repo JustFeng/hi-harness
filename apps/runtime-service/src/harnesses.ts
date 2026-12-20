@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
-import { createHarness, harnessModelProtocols, type Harness } from '@hi-harness/harness-adapter';
+import {
+  createHarness,
+  harnessModelProtocols,
+  harnessSidechatForks,
+  type Harness,
+} from '@hi-harness/harness-adapter';
 import {
   createRuntimeHost as createHost,
   type RuntimeProfileConfiguration as HostProfile,
@@ -50,7 +55,12 @@ function configureRuntimeProfile(
   profile: RuntimeProfileConfiguration,
   options: RuntimeHarnessOptions,
 ): HostProfile {
-  const { driver: configured, requireConnection, ...base } = profile;
+  const {
+    driver: configured,
+    requireConnection,
+    sidechatForks: registeredForks,
+    ...base
+  } = profile;
   if (
     !isRuntimeKind(profile.kind) ||
     (configured.kind !== 'registered' && configured.kind !== profile.kind)
@@ -132,8 +142,11 @@ function configureRuntimeProfile(
     configured.kind !== 'registered' &&
     referenceSource(configured, { profile, nativeHistory, geminiRoot, piSessionDir, entry });
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
+  const sidechatForks =
+    configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);
   return {
     ...base,
+    ...(sidechatForks && { sidechatForks }),
     managedCredentials:
       !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
     managedEntry:
