@@ -31,7 +31,11 @@ import {
   type ToolService,
 } from '@hi-harness/tools';
 import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
-import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import {
+  notifyGoal,
+  createGoalUpdateService,
+  hasAttentionReceipt,
+} from '@hi-harness/notifications';
 import { createRuntimeConversationService } from '@hi-harness/conversations';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
@@ -866,6 +870,7 @@ export async function assembleRuntime(
       profile.kind === 'codex' && (profile.codexHistoryHome || profile.requireConnection),
   );
   const bundle = createRuntimeConversationService({
+    hasAttentionReceipt,
     ...(localCodex?.kind === 'codex' && {
       externalCodex: {
         profileId: localCodex.profileId,

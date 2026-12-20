@@ -37,6 +37,10 @@ export function sidechatGroup(item: SidechatSummary) {
   return 'active';
 }
 
+export function sidechatStatus(item: SidechatSummary) {
+  return item.status === 'review' && item.autoSettled ? 'done' : item.status;
+}
+
 const labels: Record<string, string> = {
   codex: 'Codex',
   opencode: 'OpenCode',

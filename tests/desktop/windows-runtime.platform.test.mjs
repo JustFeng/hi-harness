@@ -163,6 +163,9 @@ test('Windows client bridge preserves large plugin trials and limits unrelated r
 });
 
 test('Windows client bridge forwards Runtime, approval, task and Goal draft requests', async (t) => {
+  const imagePath = '/v1/chat/conversations/c-1/messages/native%3A1%2Fabc/inline-images/0';
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -170,6 +173,12 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     return 'http://127.0.0.1:' + server.address().port;
   };
   const gateway = await start(async (request, response) => {
+    if (request.url === imagePath) {
+      assert.equal(request.headers.authorization, 'Bearer ' + identity.token);
+      assert.equal(request.headers['x-agent-id'], identity.agentId);
+      response.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from(png, 'base64'));
+      return;
+    }
     response.setHeader('content-type', 'application/json');
     if (
       request.url === '/v1/harness-installations/opencode/setup' &&
@@ -223,6 +232,12 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
+  const image = await fetch(origin + '/hh-api' + imagePath, { headers });
+  assert.deepEqual(await image.json(), {
+    status: 200,
+    headers: { 'content-type': 'image/png' },
+    bodyBase64: png,
+  });
   const archive = Buffer.alloc(96 * 1024).toString('base64');
   for (const trial of [{ trial: { archive }, inspect: true }, { trial: { archive } }]) {
     const uploaded = await post('install', trial);
@@ -278,6 +293,8 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
     403,
   );
   for (const route of [
+    imagePath + '?path=other',
+    imagePath + '0',
     '/v1/runtime-profiles?profileId=pi',
     '/v1/tasks?limit=20&section=unknown',
     '/v1/tasks?limit=20&view=needs_me&worker=agent',

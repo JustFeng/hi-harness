@@ -1,3 +1,4 @@
+import { inboxStatus, updateInbox, type InboxEntry } from './sidechat-inbox.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
@@ -54,37 +55,6 @@ type Edit = (
 ) & { anchor: HTMLButtonElement };
 type DragItem = { kind: 'session' | 'folder'; id: string };
 type SidebarError = { kind: 'load' | 'open' | 'move'; message: string };
-
-type InboxEntry = {
-  status: SidechatSummary['status'];
-  updatedAt: string;
-  seen: boolean;
-  inboxReturnAt?: number;
-};
-
-function updateInbox(
-  previous: ReadonlyMap<string, InboxEntry>,
-  sessions: SidechatSummary[],
-  selectedId: string | undefined,
-  now: number,
-) {
-  const next = new Map<string, InboxEntry>();
-  for (const { conversationId, status, createdAt, updatedAt = createdAt, archived } of sessions) {
-    if (archived) continue;
-    const last = previous.get(conversationId);
-    const returned = last?.status === 'running' && status !== 'running' && status !== undefined;
-    const seen =
-      selectedId === conversationId ||
-      (!returned && last?.seen === true && last.updatedAt === updatedAt && last.status === status);
-    const entry: InboxEntry = { status, updatedAt, seen };
-    if (!seen && status !== 'running') {
-      if (returned) entry.inboxReturnAt = now;
-      else if (last?.inboxReturnAt !== undefined) entry.inboxReturnAt = last.inboxReturnAt;
-    }
-    next.set(conversationId, entry);
-  }
-  return next;
-}
 
 function sidechatRelTime(iso: string) {
   const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
@@ -771,18 +741,11 @@ export function Sidechats({
   const externalItems: SidechatSummary[] = [];
   const returnAt = (session: SidechatSummary) =>
     inbox.get(session.conversationId)?.inboxReturnAt ?? 0;
-  const sessionStatusKind = (session: SidechatSummary) => {
-    const isSelected = selectedId === session.conversationId;
-    const entry = inbox.get(session.conversationId);
-    const seen = isSelected || entry?.seen;
-    return session.status === 'running'
-      ? ('running' as const)
-      : !seen && session.status === 'attention'
-        ? ('attention' as const)
-        : !seen && (session.status === 'review' || entry?.inboxReturnAt !== undefined)
-          ? ('review' as const)
-          : ('done' as const);
-  };
+  const sessionStatusKind = (session: SidechatSummary) =>
+    inboxStatus(
+      session,
+      selectedId === session.conversationId || !!inbox.get(session.conversationId)?.seen,
+    );
 
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const projectMetaMap = readProjectMeta();
@@ -852,17 +815,7 @@ export function Sidechats({
       const assignedFolder = session.folderId ? folderById.get(session.folderId) : undefined;
       const repoLabel = session.repo?.trim() || assignedFolder?.name || undefined;
       const isSelected = selectedId === session.conversationId;
-      const entry = inbox.get(session.conversationId);
-      const seen = isSelected || entry?.seen;
-      const statusKind = settled
-        ? 'done'
-        : session.status === 'running'
-          ? 'running'
-          : !seen && session.status === 'attention'
-            ? 'attention'
-            : !seen && (session.status === 'review' || entry?.inboxReturnAt !== undefined)
-              ? 'review'
-              : 'done';
+      const statusKind = settled ? 'done' : sessionStatusKind(session);
       const statusText =
         statusKind === 'running'
           ? t('desktop.sidechats.working')

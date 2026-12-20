@@ -6,6 +6,14 @@ import WebKit
 struct BridgeError: Error { let code: String }
 @main struct AttachmentChecks {
     @MainActor static func main() async throws {
+        let resource = "/v1/chat/conversations/c-1/messages/native%3A1%2Fabc%20%28%E5%9B%BE%29/inline-images/0"
+        precondition(DesktopLocation.allowsChatImage(verb: "GET", path: resource))
+        precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: resource))
+        for invalid in ["file:///tmp/test.png", resource + "?path=other", resource + "0", resource + "/..",
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: ".."),
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: "%00")] {
+            precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: invalid))
+        }
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("hh-attachment-test-" + UUID().uuidString)
         let outside = root.appendingPathExtension("outside")

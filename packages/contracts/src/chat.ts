@@ -51,6 +51,8 @@ export interface ChatMessage {
   clientMessageId?: string;
   role: 'user' | 'assistant';
   text: string;
+  /** Desktop keeps the original Markdown. Indices count all local images in this reply. */
+  inlineFileImages?: readonly { url: string; index: number }[];
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;

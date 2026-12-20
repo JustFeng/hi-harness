@@ -23,6 +23,7 @@ import {
   projectsFor,
   projectFor,
   sidechatGroup,
+  sidechatStatus,
   sidechatSource,
   sidechatKind,
 } from '../chat/sidechats';
@@ -175,19 +176,20 @@ export function NavigationDrawer({
   };
   const renderChat = (item: SidechatSummary) => {
     const selected = item.conversationId === current?.conversationId;
-    const status =
-      item.status === 'attention'
+    const status = sidechatStatus(item);
+    const statusLabel =
+      status === 'attention'
         ? t('chat.sidechat.attention')
-        : item.status === 'running'
+        : status === 'running'
           ? t('chat.sidechat.working')
-          : item.status === 'review' && !item.autoSettled
+          : status === 'review'
             ? t('chat.sidechat.review')
-            : item.status === 'done'
+            : status === 'done'
               ? t('chat.completed')
               : undefined;
     const subtitle = [
       sidechatSource(item, sidechats),
-      status,
+      statusLabel,
       !project && !item.folderId && projectFor(item, projects)?.name,
     ]
       .filter(Boolean)
@@ -203,7 +205,7 @@ export function NavigationDrawer({
           compact
           title={item.title || t('chat.sidechat.untitled')}
           subtitle={subtitle}
-          leading={<RuntimeIcon kind={sidechatKind(item, sidechats)} status={item.status} />}
+          leading={<RuntimeIcon kind={sidechatKind(item, sidechats)} status={status} />}
           active={selected}
           onPress={() => onSelectSidechat(item)}
           trailing={

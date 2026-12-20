@@ -19,7 +19,7 @@ export {
 } from './progress-inline-images.js';
 
 export { createAttentionReader } from './checkpoint.js';
-export { createAttentionReadReceipts } from './read-receipts.js';
+export { createAttentionReadReceipts, hasAttentionReceipt } from './read-receipts.js';
 export { projectAttention } from './attention.js';
 export {
   createOutputService,

@@ -1,4 +1,5 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
+import { readChatInlineImage } from '@hi-harness/client-sdk';
 import {
   desktopBridge,
   installedWindows,
@@ -103,36 +104,54 @@ export function attachmentSummary(text: string): string {
 const imagePreviews = new Map<string, string>();
 const imageRequests = new Map<string, Promise<string>>();
 let previewBytes = 0;
+async function readInlinePreview(path: string, identity: string | null) {
+  const { mimeType, base64 } = await readChatInlineImage(path, async (url) => {
+    if (!identity) throw new Error('identity_changed');
+    if (desktopBridge())
+      return attachmentRequest('chatRequest', { path: url, verb: 'GET' }, identity);
+    const response = await fetch('/hh-api' + url, {
+      headers: { 'x-hh-identity': identity },
+      redirect: 'error',
+    });
+    if (!response.ok) throw new Error('image_unavailable');
+    return response.json();
+  });
+  return `data:${mimeType};base64,${base64}`;
+}
+
 function readImagePreview(
   key: string,
   path: string,
   identity: string | null,
   messageImage: boolean,
   conversationId: string | undefined,
+  inline: boolean,
 ) {
   const pending = imageRequests.get(key);
   if (pending) return pending;
   const request = (
-    windowsHost() && identity
-      ? fetch(
-          '/hh-attachments/image?' +
-            new URLSearchParams({
-              path,
-              ...(messageImage && { message: 'true' }),
-              ...(conversationId && { conversationId }),
-            }),
-          {
-            headers: { 'x-hh-identity': identity },
-          },
-        ).then(async (response) => {
-          if (!response.ok) throw new Error('image_unavailable');
-          return (await response.json()) as string;
-        })
-      : attachmentRequest<string>(
-          messageImage ? 'readMessageImage' : 'readImage',
-          { path, ...(conversationId ? { conversationId } : {}) },
-          identity,
-        )
+    inline
+      ? readInlinePreview(path, identity)
+      : windowsHost() && identity
+        ? fetch(
+            '/hh-attachments/image?' +
+              new URLSearchParams({
+                path,
+                ...(messageImage && { message: 'true' }),
+                ...(conversationId && { conversationId }),
+              }),
+            {
+              headers: { 'x-hh-identity': identity },
+            },
+          ).then(async (response) => {
+            if (!response.ok) throw new Error('image_unavailable');
+            return (await response.json()) as string;
+          })
+        : attachmentRequest<string>(
+            messageImage ? 'readMessageImage' : 'readImage',
+            { path, ...(conversationId ? { conversationId } : {}) },
+            identity,
+          )
   )
     .then((source) => {
       if (identity !== desktopIdentity()) throw new Error('identity_changed');
@@ -155,16 +174,18 @@ export function ChatImage({
   name,
   conversationId,
   messageImage = false,
+  inline = false,
   linked = false,
 }: {
   path: string;
   name: string;
   conversationId?: string | undefined;
   messageImage?: boolean;
+  inline?: boolean;
   linked?: boolean;
 }) {
   const identity = desktopIdentity();
-  const key = JSON.stringify([identity, path, messageImage, conversationId]);
+  const key = JSON.stringify([identity, path, messageImage, conversationId, inline]);
   const [loaded, setLoaded] = useState<{ key: string; source: string }>();
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -173,7 +194,7 @@ export function ChatImage({
     if (source) return;
     let active = true;
     setError('');
-    readImagePreview(key, path, identity, messageImage, conversationId).then(
+    readImagePreview(key, path, identity, messageImage, conversationId, inline).then(
       (value) => {
         if (active && identity === desktopIdentity()) setLoaded({ key, source: value });
       },
@@ -184,7 +205,8 @@ export function ChatImage({
     return () => {
       active = false;
     };
-  }, [identity, key, path, source, messageImage, conversationId]);
+  }, [identity, key, path, source, messageImage, conversationId, inline]);
+  if (inline && error) return <span title={error}>{name}</span>;
   const content = source ? (
     <img src={source} alt={name} />
   ) : (
@@ -195,7 +217,10 @@ export function ChatImage({
       {!error && <LoadingSpinner />}
     </span>
   );
-  const imageData = { 'data-image-path': path, 'data-message-image': messageImage || undefined };
+  // A message resource is not a local path for native file actions or the context menu.
+  const imageData = inline
+    ? {}
+    : { 'data-image-path': path, 'data-message-image': messageImage || undefined };
   return (
     <span className="chat-image" {...(linked ? imageData : {})}>
       {linked ? (
@@ -207,7 +232,7 @@ export function ChatImage({
           aria-label={t('desktop.attachments.openImagePreview', { name })}
           disabled={!source}
           onClick={() =>
-            windowsHost()
+            inline || windowsHost()
               ? setExpanded(true)
               : void attachmentRequest(messageImage ? 'previewMessageImage' : 'previewImage', {
                   path,

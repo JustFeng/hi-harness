@@ -3483,6 +3483,15 @@ export function ChatView({
                       <MessageMarkdown
                         text={message.text}
                         conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
+                        imageSource={
+                          chat && message.inlineFileImages?.length
+                            ? {
+                                conversationId: chat.conversationId,
+                                messageId: message.id,
+                                images: message.inlineFileImages,
+                              }
+                            : undefined
+                        }
                         assistantMessage
                       />
                     ) : message.cardResponse ? (

@@ -162,7 +162,9 @@ const sidechatReviewWindowMs = 24 * 60 * 60_000;
 
 async function sidechatActivity(
   tx: StorageTransaction,
+  context: RequestContext,
   conversationId: string,
+  hasReceipt: RuntimeConversationOptions['hasAttentionReceipt'],
 ): Promise<Pick<SidechatSummary, 'status' | 'updatedAt'>> {
   // The empty message window selects just nonterminal turns and the latest turn by index.
   // A native session may stay open between turns, or not exist yet for an accepted message.
@@ -171,20 +173,20 @@ async function sidechatActivity(
     conversationId,
     windowMessageIds: [],
   });
-  const turns = work.map(({ value }) => value.view);
-  const current = turns.find((turn) =>
+  const current = work.find(({ value: { view: turn } }) =>
     ['starting', 'running', 'awaiting_approval', 'cancelling', 'unknown_outcome'].includes(
       turn.state,
     ),
   );
-  const queued = turns.find((turn) => turn.state === 'queued');
-  const turn = current ?? queued ?? turns.at(-1);
-  if (!turn) return { status: 'done' };
+  const queued = work.find(({ value }) => value.view.state === 'queued');
+  const selected = current ?? queued ?? work.at(-1);
+  if (!selected) return { status: 'done' };
 
+  const { view: turn, outputIds } = selected.value;
   let { state, updatedAt } = turn;
-  if (current?.runId && state !== 'unknown_outcome' && state !== 'cancelling') {
+  if (current && turn.runId && state !== 'unknown_outcome' && state !== 'cancelling') {
     // Approval and terminal events are saved before the queue reconciles its turn.
-    const [record] = await tx.getConversationRuns([current.runId]);
+    const [record] = await tx.getConversationRuns([turn.runId]);
     const run = record?.value;
     if (run?.conversationId === conversationId) {
       state = run.status;
@@ -197,15 +199,27 @@ async function sidechatActivity(
     case 'unknown_outcome':
       return { status: 'attention', updatedAt };
     case 'succeeded':
-    case 'cancelled':
-      if (queued) return { status: 'running', updatedAt: queued.updatedAt };
-      return {
-        status:
-          state === 'succeeded' && Date.now() - Date.parse(updatedAt) < sidechatReviewWindowMs
-            ? 'review'
-            : 'done',
-        updatedAt,
-      };
+    case 'cancelled': {
+      if (queued) return { status: 'running', updatedAt: queued.value.view.updatedAt };
+      const recent = Date.now() - Date.parse(updatedAt) < sidechatReviewWindowMs;
+      if (state !== 'succeeded' || !recent) return { status: 'done', updatedAt };
+      if (hasReceipt && turn.runId) {
+        // Output item IDs are not message IDs. Only legacy finals use the synthetic ID.
+        const [reply] = outputIds.length
+          ? await tx.conversationRows<MessageView>({
+              kind: 'messages',
+              conversationId,
+              originRunId: turn.runId,
+              latest: true,
+              limit: 1,
+            })
+          : [];
+        const messageId = outputIds.length ? reply?.value.messageId : 'assistant-' + turn.runId;
+        if (messageId && (await hasReceipt(tx, context, conversationId, messageId)))
+          return { status: 'done', updatedAt };
+      }
+      return { status: 'review', updatedAt };
+    }
     default:
       return { status: 'running', updatedAt };
   }
@@ -2653,7 +2667,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (sessions.length) {
         await options.storage.transaction(context, async (tx) => {
           for (const session of sessions) {
-            Object.assign(session, await sidechatActivity(tx, session.conversationId));
+            Object.assign(
+              session,
+              await sidechatActivity(
+                tx,
+                context,
+                session.conversationId,
+                options.hasAttentionReceipt,
+              ),
+            );
           }
         });
         // Auto-settle completed sidechats whose outcome was already spoken back to Main Chat.
@@ -2680,6 +2702,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               );
             });
             if (spoken) {
+              session.status = 'done';
               session.autoSettled = true;
               session.settledReason = 'spoken_to_main';
             }

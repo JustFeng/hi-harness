@@ -198,8 +198,12 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
             if (invalidateOnly && ws.readyState === WebSocket.OPEN)
               stopThemeUpdates = deps.themes?.subscribe(context, send);
             if (invalidateOnly && ws.readyState === WebSocket.OPEN && deps.attentionReads) {
-              stopReadUpdates = deps.attentionReads.subscribe(context, () =>
-                send({ type: 'invalidate', cursor, conversationIds: [] }),
+              stopReadUpdates = deps.attentionReads.subscribe(context, (sidechatId) =>
+                send({
+                  type: 'invalidate',
+                  cursor,
+                  conversationIds: sidechatId ? [sidechatId] : [],
+                }),
               );
               // Cover a receipt that arrived between the initial HTTP read and subscription.
               if (typeof input['cursor'] === 'string')

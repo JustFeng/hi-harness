@@ -1,4 +1,5 @@
 import { petAssetsMaxBytes, petZipMaxBytes } from '@hi-harness/contracts';
+import { isChatInlineImagePath } from '@hi-harness/contracts/chat-attachment';
 import { isVisibleDirectoryName } from '@hi-harness/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
@@ -221,6 +222,16 @@ export function desktopAccounts(
                   : 120_000,
         ),
     });
+    if (response.ok && method === 'GET' && isChatInlineImagePath(path)) {
+      const mime = response.headers.get('content-type') ?? '';
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(mime)) throw error('image_unavailable');
+      const bytes = Buffer.from(await response.arrayBuffer());
+      return {
+        status: response.status,
+        headers: { 'content-type': mime },
+        bodyBase64: bytes.toString('base64'),
+      };
+    }
     const value = await response.json();
     if (!response.ok)
       throw error(
@@ -741,6 +752,7 @@ export function desktopAccounts(
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/(?:revoke|rename)$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !(request.method === 'GET' && isChatInlineImagePath(target)) &&
             !browserRoute &&
             !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
             !receiptRoute &&

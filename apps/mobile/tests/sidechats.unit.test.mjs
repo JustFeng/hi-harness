@@ -17,7 +17,17 @@ import {
   sidechatKind,
   sidechatProfiles,
   sidechatSource,
+  sidechatStatus,
 } from '../dist/features/chat/sidechats.js';
+
+test('a settled side chat clears only the unread indicator', () => {
+  assert.equal(sidechatStatus({ status: 'review' }), 'review');
+  assert.equal(sidechatStatus({ status: 'review', autoSettled: true }), 'done');
+  for (const status of ['done', 'running', 'attention']) {
+    assert.equal(sidechatStatus({ status, autoSettled: true }), status);
+  }
+  assert.equal(sidechatStatus({}), undefined);
+});
 
 test('workers keep their actual source, project and lifecycle across mixed harnesses', () => {
   const a = {

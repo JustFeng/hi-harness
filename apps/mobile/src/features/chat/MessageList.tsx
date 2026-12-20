@@ -30,7 +30,7 @@ import { EmptyState, ErrorState, HaiAvatar, LoadingState, MobileIcon } from '../
 import type { FailedSendItem } from '../../state/app-state';
 import { linkedArtifact } from '../../ui/markdown';
 import { RuntimeIcon } from './RuntimeIcon';
-import { sidechatKind, sidechatMatcher, sidechatSource } from './sidechats';
+import { sidechatKind, sidechatMatcher, sidechatSource, sidechatStatus } from './sidechats';
 import { runLinks, visibleReplyIds } from './chat-projection';
 import { createImageViewport } from './image-viewport';
 import {
@@ -315,7 +315,7 @@ export function MessageList({
                   <RuntimeIcon
                     kind={sidechatKind(s, sidechats ?? null)}
                     size={18}
-                    status={s.status}
+                    status={sidechatStatus(s)}
                   />
                   <Text
                     style={[

@@ -1,6 +1,7 @@
 import {
   dataScopeKey,
   type AttentionSnapshot,
+  type ConversationView,
   type MessageView,
   type RequestContext,
 } from '@hi-harness/contracts';
@@ -11,12 +12,13 @@ const receipt = (ctx: RequestContext, conversationId: string, messageId: string)
   JSON.stringify([ctx.principalId, conversationId, messageId]);
 
 export function createAttentionReadReceipts(storage: StorageService) {
-  const listeners = new Map<string, Set<() => void>>();
+  type Listener = (sidechatId?: string) => void;
+  const listeners = new Map<string, Set<Listener>>();
   const scope = (ctx: RequestContext) => JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
   return {
-    subscribe(ctx: RequestContext, notify: () => void) {
+    subscribe(ctx: RequestContext, notify: Listener) {
       const id = scope(ctx);
-      const group = listeners.get(id) ?? new Set();
+      const group = listeners.get(id) ?? new Set<Listener>();
       group.add(notify);
       listeners.set(id, group);
       return () => {
@@ -68,9 +70,11 @@ export function createAttentionReadReceipts(storage: StorageService) {
             expectedRevision: null,
             value: true,
           });
-        return visible.size > 0;
+        if (!visible.size) return false;
+        const view = await tx.get<ConversationView>('conversation-views', conversationId);
+        return { sidechatId: view?.value.purpose === 'history' ? conversationId : undefined };
       });
-      if (changed) for (const notify of listeners.get(scope(ctx)) ?? []) notify();
+      if (changed) for (const notify of listeners.get(scope(ctx)) ?? []) notify(changed.sidechatId);
     },
     async annotate(ctx: RequestContext, snapshot: AttentionSnapshot): Promise<AttentionSnapshot> {
       const candidates = snapshot.items.filter(

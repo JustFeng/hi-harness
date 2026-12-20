@@ -171,6 +171,13 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  /** Check a visible reply in the same scoped transaction as the sidechat turn. */
+  hasAttentionReceipt?(
+    tx: import('@hi-harness/storage').StorageTransaction,
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+  ): Promise<boolean>;
   /** Host-selected local history. Only visible to contexts authorized for this Codex profile. */
   externalCodex?: { profileId: string; home: string };
   prepareSessionInstructions?(

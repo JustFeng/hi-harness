@@ -2,6 +2,7 @@ import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -15,8 +16,15 @@ import { createChatClient, createGatewayClient } from '../../packages/client-sdk
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
-import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
-import { createAttentionReader } from '../../packages/notifications/dist/index.js';
+import {
+  attachmentMarkdown,
+  chatInlineImagePath,
+} from '../../packages/contracts/dist/chat-attachment.js';
+import {
+  createAttentionReader,
+  createAttentionReadReceipts,
+  hasAttentionReceipt,
+} from '../../packages/notifications/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 import { createSidechatDispatchToolService } from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
@@ -249,7 +257,7 @@ test('inline images are bound to the visible assistant message and its original 
     {
       conversationId,
       clientMessageId: 'test-images',
-      text: '![request](diagram.png)',
+      text: '![request](file:///workspace/diagram.png)',
     },
     'receipt',
   );
@@ -265,6 +273,9 @@ test('inline images are bound to the visible assistant message and its original 
   );
   await mkdir(workspace);
   await writeFile(join(workspace, 'diagram.png'), png);
+  const file = join(workspace, '图 A.png');
+  await writeFile(file, png);
+  const localURL = pathToFileURL(file).href;
   await writeFile(join(workspace, 'invalid.png'), 'invalid');
   await writeFile(join(dataRoot, 'outside.png'), png);
   await symlink(
@@ -285,6 +296,12 @@ test('inline images are bound to the visible assistant message and its original 
     '![link](linked/outside.png)',
     'diagram.png',
     '`![example](diagram.png)`',
+    '![File](' + localURL + ')',
+    '[Location](' + localURL + ')',
+    '![outside](' + pathToFileURL(join(dataRoot, 'outside.png')).href + ')',
+    '![network](file://other/share.png)',
+    '![invalid](file:///work/%xx.png)',
+    '`![example](' + localURL + ')`',
   ].join('\n\n');
   const { messageId } = await bundle.conversations.appendExternalMessage(owner, {
     conversationId,
@@ -305,7 +322,55 @@ test('inline images are bound to the visible assistant message and its original 
   const read = (index) => images.read(owner, conversationId, messageId, index);
   assert.deepEqual(await read(0), { mimeType: 'image/png', bytes: png });
   assert.deepEqual(await read(1), { mimeType: 'image/png', bytes: png });
-  for (const index of [2, 3, 4, 5, 6]) await assert.rejects(read(index), { code: 'not_found' });
+  for (const index of [2, 3, 4, 5, 7, 8, 9, 10])
+    await assert.rejects(read(index), { code: 'not_found' });
+  const handler = createApplicationHandler(
+    { conversations: bundle.chat, chatInlineImages: images, authenticate: async () => owner },
+    () => 'http://localhost',
+  );
+  const get = async (url, deviceSession = false) => {
+    let body;
+    let headers;
+    await handler(
+      {
+        method: 'GET',
+        url,
+        deviceSession,
+        headers: { host: 'localhost', authorization: 'Bearer fixture' },
+      },
+      {
+        writeHead(status, values) {
+          assert.equal(status, 200);
+          headers = values;
+        },
+        end(value) {
+          body = value;
+        },
+      },
+    );
+    return { body, headers };
+  };
+  const history = '/v1/chat/conversations/' + conversationId;
+  const desktop = JSON.parse((await get(history)).body).messages;
+  const reply = desktop.find((message) => message.id === messageId);
+  assert.equal(reply.text, original);
+  assert.deepEqual(reply.inlineFileImages, [
+    { url: localURL, index: 6 },
+    { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
+  ]);
+  assert.equal(
+    desktop.find((message) => message.id === user.messageId).inlineFileImages,
+    undefined,
+  );
+  const mobile = JSON.parse((await get(history, true)).body).messages.find(
+    (message) => message.id === messageId,
+  );
+  const path = chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[0].index);
+  assert.ok(mobile.text.includes('![File](' + path + ')'));
+  assert.equal(mobile.inlineFileImages, undefined);
+  const preview = await get(path);
+  assert.equal(preview.headers['Content-Type'], 'image/png');
+  assert.deepEqual(Buffer.from(preview.body), png);
   await assert.rejects(read(-1), { code: 'invalid_request' });
   await assert.rejects(images.read(owner, conversationId, user.messageId, 0), {
     code: 'not_found',
@@ -474,6 +539,7 @@ for (const [outcome, expected] of [
     const bundle = createRuntimeConversationService({
       storage,
       runtimes,
+      hasAttentionReceipt,
       runtimeProfileId: 'codex',
       pollIntervalMs: 10,
     });
@@ -570,7 +636,43 @@ for (const [outcome, expected] of [
       ),
     );
     if (outcome === 'succeeded') {
-      const nextDay = Date.parse(completed.updatedAt) + 24 * 60 * 60_000;
+      const reads = createAttentionReadReceipts(storage);
+      const invalidations = [];
+      t.after(reads.subscribe(owner, (id) => invalidations.push(id)));
+      const latestReply = async () => (await chat.get(owner, conversationId)).messages.at(-1);
+      const firstReply = await latestReply();
+      assert.equal(firstReply.role, 'assistant');
+      await reads.mark({ ...owner, principalId: 'other' }, conversationId, [firstReply.id]);
+      assert.equal((await row()).status, 'review');
+      await reads.mark(owner, conversationId, [firstReply.id]);
+      assert.equal((await row('?limit=50')).status, 'done');
+      assert.equal((await row()).status, 'done');
+      await reads.mark(owner, conversationId, [firstReply.id]);
+      assert.deepEqual(invalidations, [conversationId]);
+
+      await chat.append(owner, { conversationId, text: 'Next', clientMessageId: 'next' });
+      await eventually(async () => {
+        const reply = await latestReply();
+        return reply.role === 'assistant' && reply.id !== firstReply.id;
+      });
+      const second = await row();
+      assert.equal(second.status, 'review');
+      await bundle.conversations.appendExternalMessage(owner, {
+        conversationId: main.conversationId,
+        messageKey: 'worker-report',
+        sourceRef: 'speak:' + main.conversationId + ':main-run',
+        text: 'Finished ' + conversationId,
+      });
+      const settled = await row();
+      assert.equal(settled.autoSettled, true);
+      assert.equal(settled.status, 'done');
+      assert.equal(settled.settledReason, 'spoken_to_main');
+      await chat.append(owner, { conversationId, text: 'Again', clientMessageId: 'again' });
+      const last = await eventually(async () => {
+        const item = await row();
+        return item.status === 'review' && item;
+      });
+      const nextDay = Date.parse(last.updatedAt) + 24 * 60 * 60_000;
       t.mock.method(Date, 'now', () => nextDay);
       assert.equal((await row()).status, 'done');
     }

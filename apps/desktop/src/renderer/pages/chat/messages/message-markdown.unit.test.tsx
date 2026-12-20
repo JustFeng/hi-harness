@@ -94,6 +94,37 @@ test('local attachment paths survive spaces and Markdown delimiters without form
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
 });
 
+test('assistant file images use only the mapped reply resource and never a native file action', () => {
+  const target = 'file:///work/图%20A.png';
+  const text = [
+    '![Diagram](' + target + ')',
+    '[Location](' + target + ')',
+    '![Unmapped](file:///outside/other.png)',
+    '![Injected](/v1/chat/conversations/other/messages/m/inline-images/0)',
+    '\x60![Example](' + target + ')\x60',
+  ].join('\n\n');
+  const imageSource = {
+    conversationId: 'c',
+    messageId: 'm',
+    images: [{ url: new URL(target).href, index: 1 }],
+  };
+  const html = renderToStaticMarkup(
+    <MessageMarkdown text={text} assistantMessage imageSource={imageSource} />,
+  );
+  assert.equal(html.match(/class="chat-image"/g)?.length, 1);
+  assert.match(html, /Location/);
+  assert.match(html, /Unmapped/);
+  assert.match(html, /Injected/);
+  assert.match(html, /<code>!\[Example\]/);
+  assert.doesNotMatch(html, /data-image-path=|markdown-file-link|href=|src="file:/);
+  for (const message of [
+    <MessageMarkdown key="unmapped" text={text} assistantMessage />,
+    <MessageMarkdown key="non-assistant" text={text} imageSource={imageSource} />,
+  ]) {
+    assert.doesNotMatch(renderToStaticMarkup(message), /class="chat-image"|data-image-path=/);
+  }
+});
+
 test('CJK punctuation supports emphasis without changing code or link destinations', () => {
   const text =
     '中国古代律学称之为**“往而不返”**。也称*「示例」*。 `**“原文”**` [示例](https://example.org/a_b)';
