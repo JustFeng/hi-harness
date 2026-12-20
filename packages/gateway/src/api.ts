@@ -71,6 +71,18 @@ export interface GatewayDependencies {
   status: GatewayStatus;
   debug?: boolean;
   plugins?: PluginHost;
+  /** Only the verified device-key listener receives this capability. */
+  pairedVoice?(
+    context: RequestContext,
+    path:
+      | '/capabilities'
+      | '/live/start'
+      | '/live/exchange'
+      | '/live/end'
+      | '/live/text'
+      | '/live/summary',
+    body: import('@hi-harness/contracts').JsonValue,
+  ): Promise<import('@hi-harness/contracts').PluginHttpResponse>;
   canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
   /** Verifies a host-management credential independently of any account session. */
   canManageHost?(credential: string): Promise<boolean>;

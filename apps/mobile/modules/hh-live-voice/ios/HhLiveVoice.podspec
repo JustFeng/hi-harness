@@ -1,0 +1,22 @@
+Pod::Spec.new do |s|
+  s.name           = 'HhLiveVoice'
+  s.version        = '1.0.0'
+  s.summary        = 'Voice conversation audio for hi harness'
+  s.description    = 'Captures and plays mono PCM for live voice calls.'
+  s.license        = 'MIT'
+  s.author         = 'hi harness'
+  s.homepage       = 'https://github.com/hi-harness/hi-harness'
+  s.platforms      = { :ios => '15.1' }
+  s.swift_version  = '5.9'
+  s.source         = { git: '' }
+  s.static_framework = true
+
+  s.dependency 'ExpoModulesCore'
+
+  s.pod_target_xcconfig = {
+    'DEFINES_MODULE' => 'YES',
+    'SWIFT_COMPILATION_MODE' => 'wholemodule'
+  }
+
+  s.source_files = "**/*.{h,m,swift}"
+end

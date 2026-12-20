@@ -29,10 +29,14 @@ export { createManagedPets } from './managed-pets.js';
 export { resolveDecisionPreset } from './decision-preset.js';
 export { readMediaResponse } from './media-response.js';
 
-export { registerSpeechInput, registerSpeechOutput } from './speech-http.js';
+export {
+  registerSpeechInput,
+  registerSpeechOutput,
+  registerRoute as registerSpeechRoute,
+} from './speech-http.js';
 export { synthesizeSpeech, transcribeFile, speechProvider } from './speech-protocol.js';
 
-export { mediaServices } from './media-providers.js';
+export { mediaServices, isOpenAiLiveEndpoint, isOpenAiLiveModel } from './media-providers.js';
 export type { MediaKind, MediaService } from './media-providers.js';
 export type { MediaModelSettingsOptions } from './media-model-settings.js';
 export type { SpeechInputAdapters, SpeechOutputAdapters } from './speech-http.js';

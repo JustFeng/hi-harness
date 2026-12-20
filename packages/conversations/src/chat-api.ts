@@ -9,6 +9,8 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  /** Record an explicit note without starting, steering or feeding a future turn. */
+  recordOnly?: true;
   bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;

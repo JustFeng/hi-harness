@@ -4,6 +4,7 @@ import type { JsonValue } from '@hi-harness/contracts';
 
 // Match the existing 24px outline microphone and playback controls.
 const mediaIcons = {
+  live: '<path d="M6.6 3H4.4A1.8 1.8 0 0 0 2.6 5 18.5 18.5 0 0 0 19 21.4a1.8 1.8 0 0 0 2-1.8v-2.2a2 2 0 0 0-1.4-1.9l-3.2-1a2 2 0 0 0-2 .5l-1.3 1.3a14.6 14.6 0 0 1-5.4-5.4L9 9.6a2 2 0 0 0 .5-2l-1-3.2A2 2 0 0 0 6.6 3Z"/>',
   image:
     '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 16 5-5 4 4 3-3 6 6"/>',
   asr: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
@@ -224,10 +225,13 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         ${definition.kind === 'asr' ? `<label class="settings-form-field" data-realtime>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<input name="realtimeModel" spellcheck="false"></label><label class="settings-form-field" data-realtime-choice>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<select name="realtimeModelChoice"></select></label>` : ''}
         ${definition.kind === 'tts' ? `<div class="media-model-voice-row"><label class="settings-form-field">${locale === 'en' ? 'Voice ID' : '音色 ID'}<input name="voice" spellcheck="false"></label><label class="settings-form-field" data-voice-choice>${locale === 'en' ? 'Voice' : '音色'}<select name="voiceChoice"></select></label><div class="media-model-preview"><button type="button" class="media-model-text-action" data-preview>${locale === 'en' ? 'Preview voice' : '试听音色'}</button><small class="media-preview-status" data-preview-status role="status" aria-live="polite"></small></div></div>` : ''}
         ${definition.kind === 'asr' ? `<label class="settings-form-field" data-language>${locale === 'en' ? 'Common languages' : '常用语言'}<select name="language"></select></label>` : ''}
+        ${definition.kind === 'live' && ctx.mountMicrophoneTest ? '<div data-microphone-test></div>' : ''}
         <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
         <p role="status" aria-live="polite"></p></div>
         <footer class="settings-form-actions"><button type="button" class="media-model-clear" data-clear>${t.clear}</button><button type="button" data-cancel>${t.cancel}</button><button type="submit"></button></footer></form>`;
       const form = modal.querySelector('form')!;
+      const testHost = form.querySelector<HTMLElement>('[data-microphone-test]');
+      const microphone = testHost && ctx.mountMicrophoneTest?.(testHost);
       const key = form.elements.namedItem('key') as HTMLInputElement;
       const provider = form.elements.namedItem('provider') as HTMLSelectElement;
       const builtinChoice = form.querySelector<HTMLInputElement>('[value="native"]');
@@ -240,7 +244,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         };
       }
       for (const service of services) provider.add(new Option(service.name, service.url));
-      provider.add(new Option(custom, 'custom'));
+      if (definition.kind !== 'live') provider.add(new Option(custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
       const enabled = form.elements.namedItem('enabled') as HTMLInputElement;
       const model = form.elements.namedItem('model') as HTMLSelectElement;
@@ -657,6 +661,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         if (busy) e.preventDefault();
       };
       modal.onclose = () => {
+        microphone?.unmount();
         stopPreview();
         key.value = '';
         enabledSwitch?.unmount();

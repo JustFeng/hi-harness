@@ -2,6 +2,7 @@ import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
 import { hhMobileMetrics } from '@hi-harness/design-tokens';
 
 export type MobileIconName =
+  | 'phone'
   | 'menu'
   | 'chevron-down'
   | 'chevron-right'
@@ -76,6 +77,15 @@ export function MobileIcon({
   };
 
   switch (name) {
+    case 'phone':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path
+            d="M6.8 3H4.7C3.5 3 2.7 4 2.9 5.2c1.2 8.1 7.8 14.7 15.9 15.9 1.2.2 2.2-.6 2.2-1.8v-2.1c0-.8-.5-1.6-1.3-1.9l-3.2-1.2a2 2 0 0 0-2 .4l-1.2 1.2a16.4 16.4 0 0 1-5-5l1.2-1.2a2 2 0 0 0 .4-2L8.7 4.3C8.4 3.5 7.6 3 6.8 3Z"
+            {...stroke}
+          />
+        </Svg>
+      );
     case 'menu':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24">

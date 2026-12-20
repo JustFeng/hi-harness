@@ -47,6 +47,7 @@ export function Composer({
   onOpenAdd,
   onOpenModel,
   onOpenPermission,
+  onOpenVoice,
   onSend,
   onSteer,
   onStop,
@@ -69,6 +70,7 @@ export function Composer({
   onOpenAdd(): void;
   onOpenModel(): void;
   onOpenPermission(): void;
+  onOpenVoice?: (() => void) | undefined;
   onSend(): void;
   onSteer(): void;
   onStop(): void;
@@ -289,6 +291,14 @@ export function Composer({
             editable={!submitting}
             style={[styles.input, theme.typography.body, { color: theme.colors.inkStrong }]}
           />
+          {onOpenVoice && (
+            <IconButton
+              icon="phone"
+              accessibilityLabel={t('voice.title')}
+              onPress={onOpenVoice}
+              color={theme.colors.inkMuted}
+            />
+          )}
           <Pressable
             disabled={action.disabled}
             onPress={handlePrimaryPress}

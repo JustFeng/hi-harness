@@ -550,6 +550,8 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
     ['GET', '/v1/direct-access/status'],
     ['POST', '/v1/direct-access/settings'],
     ['GET', '/v1/plugins'],
+    ['GET', '/v1/plugins/openai-live/http/capabilities'],
+    ['POST', '/v1/plugins/openai-live/http/live/start'],
     ['GET', '/v1/plugins/catalog'],
     ['POST', '/v1/diagnostics/export'],
     ['GET', '/v1/me/workspace'],
@@ -577,6 +579,8 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   // route on loopback (403), while regular Desktop account_session keeps full local access.
   for (const [method, path] of [
     ['GET', '/v1/plugins'],
+    ['GET', '/v1/plugins/openai-live/http/capabilities'],
+    ['POST', '/v1/plugins/openai-live/http/live/start'],
     ['GET', '/v1/plugins/catalog'],
     ['GET', '/v1/devices'],
     ['POST', '/v1/devices/pairing'],
@@ -1219,6 +1223,8 @@ test('publicUrl with CA-signed TLS emits trustMode=ca (no fp) and enforces cross
     ['GET', '/v1/me/workspace'],
     ['GET', '/v1/debug/traces'],
     ['GET', '/v1/plugins'],
+    ['GET', '/v1/plugins/openai-live/http/capabilities'],
+    ['POST', '/v1/plugins/openai-live/http/live/start'],
     ['GET', '/v1/devices'],
     ['POST', '/v1/devices/pairing'],
     ['GET', '/v1/direct-access/status'],

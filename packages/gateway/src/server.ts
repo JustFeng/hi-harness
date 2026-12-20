@@ -25,6 +25,8 @@ import {
   DrainInterceptor,
   HealthController,
   PluginController,
+  PairedVoiceController,
+  pairedVoiceRoute,
   PetController,
   publicError,
   respond,
@@ -285,7 +287,7 @@ async function startListener(
     ? [
         ConversationController,
         AccountController,
-        ...(encryptedTransport ? [] : [DeviceOnboardingController]),
+        ...(encryptedTransport ? [PairedVoiceController] : [DeviceOnboardingController]),
       ]
     : [
         HealthController,
@@ -388,6 +390,7 @@ async function startListener(
     if (
       isDirectAccess &&
       !deviceProfile &&
+      !(encryptedTransport && pairedVoiceRoute(request.method, request.url)) &&
       !(encryptedDirect && request.method === 'POST' && pathname === '/v1/e2ee/rpc') &&
       !isDirectAccessRouteAllowed(request.method ?? '', pathname)
     ) {

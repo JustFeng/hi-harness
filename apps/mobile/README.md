@@ -9,6 +9,12 @@ Native iOS and Android client for hi harness built with React Native and Expo (C
 - **UI Workbench (`src/workbench/`)**: Built-in development catalog to inspect primitives and domain components in light/dark mode and English/Simplified Chinese.
 - **CI isolation**: Root `pnpm check` verifies workspace boundaries, formatting, and TypeScript without requiring Xcode or the Android SDK. Mobile bundling and unit checks run via `pnpm mobile:check`.
 
+### Voice conversation / 实时语音对话
+
+The iOS custom build includes the local `HhLiveVoice` module. The phone control in main chat requires a ready `openai-live` capability. Pair the iPhone using Direct E2EE or Hub. The encrypted device gateway permits the Live capability check, start, audio exchange, end, text replies and summaries. Plugin management and model settings stay on the host. OpenAI credentials remain in Runtime. Starting a call requires microphone access. Entering the background or an audio interruption releases the microphone. Closing the panel preserves its transcript while the current chat stays mounted.
+
+iOS 自定义构建包含本地模块 `HhLiveVoice`。只有主会话能访问已就绪的 `openai-live` 能力时才显示电话按钮。通过加密直连或 Hub 配对 iPhone。设备网关仅开放 Live 状态查询、开始通话、音频交换、挂断、文字续聊和整理，插件管理和模型设置保留在主机上。OpenAI 密钥保留在 Runtime。开始通话前需获得麦克风权限。进入后台或音频中断会释放麦克风。收起面板后，在当前会话页面内可以恢复字幕。
+
 ## Commands
 
 ```sh

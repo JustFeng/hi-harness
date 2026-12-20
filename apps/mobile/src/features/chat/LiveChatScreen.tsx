@@ -25,6 +25,8 @@ import {
 } from '../../ui';
 import { SwitchLoginButton } from '../connection/SwitchLoginButton';
 import { RemoteStatusDot } from '../connection/RemoteStatusDot';
+import { VoiceConversation } from './VoiceConversation';
+import { useVoiceEntry } from './use-voice-conversation';
 import { Composer, type PendingAttachmentChip } from './Composer';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
@@ -38,6 +40,7 @@ import {
   formatDetailedTime,
   harnessSubtitle,
   visibleChatMessages,
+  snapshotMatchesTarget,
 } from './chat-projection';
 
 export type { PendingAttachmentChip } from './Composer';
@@ -146,6 +149,21 @@ export function LiveChatScreen({
   const streamingText = useMemo(() => deriveStreamingText(snapshot), [snapshot]);
   const isRunning = Boolean(
     snapshot && ['queued', 'starting', 'running', 'awaiting_approval'].includes(snapshot.status),
+  );
+
+  const voiceScope =
+    session && target.kind === 'main' && snapshot && snapshotMatchesTarget(target, snapshot)
+      ? JSON.stringify([
+          session.profile.runtimeId,
+          session.profile.accountId,
+          session.agentId,
+          snapshot.conversationId,
+        ])
+      : undefined;
+  const voice = useVoiceEntry(
+    client,
+    voiceScope,
+    !isOfflineBrowsing && (isNetworkOnline || syncState === 'connected'),
   );
 
   const activeAgent = useMemo(
@@ -463,7 +481,20 @@ export function LiveChatScreen({
         </View>
       ) : null}
 
+      {voice.opened && voiceScope && client && snapshot && (
+        <VoiceConversation
+          key={voiceScope}
+          scope={voiceScope}
+          client={client}
+          snapshot={snapshot}
+          hidden={voice.hidden}
+          hide={voice.hide}
+          show={voice.show}
+          sendMessage={sendMessage}
+        />
+      )}
       <Composer
+        onOpenVoice={voice.show}
         assistantName={assistantDisplayName}
         value={draft}
         onChangeText={setDraft}

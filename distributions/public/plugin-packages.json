@@ -76,6 +76,14 @@
       }
     },
     {
+      "module": "@hi-harness/model-openai-live",
+      "export": "livePlugin",
+      "grants": ["http:register", "storage:read", "storage:write", "secrets:manage"],
+      "defaults": {
+        "enabled": true
+      }
+    },
+    {
       "module": "@hi-harness/model-openai-tts",
       "export": "audioPlugin",
       "grants": [

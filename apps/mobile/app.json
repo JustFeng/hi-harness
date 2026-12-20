@@ -13,6 +13,7 @@
       "buildNumber": "1",
       "bundleIdentifier": "com.hiharness.mobile",
       "infoPlist": {
+        "NSMicrophoneUsageDescription": "Use the microphone for a voice conversation when you start a call.",
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
         "NSPhotoLibraryUsageDescription": "Choose a pairing QR code or a chat attachment.",
         "NSLocalNetworkUsageDescription": "Connect directly to your hi harness Runtime on the local network."

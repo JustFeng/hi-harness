@@ -1522,6 +1522,22 @@ export async function routeRuntime(
     return true;
   }
   if (parts.length !== 4 || request.method !== 'POST') return false;
+  if (parts[3] === 'notes') {
+    const v = await input();
+    send(
+      await conversations.append(
+        context,
+        {
+          conversationId: id,
+          clientMessageId: text(v.clientMessageId),
+          text: text(v.text),
+          recordOnly: true,
+        },
+        'receipt',
+      ),
+    );
+    return true;
+  }
   if (parts[3] === 'messages') {
     const projection = url.searchParams.get('response');
     if (projection !== null && projection !== 'receipt') throw new ChannelError('invalid_input');

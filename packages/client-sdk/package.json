@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./live-voice": {
+      "types": "./dist/live-voice/index.d.ts",
+      "import": "./dist/live-voice/index.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"

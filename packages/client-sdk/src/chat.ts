@@ -835,6 +835,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
     send,
+    recordNote: (id: string, text: string, clientMessageId: string) =>
+      request<ChatSendReceipt>(path(id) + '/notes', 'POST', { text, clientMessageId }),
     submitCard: (id: string, response: import('@hi-harness/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (

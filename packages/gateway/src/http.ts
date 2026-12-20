@@ -351,6 +351,43 @@ export class HealthController {
     respond(response, 405, { error: 'method_not_allowed' });
   }
 }
+const voicePrefix = '/v1/plugins/openai-live/http';
+const voicePosts = [
+  '/live/start',
+  '/live/exchange',
+  '/live/end',
+  '/live/text',
+  '/live/summary',
+] as const;
+
+// Match the exact request target. No query parameters, plugin settings or arbitrary plugin paths.
+export function pairedVoiceRoute(method: string | undefined, target: string | undefined) {
+  if (method === 'GET' && target === voicePrefix + '/capabilities') return '/capabilities';
+  if (method === 'POST') return voicePosts.find((path) => target === voicePrefix + path);
+  return undefined;
+}
+
+@Controller(voicePrefix)
+@UseGuards(AuthGuard)
+export class PairedVoiceController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  @All('*path')
+  async voice(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
+    const deps = this.gateway.dependencies!;
+    const path = pairedVoiceRoute(request.method, request.url);
+    if (!path || !deps.pairedVoice) throw new ApplicationError('not_found', 'Route not found');
+    const grant = await deps.sessionDevice?.(request.headers.authorization!.slice(7));
+    if (grant?.grantSource !== 'pairing' || grant.platform !== 'ios')
+      throw new ApplicationError('forbidden', 'Paired iOS device required');
+    const result = await deps.pairedVoice(
+      request.context,
+      path,
+      path === '/capabilities' ? null : await body(request, 256 * 1024),
+    );
+    respond(response, result.status ?? 200, result.body);
+  }
+}
+
 @Controller('v1')
 @UseGuards(AuthGuard)
 export class ConversationController {

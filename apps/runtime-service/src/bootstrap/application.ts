@@ -3105,7 +3105,7 @@ async function startWithProvider(
     if (!dependencies.authenticate) {
       const createDirectGatewayDependencies = (
         verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
-      ) => {
+      ): import('@hi-harness/gateway').GatewayDependencies => {
         const {
           hostStorage: _hostStorage,
           pets: _pets,
@@ -3126,7 +3126,17 @@ async function startWithProvider(
             return directAuthenticate(session, agentId);
           },
           ...(verifiedKeySession
-            ? { sessionDevice: async (token: string) => (await verifiedKeySession(token)).device }
+            ? {
+                sessionDevice: async (token: string) => (await verifiedKeySession(token)).device,
+                pairedVoice: (context, path, body) =>
+                  ideaPlugins.handleHttp(
+                    context,
+                    'openai-live',
+                    path === '/capabilities' ? 'GET' : 'POST',
+                    path,
+                    { query: {}, body },
+                  ),
+              }
             : {}),
           ...(directAccessManager ? { directAccess: directAccessManager } : {}),
           debug: false,

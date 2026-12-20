@@ -2,9 +2,11 @@ import '../../scripts/dev/distribution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, request as localRequest } from 'node:http';
+import https from 'node:https';
+import { WebSocketServer } from 'ws';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -26,7 +28,7 @@ import {
 
 const secret = () => randomBytes(32).toString('hex');
 
-async function fixture(t, direct, legacy = undefined) {
+async function fixture(t, direct, legacy = undefined, voice = false) {
   const dir = await mkdtemp(join(tmpdir(), 'hh-connectors-'));
   const ca = getCACertificates();
   let service,
@@ -68,6 +70,7 @@ async function fixture(t, direct, legacy = undefined) {
     [resolve('plugins/agent-definitions/local/dist/index.js'), 'localAgentDefinePlugin'],
     [resolve('plugins/storage/sqlite/dist/index.js'), 'sqliteStoragePlugin'],
     ...(legacy ? [[extension, 'obsolete']] : []),
+    ...(voice ? [[resolve('plugins/models/openai-live/dist/index.js'), 'livePlugin']] : []),
   ]) {
     const { manifest } = (await import(module))[key];
     plugins.push({ module, export: key, manifest, grants: manifest.capabilities ?? [] });
@@ -119,6 +122,7 @@ async function fixture(t, direct, legacy = undefined) {
       ],
       agent: { config: { workspaceRoot: join(dir, 'agents') } },
       pluginCatalog: catalog,
+      ...(voice ? { pluginDefaults: { 'openai-live': { enabled: true } } } : {}),
       runtimeConfigPath,
       ...(legacy ? { pluginDefaults: { [id]: { enabled: true } } } : {}),
     },
@@ -234,6 +238,133 @@ async function fixture(t, direct, legacy = undefined) {
 
 for (const direct of [false, true]) {
   const label = direct ? 'Runtime Direct' : 'Runtime Hub';
+  test(
+    label + ' allows only paired iOS Live calls and review, keeping settings local',
+    { timeout: 60000 },
+    async (t) => {
+      const { api, invite, connect, register } = await fixture(t, direct, undefined, true);
+      await register('voice');
+      await connect();
+      const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
+      async function pair(platform) {
+        const ticket = await invite();
+        const mobile = await pairEncryptedMobileDevice(ticket.pairingUri, {
+          ...policy,
+          deviceName: platform,
+          platform,
+        });
+        const transport = await createMobileEncryptedTransport({ ...mobile, ...policy }, {});
+        t.after(() => transport.close());
+        return createChatClient(transport);
+      }
+      const ios = await pair('ios');
+      const other = await pair('android');
+      const root = 'plugins/openai-live/http';
+      const call = (path, body) =>
+        ios.pluginRequest('openai-live', body ? 'POST' : 'GET', path, body);
+      assert.deepEqual(await call('/capabilities'), { live: 'setup' });
+      await assert.rejects(other.pluginRequest('openai-live', 'GET', '/capabilities'), {
+        status: 403,
+      });
+      for (const [path, body] of [
+        ['/settings'],
+        ['/settings', {}],
+        ['/models', {}],
+        ['/live/start'],
+        ['/capabilities', {}],
+        ['/live/exchange/extra', {}],
+      ])
+        await assert.rejects(call(path, body), { status: 404 });
+      await assert.rejects(ios.pluginRequest('openai-asr', 'GET', '/capabilities'), {
+        status: 404,
+      });
+      const originalFetch = globalThis.fetch;
+      t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (String(url) === 'https://api.openai.com/v1/models')
+          return Response.json({ data: [{ id: 'gpt-live-1.1' }] });
+        if (String(url) === 'https://api.openai.com/v1/responses') {
+          const text = JSON.parse(options.body).text
+            ? JSON.stringify({ kind: 'conclusion', text: 'Keep the blue cover.', wordCheck: null })
+            : 'Blue.';
+          return Response.json({
+            status: 'completed',
+            output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+          });
+        }
+        return originalFetch(url, options);
+      });
+      const voice = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      t.after(() => {
+        for (const socket of voice.clients) socket.terminate();
+        voice.close();
+      });
+      await once(voice, 'listening');
+      const secureRequest = https.request;
+      t.mock.method(https, 'request', function (opts, ...other) {
+        if (opts.host !== 'api.openai.com' || opts.path !== '/v1/live/sessions')
+          return secureRequest.call(this, opts, ...other);
+        return localRequest({
+          host: '127.0.0.1',
+          port: voice.address().port,
+          path: opts.path,
+          headers: opts.headers,
+        });
+      });
+      const audio = Buffer.alloc(9600, 42).toString('base64');
+      let received;
+      voice.on('connection', (socket) =>
+        socket.on('message', (raw) => {
+          const event = JSON.parse(raw.toString());
+          if (event.type === 'session.start')
+            socket.send(JSON.stringify({ type: 'session.started' }));
+          if (event.type === 'session.input_audio.append') {
+            received = event.audio;
+            socket.send(
+              JSON.stringify({ type: 'session.output_transcript.delta', delta: 'Blue.' }),
+            );
+          }
+          if (event.type === 'session.close')
+            socket.send(JSON.stringify({ type: 'session.closed' }));
+        }),
+      );
+      await api(root + '/settings', {
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-live-1.1',
+        enabled: true,
+        apiKey: 'test-live-only',
+        expectedRevision: null,
+      });
+      assert.deepEqual(await call('/capabilities'), { live: 'ready', liveModel: 'gpt-live-1.1' });
+      const id = randomUUID();
+      assert.deepEqual(await call('/live/start', { id, locale: 'en' }), { id });
+      await assert.rejects(other.pluginRequest('openai-live', 'POST', '/live/end', { id }), {
+        status: 403,
+      });
+      const { captions } = await call('/live/exchange', { id, sequence: 0, audio });
+      for (let sequence = 1; sequence < 20 && !captions.length; sequence++) {
+        await delay(30);
+        const update = await call('/live/exchange', { id, sequence, audio: '' });
+        captions.push(...update.captions);
+      }
+      assert.equal(received, audio);
+      assert.deepEqual(captions, [{ role: 'assistant', text: 'Blue.' }]);
+      assert.equal((await call('/live/end', { id })).confirmed, true);
+      const transcript = [{ role: 'user', text: 'Keep the blue cover.' }];
+      assert.deepEqual(await call('/live/text', { transcript }), { text: 'Blue.' });
+      assert.deepEqual(await call('/live/summary', { transcript, handoff: true }), {
+        kind: 'conclusion',
+        text: 'Keep the blue cover.',
+      });
+      await api(root + '/settings', {
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-live-1.1',
+        enabled: false,
+        expectedRevision: (await api(root + '/settings')).revision,
+      });
+      assert.deepEqual(await call('/capabilities'), { live: 'disabled' });
+      await assert.rejects(call('/live/start', { id: randomUUID(), locale: 'en' }));
+    },
+  );
   for (const version of ['0.1.0', '0.2.0', '0.3.0-dev.0'])
     test(
       label + ' rejects a simulated ' + version + ' manifest before activation',

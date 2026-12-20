@@ -168,3 +168,27 @@ test('concurrent duplicate steer reads pending custody; a lost reply stays unkno
   assert.equal(done.runs.length, 1);
   assert.equal(f.calls.dispatch, 1);
 });
+
+test('confirmed notes appear once without dispatching or steering the assistant', async (t) => {
+  const f = await fixture(t);
+  const { conversationId: id } = await f.client.main('codex');
+  await f.client.recordNote(id, 'Decision A', 'note-1');
+  await f.client.recordNote(id, 'Decision A', 'note-1');
+  const chat = await f.client.get(id);
+  assert.deepEqual(
+    chat.messages.map((m) => m.text),
+    ['Decision A'],
+  );
+  assert.equal(f.calls.dispatch, 0);
+  await f.client.send(id, 'Confirmed task', 'task-1', { response: 'receipt' });
+  for (let n = 0; n < 100 && !f.calls.dispatch; n++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(f.calls.dispatch, 1);
+  await f.client.recordNote(id, 'Decision B', 'note-2');
+  assert.equal(f.calls.steers.length, 0);
+  f.gate.resolve();
+  const result = await terminal(f.client, id);
+  assert.equal(result.messages.filter((m) => m.text === 'Decision B').length, 1);
+  assert.equal(result.runs.length, 1);
+  assert.equal(f.calls.dispatch, 1);
+});

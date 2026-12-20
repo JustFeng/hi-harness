@@ -14,7 +14,7 @@ import {
   type TranscriptionStream,
 } from './speech-protocol.js';
 
-function registerRoute(
+export function registerRoute(
   api: PluginHostContext,
   route: Parameters<PluginHostContext['http']['register']>[0],
 ) {
