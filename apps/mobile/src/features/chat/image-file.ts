@@ -5,6 +5,7 @@ export interface ChatImageSource {
   readonly label: string;
   readonly sourceKey: string;
   readonly attachmentId?: string;
+  readonly thumbnailUri?: string;
 }
 
 // Only use the bytes already delivered by the connected Runtime. Never resolve a

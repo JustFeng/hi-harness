@@ -54,6 +54,9 @@ export type MobileIconName =
   | 'clock'
   | 'share'
   | 'download'
+  | 'microphone'
+  | 'rectangle'
+  | 'undo'
   | 'trash';
 
 export function MobileIcon({
@@ -484,6 +487,25 @@ export function MobileIcon({
           <Path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" {...stroke} />
           <Polyline points="16 6 12 2 8 6" {...stroke} />
           <Line x1="12" y1="2" x2="12" y2="15" {...stroke} />
+        </Svg>
+      );
+    case 'microphone':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x="9" y="2" width="6" height="12" rx="3" {...stroke} />
+          <Path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" {...stroke} />
+        </Svg>
+      );
+    case 'rectangle':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x="3" y="5" width="18" height="14" rx="1.5" {...stroke} />
+        </Svg>
+      );
+    case 'undo':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10H9" {...stroke} />
         </Svg>
       );
     case 'download':
