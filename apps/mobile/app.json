@@ -14,8 +14,8 @@
       "bundleIdentifier": "com.hiharness.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
-        "NSMicrophoneUsageDescription": "Use the microphone to dictate text in your chat draft on this device.",
-        "NSSpeechRecognitionUsageDescription": "Turn speech into a draft on this device. You choose when to send the text.",
+        "NSMicrophoneUsageDescription": "Use the microphone to dictate a message. You decide when to send it.",
+        "NSSpeechRecognitionUsageDescription": "Dictation prefers on-device recognition. If unavailable, audio may be sent to Apple unless you disable online recognition in General.",
         "NSPhotoLibraryAddUsageDescription": "Save the chat images you choose to your photo library.",
         "NSPhotoLibraryUsageDescription": "Choose a pairing QR code or a chat attachment.",
         "NSLocalNetworkUsageDescription": "Connect directly to your hi harness Runtime on the local network."

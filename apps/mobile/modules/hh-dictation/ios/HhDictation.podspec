@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name           = 'HhDictation'
   s.version        = '1.0.0'
-  s.summary        = 'On-device dictation for the chat composer'
+  s.summary        = 'Apple Speech dictation for the chat composer'
   s.license        = 'MIT'
   s.author         = 'hi harness'
   s.homepage       = 'https://github.com/hi-harness/hi-harness'

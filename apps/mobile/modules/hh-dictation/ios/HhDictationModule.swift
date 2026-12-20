@@ -1,22 +1,39 @@
 import ExpoModulesCore
+import Foundation
 
 public final class HhDictationModule: Module {
   private var active: DictationSession?
+  private let preferenceKey = "hh.dictation.allowAppleOnline"
+
+  private var allowOnline: Bool {
+    UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? true
+  }
 
   public func definition() -> ModuleDefinition {
     Name("HhDictation")
     Events("onDictation")
 
-    AsyncFunction("start") { [weak self] (id: String, locale: String) in
+    Function("allowsOnlineRecognition") { self.allowOnline }
+    Function("setOnlineRecognition") { (enabled: Bool) in
+      UserDefaults.standard.set(enabled, forKey: self.preferenceKey)
+    }
+
+    AsyncFunction("prepare") { [weak self] (id: String, locale: String) in
       guard let self else { return }
       self.active?.cancel()
       let session = DictationSession(id: id) { [weak self] kind, text, reason in
         guard let self, self.active?.id == id else { return }
+        let online = self.active?.requiresLocal == false
         if kind == "error" || kind == "final" { self.active = nil }
-        self.sendEvent("onDictation", ["id": id, "kind": kind, "text": text, "reason": reason])
+        self.sendEvent("onDictation", ["id": id, "kind": kind, "text": text, "reason": reason, "online": online])
       }
       self.active = session
-      session.start(locale)
+      session.prepare(locale, allowOnline: self.allowOnline)
+    }.runOnQueue(.main)
+
+    AsyncFunction("start") { [weak self] (id: String) in
+      guard let self, self.active?.id == id else { return }
+      self.active?.beginCapture(allowOnline: self.allowOnline)
     }.runOnQueue(.main)
 
     AsyncFunction("finish") { [weak self] (id: String) in

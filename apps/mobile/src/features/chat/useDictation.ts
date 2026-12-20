@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Linking, Platform, type TextInput } from 'react-native';
+import { Alert, Keyboard, Linking, Platform, type TextInput } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { useLocale } from '../../i18n/locale';
 
@@ -13,16 +13,20 @@ type Failure =
   | 'timeout'
   | 'speechDenied'
   | 'micDenied';
-type Status = 'preparing' | 'listening' | 'finishing' | 'review';
+export type DictationPhase = 'preparing' | 'ready' | 'listening' | 'finishing' | 'review';
 interface DictationEvent {
   id: string;
-  kind: 'started' | 'partial' | 'segment' | 'final' | 'error';
+  kind: 'ready' | 'started' | 'partial' | 'segment' | 'final' | 'error';
   text: string;
   reason?: Failure;
+  online?: boolean;
 }
 
 interface DictationModule {
-  start(id: string, locale: string): Promise<void>;
+  allowsOnlineRecognition(): boolean;
+  setOnlineRecognition(enabled: boolean): void;
+  prepare(id: string, locale: string): Promise<void>;
+  start(id: string): Promise<void>;
   finish(id: string): Promise<void>;
   cancel(id: string): Promise<void>;
   addListener(name: 'onDictation', callback: (event: DictationEvent) => void): { remove(): void };
@@ -31,7 +35,8 @@ interface DictationModule {
 interface Session {
   id: string;
   selection: Selection;
-  phase: Status;
+  phase: DictationPhase;
+  online: boolean;
   committed: string;
   partial: string;
   subscription?: { remove(): void };
@@ -39,6 +44,12 @@ interface Session {
 
 const speech =
   Platform.OS === 'ios' ? requireOptionalNativeModule<DictationModule>('HhDictation') : null;
+export const dictationPreference = speech
+  ? {
+      get: () => speech.allowsOnlineRecognition(),
+      set: (value: boolean) => speech.setOnlineRecognition(value),
+    }
+  : null;
 let serial = 0;
 
 function join(left: string, right: string) {
@@ -63,15 +74,20 @@ function release(session: Session) {
   // Both the listener and the native commands are scoped by ID. Old callbacks
   // and delayed teardown cannot mutate or stop a subsequent dictation.
   // The view may already be gone when the bridge is being torn down.
-  void speech?.cancel(session.id).catch(() => console.warn('Unable to cancel on-device dictation'));
+  void speech?.cancel(session.id).catch(() => console.warn('Unable to cancel dictation'));
 }
 
 export function useDictation(value: string, commit: (value: string) => void, scope?: string) {
   const { t, language } = useLocale();
   const input = useRef<TextInput>(null);
+  const focusWhenReady = useRef(false);
   const selection = useRef<Selection | null>(null);
   const current = useRef<Session | null>(null);
-  const [state, setState] = useState<{ phase: Status; text: string } | null>(null);
+  const [state, setState] = useState<{
+    phase: DictationPhase;
+    text: string;
+    online: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => {
     // Never persist partial results. Navigation and external edits invalidate
@@ -85,6 +101,10 @@ export function useDictation(value: string, commit: (value: string) => void, sco
   }, [scope, value, language]);
 
   useLayoutEffect(() => {
+    if (!state && focusWhenReady.current) {
+      focusWhenReady.current = false;
+      input.current?.focus();
+    }
     if (!state && selection.current) {
       const { start, end } = selection.current;
       if (start >= 0 && end <= value.length) input.current?.setSelection(start, end);
@@ -102,9 +122,10 @@ export function useDictation(value: string, commit: (value: string) => void, sco
     if (keep && result.text !== value) commit(result.text);
   };
 
-  const start = () => {
+  const prepare = () => {
     if (!speech || !scope || current.current) return;
     const cursor = selection.current;
+    Keyboard.dismiss();
     const session: Session = {
       id: String(++serial),
       selection:
@@ -112,13 +133,14 @@ export function useDictation(value: string, commit: (value: string) => void, sco
           ? cursor
           : { start: value.length, end: value.length },
       phase: 'preparing',
+      online: false,
       committed: '',
       partial: '',
     };
     current.current = session;
-    const update = (phase: Status) => {
+    const update = (phase: DictationPhase) => {
       session.phase = phase;
-      setState({ phase, text: preview(value, session).text });
+      setState({ phase, online: session.online, text: preview(value, session).text });
     };
     const fail = (reason: Failure) => {
       if (current.current !== session) return;
@@ -140,6 +162,11 @@ export function useDictation(value: string, commit: (value: string) => void, sco
     session.subscription = speech.addListener('onDictation', (event) => {
       if (current.current !== session || event.id !== session.id || session.phase === 'review')
         return;
+      if (event.kind === 'ready') {
+        if (session.phase !== 'preparing') return;
+        session.online = !!event.online;
+        return update('ready');
+      }
       if (event.text) session.partial = event.text;
       if (event.kind === 'error') return fail(event.reason || 'unavailable');
       if (event.kind === 'final') {
@@ -154,8 +181,20 @@ export function useDictation(value: string, commit: (value: string) => void, sco
       update(session.phase === 'finishing' ? 'finishing' : 'listening');
     });
     void speech
-      .start(session.id, language === 'zh-CN' ? 'zh-CN' : 'en-US')
+      .prepare(session.id, language === 'zh-CN' ? 'zh-CN' : 'en-US')
       .catch(() => fail('unavailable'));
+  };
+
+  const start = () => {
+    const session = current.current;
+    if (!session || !speech || session.phase !== 'ready') return;
+    session.phase = 'listening';
+    setState({ phase: 'listening', online: session.online, text: value });
+    void speech.start(session.id).catch(() => {
+      if (current.current !== session) return;
+      close(false);
+      Alert.alert(t('chat.dictate'), t('chat.dictation.noInput'));
+    });
   };
 
   const finish = () => {
@@ -164,25 +203,31 @@ export function useDictation(value: string, commit: (value: string) => void, sco
     if (session.phase === 'review') return close(true);
     if (session.phase !== 'listening') return;
     session.phase = 'finishing';
-    setState({ phase: 'finishing', text: preview(value, session).text });
+    setState({ phase: 'finishing', online: session.online, text: preview(value, session).text });
     void speech.finish(session.id).catch(() => {
       if (current.current !== session) return;
       release(session);
       session.phase = 'review';
-      setState({ phase: 'review', text: preview(value, session).text });
+      setState({ phase: 'review', online: session.online, text: preview(value, session).text });
     });
   };
 
   return {
     visible: Boolean(speech && scope),
     phase: state?.phase,
+    online: state?.online ?? false,
     value: state?.text ?? value,
     input,
     onSelectionChange: (range: Selection) => {
       if (!current.current) selection.current = range;
     },
+    prepare,
     start,
     finish,
+    keyboard: () => {
+      focusWhenReady.current = true;
+      close(false);
+    },
     cancel: () => close(false),
   };
 }
