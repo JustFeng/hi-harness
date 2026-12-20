@@ -167,8 +167,9 @@ function AuthenticatedWorkspace({
       source:
         | { fileUri: string; filename: string; fileSize?: number | null | undefined }
         | ChatImageSource,
-    ) => {
-      if (!session || generation !== pickerGeneration.current || uploadInFlight.current) return;
+    ): Promise<boolean> => {
+      if (!session || generation !== pickerGeneration.current || uploadInFlight.current)
+        return false;
       setUploadError(null);
       const image = 'sourceKey' in source ? source : undefined;
       if (
@@ -177,12 +178,12 @@ function AuthenticatedWorkspace({
           (item) => item.sourceKey === image.sourceKey || item.attachmentId === image.attachmentId,
         )
       )
-        return;
+        return true;
       if (pendingAttachments.length >= CHAT_ATTACHMENT_MAX_PER_MESSAGE) {
         setUploadError(
           t('chat.attachmentLimitReached', { count: String(CHAT_ATTACHMENT_MAX_PER_MESSAGE) }),
         );
-        return;
+        return false;
       }
       const upload = async (fileUri: string, filename: string, fileSize?: number | null) => {
         if (typeof fileSize === 'number' && fileSize > CHAT_ATTACHMENT_MAX_BYTES) {
@@ -204,7 +205,7 @@ function AuthenticatedWorkspace({
             : source.attachmentId
               ? { attachmentId: source.attachmentId, name: source.label, kind: 'image' }
               : await withImageFile(source, (file, name) => upload(file.uri, name, file.size));
-        if (generation !== pickerGeneration.current) return;
+        if (generation !== pickerGeneration.current) return false;
         const { attachmentId, name, kind } = attachment;
         if (image) {
           if (kind !== 'image') throw new Error(t('chat.attachmentFailed'));
@@ -213,17 +214,19 @@ function AuthenticatedWorkspace({
         const previewUri =
           kind === 'image' && 'fileUri' in source
             ? source.fileUri
-            : cachedImage(session.transport, attachmentId);
+            : (image?.thumbnailUri ?? cachedImage(session.transport, attachmentId));
         setPendingAttachments((prev) =>
           prev.some((item) => item.attachmentId === attachmentId)
             ? prev
             : [...prev, { attachmentId, name, kind, sourceKey: image?.sourceKey, previewUri }],
         );
+        return true;
       } catch (error) {
-        if (generation !== pickerGeneration.current) return;
+        if (generation !== pickerGeneration.current) return false;
         setUploadError(
           error instanceof Error && error.message ? error.message : t('chat.attachmentFailed'),
         );
+        return false;
       } finally {
         if (generation === pickerGeneration.current) {
           uploadInFlight.current = false;
@@ -306,10 +309,17 @@ function AuthenticatedWorkspace({
     (target.kind === 'conversation' &&
       !!sidechats?.sessions.find((item) => item.conversationId === target.conversationId)
         ?.external);
+  const currentPage = useRef(stack.at(-1));
+  useLayoutEffect(() => {
+    currentPage.current = stack.at(-1);
+  }, [stack]);
   const referenceImage = useCallback(
-    (image: ChatImageSource) => {
-      if (stack.at(-1)?.kind === 'artifact') dispatch({ type: 'back' });
-      void addAttachment(pickerGeneration.current, image);
+    async (image: ChatImageSource) => {
+      const page = stack.at(-1);
+      const added = await addAttachment(pickerGeneration.current, image);
+      if (added && page?.kind === 'artifact' && currentPage.current === page)
+        dispatch({ type: 'back' });
+      return added;
     },
     [addAttachment, stack],
   );
