@@ -46,7 +46,7 @@ private final class AudioFeed {
 }
 
 /// Session state and all Speech callbacks are serialized on the main queue.
-/// Only text and status leave this object. No audio files or network fallback.
+/// The React Native bridge receives only text and status, never raw audio.
 final class DictationSession {
   let id: String
   private let emit: (String, String, String) -> Void
@@ -61,6 +61,7 @@ final class DictationSession {
   private var deadline: DispatchWorkItem?
   private var idle: DispatchWorkItem?
   private var observers: [NSObjectProtocol] = []
+  private(set) var requiresLocal = true
   private var latest = ""
   private var stopping = false
   private var closed = false
@@ -70,9 +71,12 @@ final class DictationSession {
     self.emit = emit
   }
 
-  func start(_ locale: String) {
-    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
-          recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
+  func prepare(_ locale: String, allowOnline: Bool) {
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)) else {
+      return fail("unsupported")
+    }
+    requiresLocal = !allowOnline || recognizer.supportsOnDeviceRecognition
+    guard !requiresLocal || recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
     self.recognizer = recognizer
     recognizer.queue = .main
     SFSpeechRecognizer.requestAuthorization { [weak self] status in
@@ -89,14 +93,8 @@ final class DictationSession {
       DispatchQueue.main.async {
         guard let self, !self.closed else { return }
         guard allowed else { return self.fail("micDenied") }
-        // A permission prompt can still be disappearing when the callback arrives.
-        if UIApplication.shared.applicationState == .inactive {
-          self.observe(UIApplication.didBecomeActiveNotification) { session in
-            if session.engine == nil && !session.stopping { session.beginCapture() }
-          }
-        } else {
-          self.beginCapture()
-        }
+        // Acquiring permission never starts the engine. Only a new press can.
+        self.emit("ready", "", "")
       }
     }
     if #available(iOS 17.0, *) {
@@ -116,16 +114,21 @@ final class DictationSession {
 
   private func newRequest() -> SFSpeechAudioBufferRecognitionRequest {
     let next = SFSpeechAudioBufferRecognitionRequest()
-    next.requiresOnDeviceRecognition = true
+    next.requiresOnDeviceRecognition = requiresLocal
     next.shouldReportPartialResults = true
     next.taskHint = .dictation
     if #available(iOS 16.0, *) { next.addsPunctuation = true }
     return next
   }
 
-  private func beginCapture() {
+  func beginCapture(allowOnline: Bool) {
+    guard !closed, !stopping, engine == nil else { return }
     guard UIApplication.shared.applicationState == .active else { return interrupt() }
-    guard recognizer?.isAvailable == true else { return fail("unavailable") }
+    guard let recognizer, recognizer.isAvailable else { return fail("unavailable") }
+    // Recheck immediately before opening the microphone. Never downgrade a
+    // local session to server recognition partway through a long utterance.
+    requiresLocal = requiresLocal || !allowOnline || recognizer.supportsOnDeviceRecognition
+    guard !requiresLocal || recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
     do {
       previousAudio = (audio.category, audio.mode, audio.categoryOptions)
       try audio.setCategory(.record, mode: .measurement)
@@ -157,7 +160,9 @@ final class DictationSession {
   }
 
   private func recognize(_ current: SFSpeechAudioBufferRecognitionRequest) {
-    guard let recognizer, recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
+    guard let recognizer, !requiresLocal || recognizer.supportsOnDeviceRecognition else {
+      return fail("unsupported")
+    }
     guard recognizer.isAvailable else { return fail("unavailable") }
     request = current
     latest = ""
@@ -241,6 +246,7 @@ final class DictationSession {
 
   func finish() {
     guard !closed, !stopping else { return }
+    guard engine != nil else { return fail("noSpeech") }
     stopping = true
     idle?.cancel()
     releaseMicrophone()

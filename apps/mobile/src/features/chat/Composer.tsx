@@ -283,7 +283,12 @@ export function Composer({
           },
         ]}
       >
-        <View style={styles.topRow}>
+        <View
+          style={[
+            styles.topRow,
+            dictation.phase && !dictation.value && action.kind !== 'stop' && styles.hidden,
+          ]}
+        >
           {!dictation.phase && (
             <IconButton
               icon="plus"
@@ -315,7 +320,7 @@ export function Composer({
               size={21}
               color={theme.colors.ink}
               accessibilityLabel={t('chat.dictate')}
-              onPress={dictation.start}
+              onPress={dictation.prepare}
             />
           ) : null}
           {(!dictation.phase || action.kind === 'stop') && (
@@ -351,6 +356,9 @@ export function Composer({
         {dictation.phase ? (
           <DictationControls
             phase={dictation.phase}
+            online={dictation.online}
+            onKeyboard={dictation.keyboard}
+            onStart={dictation.start}
             onFinish={dictation.finish}
             onCancel={dictation.cancel}
           />
@@ -441,6 +449,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 6,
   },
+  hidden: { display: 'none' },
   topRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',

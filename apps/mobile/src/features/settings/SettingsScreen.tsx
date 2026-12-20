@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
 import { PushSettings } from './PushSettings';
+import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import type { SettingsView } from '../../state/navigation';
@@ -51,6 +52,35 @@ function parseHm(value: string): { hour: number; minute: number } | null {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
   if (!Number.isInteger(minute) || minute < 0 || minute > 59) return null;
   return { hour, minute };
+}
+
+function DictationSetting() {
+  const { t } = useLocale();
+  const { theme } = useTheme();
+  const setting = dictationPreference;
+  const [allowed, setAllowed] = useState(() => setting?.get() ?? false);
+  if (!setting) return null;
+  return (
+    <>
+      <SectionHeader label={t('settings.dictation')} />
+      <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
+        <Text style={[styles.switchLabel, styles.flexOne, { color: theme.colors.inkStrong }]}>
+          {t('settings.dictation.online')}
+        </Text>
+        <Switch
+          accessibilityLabel={t('settings.dictation.online')}
+          value={allowed}
+          onValueChange={(value) => {
+            setting.set(value);
+            setAllowed(setting.get());
+          }}
+        />
+      </View>
+      <Text style={[styles.hintText, { color: theme.colors.inkSecondary }]}>
+        {t(allowed ? 'settings.dictation.automatic' : 'settings.dictation.local')}
+      </Text>
+    </>
+  );
 }
 
 export function SettingsScreen({
@@ -558,6 +588,7 @@ export function SettingsScreen({
             showChevron
             onPress={() => onOpen('about')}
           />
+          {dictationPreference && <DictationSetting />}
         </ScrollView>
 
         <AppBottomSheet

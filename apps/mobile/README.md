@@ -42,7 +42,9 @@ On iOS, swipe right from the left edge of the chat to open the drawer. Back from
 
 In the iOS image preview, double-tap or pinch to zoom. The toolbar saves the original, attaches it to the draft or opens Markup. In Markup, draw with one finger and pan or zoom with two. Undo, clear or save a copy to Photos. The checkmark attaches a new still image without sending it. The original stays unchanged.
 
-Tap the iOS microphone to dictate in the app language. This requires on-device speech recognition for the selected language and microphone access. Temporary text replaces the selected range or appears at the cursor. Cancel to restore the original draft, or finish to edit and send it yourself. No audio is uploaded. Unsupported devices can still use the keyboard.
+Tap the microphone to switch to voice input. Hold to talk, release to return to your editable draft, or slide up and release to cancel. Dictation inserts text at the cursor or replaces the selection. You send the message yourself. Tap the keyboard icon to type again.
+
+iOS tries on-device recognition first. By default, audio may be sent to Apple if the app language is unavailable locally. Turn off **Allow Apple online recognition** in Settings → General to keep audio on this device. In that mode, dictation needs a supported language installed on this iPhone.
 
 Filter side chats by project. Expand folders to see their subfolders and chats across Harnesses. Each chat shows its Harness and status. Use the folder menu to add a subfolder, rename, move or delete the folder. Deleting a folder moves its contents up one level. Restoring an archived chat keeps its folder. Tap + to choose a project, Harness and model. The first send creates the thread. Repository filters only affect the list. To use another Harness, start a new side chat from the title menu.
 
@@ -60,7 +62,9 @@ Tap the account in the drawer footer or go to Settings → Accounts & connection
 
 在 iOS 全屏图片预览中，双击或双指缩放。底栏可保存原图、引用到草稿或进入标记。标记时单指绘制，双指移动或缩放。可撤销、清空或将副本存到相册。点对勾将标记后的静态图加入草稿，原图不变，消息仍需手动发送。
 
-点 iOS 输入框右侧的麦克风按应用语言听写。需设备支持该语言的本地识别，并允许使用麦克风和语音识别。临时文字插入光标位置或替换选区。取消可恢复原草稿，完成后可编辑再手动发送。音频不会上传，设备不支持时仍可使用键盘。
+点麦克风切换到语音输入，按住说话，松开后回到可编辑的草稿。上滑后松开可取消并恢复原文。听写文字插入光标位置或替换选区，消息仍由你手动发送。点键盘图标可切回打字。
+
+iOS 优先在本机识别。应用当前语言无法在本机识别时，默认允许将音频发送给 Apple 在线识别。在「设置 → 通用」关闭「允许 Apple 在线识别」后，听写音频只在本机处理，需要本机支持并已下载相应语言。
 
 旁聊可按项目筛选。展开文件夹可查看子文件夹和不同 Harness 的旁聊，每行显示执行器和状态。点文件夹的「…」可新建子文件夹、重命名、移动或删除文件夹。删除文件夹会将其中的内容移到上一级，恢复归档旁聊会保留文件夹归属。点「＋」选择项目、Harness 和模型，首次发送时创建会话。仓库筛选仅影响列表。要改用其他 Harness，请从标题菜单新建旁聊。
 
