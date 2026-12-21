@@ -166,13 +166,15 @@
   color: var(--muted);
 }
 
-.multi-device-danger-btn {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--field-border));
+.multi-device-actions .icon-button {
+  color: var(--muted);
 }
-
-.multi-device-danger-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
+.multi-device-actions .icon-button:is(:hover, :focus-visible):not(:disabled, [aria-pressed]) {
+  color: var(--ink);
+}
+.multi-device-actions .multi-device-danger-btn:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--danger);
+  background-color: var(--danger-soft);
 }
 
 .multi-device-mono {

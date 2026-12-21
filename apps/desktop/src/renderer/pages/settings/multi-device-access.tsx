@@ -24,6 +24,7 @@ import { UiSelect } from '../../ui/ui-select.js';
 import { DirectSettingsForm, HubSettingsForm, ServiceNameForm } from './multi-device-forms.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
+import { IconButton } from '../../ui/components.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
 import { SelfSignedRoot } from './self-signed-root.js';
@@ -726,7 +727,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                       )}
                       {device.platform === 'ios' && (
                         <span className="mobile-reminder-preferences">
-                          {phonePreferences(device)}
+                          {phonePreferences(device, reminders.settings)}
                         </span>
                       )}
                     </>
@@ -735,26 +736,24 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                 <div className="multi-device-actions">
                   <DeviceReminderActions device={device} reminders={reminders} label={label} />
                   {device.online !== undefined && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      isDisabled={busy}
-                      onPress={() => setRenaming(device)}
-                    >
-                      {t('settings.devices.rename')}
-                    </Button>
+                    <IconButton
+                      icon="edit"
+                      label={t('settings.devices.rename')}
+                      disabled={busy}
+                      onClick={() => setRenaming(device)}
+                    />
                   )}
-                  <Button
-                    className="pill multi-device-danger-btn"
-                    variant="danger-soft"
-                    size="sm"
-                    isDisabled={Boolean(revokingId)}
-                    onPress={() => setConfirmRevoke(device)}
-                  >
-                    {revokingId === device.deviceId && !renaming
-                      ? t('settings.devices.revoking')
-                      : t('settings.devices.revoke')}
-                  </Button>
+                  <IconButton
+                    icon="trash"
+                    className="multi-device-danger-btn"
+                    disabled={Boolean(revokingId)}
+                    onClick={() => setConfirmRevoke(device)}
+                    label={
+                      revokingId === device.deviceId && !renaming
+                        ? t('settings.devices.revoking')
+                        : t('settings.devices.revoke')
+                    }
+                  />
                 </div>
               </li>
             ))}

@@ -14,7 +14,7 @@ import { UiTooltip } from '../../ui/ui-tooltip.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { Icon } from '../../ui/components.js';
+import { Icon, IconButton } from '../../ui/components.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsFormGroup, SettingsFormRow } from './settings-form-row.js';
 import './mobile-reminder-settings.css';
@@ -73,7 +73,12 @@ function kindNames(kinds: readonly MobileNoticeKind[]) {
     .join(desktopLanguage() === 'zh-CN' ? '、' : ', ');
 }
 
-export function phonePreferences(device: DeviceGrantView) {
+export function phonePreferences(
+  device: DeviceGrantView,
+  settings: MobileReminderSettings | undefined,
+) {
+  if (settings && !settings.deviceIds.includes(device.deviceId))
+    return t('settings.mobilePush.deviceOff');
   const kinds = device.mobileReminderKinds;
   if (!kinds)
     return t(
@@ -228,10 +233,18 @@ export function DeviceReminderActions({
           {t(testing === deviceId ? 'settings.mobilePush.testing' : 'settings.mobilePush.test')}
         </Button>
       )}
-      <UiSwitch
-        checked={checked}
-        aria-label={t('settings.mobilePush.receive', { name: label })}
-        disabled={busy || settings.enabled === false}
+      <IconButton
+        className="mobile-reminder-bell"
+        icon={checked ? 'bell' : 'bell-off'}
+        label={t('settings.mobilePush.receive', { name: label })}
+        title={
+          settings.enabled === false
+            ? ''
+            : t(checked ? 'settings.mobilePush.turnOff' : 'settings.mobilePush.turnOn')
+        }
+        aria-pressed={checked}
+        disabled={settings.enabled === false}
+        aria-disabled={busy || settings.enabled === false}
         onClick={() =>
           void change({
             deviceIds: checked
@@ -255,6 +268,7 @@ export function MobileReminderSettingsPanel({ reminders }: { reminders: Reminder
     <>
       <SettingsFormGroup className="settings-group settings-rows-card mobile-reminder-card">
         <SettingsFormRow
+          className="multi-device-channel"
           label={<ReminderTitle onReveal={reminders.reveal} />}
           description={
             settings ? (
@@ -276,7 +290,7 @@ export function MobileReminderSettingsPanel({ reminders }: { reminders: Reminder
             ) : (
               <div className="multi-device-actions">
                 <Button
-                  className="mobile-reminder-configure"
+                  className="multi-device-configure"
                   variant="ghost"
                   size="sm"
                   aria-label={t('settings.mobilePush.configureLabel')}

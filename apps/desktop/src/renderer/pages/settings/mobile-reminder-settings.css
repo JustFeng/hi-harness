@@ -9,12 +9,15 @@
   flex-wrap: nowrap;
   gap: 12px;
 }
-.mobile-reminder-card .mobile-reminder-configure {
+.mobile-reminder-card .multi-device-configure {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
   gap: 3px;
   color: var(--muted);
   font-size: var(--hh-font-size-sm);
 }
-.mobile-reminder-configure svg {
+.mobile-reminder-card .multi-device-configure svg {
   flex: none;
   width: 13px;
   height: 13px;
@@ -38,6 +41,15 @@
 }
 .multi-device-row .multi-device-actions {
   margin-inline-start: auto;
+  gap: var(--hh-space-1);
+}
+
+.multi-device-actions .mobile-reminder-bell[aria-pressed='true'] {
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--desktop-preset-blue) 12%, transparent);
+}
+.multi-device-actions .mobile-reminder-bell[aria-pressed='true']:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--desktop-preset-blue) 20%, transparent);
 }
 
 .mobile-reminder-title {
