@@ -760,6 +760,7 @@ export function desktopAccounts(
             target !== '/v1/sidechat-title/settings' &&
             !chatImageRequest(request.method, target) &&
             !browserRoute &&
+            !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
             !receiptRoute &&
             !approvalLookup &&
             !goalDraftRoute &&

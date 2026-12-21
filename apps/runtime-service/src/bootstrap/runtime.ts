@@ -20,6 +20,7 @@ import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-h
 import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
+import { usesHostHistory } from '../session-reference-sources.js';
 import {
   createArtifactToolService,
   createOutputToolService,
@@ -858,17 +859,7 @@ export async function assembleRuntime(
       compile: compileConversationContext,
       supportsIncrementalHistory: true,
     });
-  const localCodex = config.profiles.find(
-    (profile) =>
-      profile.kind === 'codex' && (profile.codexHistoryHome || profile.requireConnection),
-  );
   const bundle = createRuntimeConversationService({
-    ...(localCodex?.kind === 'codex' && {
-      externalCodex: {
-        profileId: localCodex.profileId,
-        home: localCodex.codexHistoryHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
-      },
-    }),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -1235,6 +1226,7 @@ export async function assembleRuntime(
     },
   );
   const conversations = bundle.chat;
+  const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
   return {
     previewRuntimeFile,
     chatInlineImages,
@@ -1251,7 +1243,12 @@ export async function assembleRuntime(
     outputReviewModels,
     runtimes,
     conversations,
-    referenceProviders: bundle.referenceProviders,
+    referenceProviders(context: RequestContext, allowHostHistory: boolean) {
+      const sources = bundle.referenceProviders(context);
+      return allowHostHistory
+        ? sources
+        : sources.filter((source) => !source.profileId || !hostFiles.has(source.profileId));
+    },
     queue: {
       ...bundle.conversations,
       async resume(context: RequestContext) {
