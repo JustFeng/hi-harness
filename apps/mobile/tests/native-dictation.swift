@@ -19,6 +19,49 @@ struct NativeDictationTests {
     precondition(receive(finalText) == finalText)
     precondition(committed.isEmpty)
 
+    // On-device Speech can format the number before the final timestamps arrive.
+    var digits = DictationTranscript()
+    for (text, end) in [("五", 0.011), ("五三", 0.022), ("530", 0.033), ("530", 0.75)] {
+      precondition(digits.update(text, start: 0, end: end) == nil)
+      precondition(digits.latest == text)
+    }
+
+    // Reformatting can extend the number, change its length, or affect several
+    // numbers at once. The display always uses Speech's original formatting.
+    for (spoken, formatted) in [
+      ("五三", "530"), ("五三零", "530"), ("五百三十", "530"), ("一二", "123"),
+      ("一点", "1.30"), ("一点三", "1.3"), ("一点三零", "1.3.0"),
+      ("合并五三", "合并530"), ("发完一点三零", "发完1.3.0"),
+      ("看看五三零和五三三", "看看530和533。"),
+      ("Five", "53"), ("Five", "500"), ("five three", "530"), ("five three zero", "530"),
+      ("five hundred thirty", "530"), ("one point three", "1.3"),
+    ] {
+      for (start, end, first, last) in [
+        (nil, nil, nil, nil), (0, 0.62, 0.08, 1.2), (4, 6, 0, 0.04),
+      ] as [(Double?, Double?, Double?, Double?)] {
+        var revision = DictationTranscript()
+        precondition(revision.update(spoken, start: start, end: end) == nil)
+        precondition(revision.update(formatted, start: first, end: last) == nil, spoken)
+        precondition(revision.latest == formatted)
+      }
+    }
+
+    // A new utterance may start with the same digits. Neither an unrelated
+    // number nor matching timestamps alone justify dropping the old words.
+    for (before, after) in [
+      ("五三", "123"), ("五三", "换个话题"), ("一点三零", "130"), ("Five", "600"),
+      ("Fivefold", "5fold"), ("五三等我", "530出发"),
+    ] {
+      var reset = DictationTranscript()
+      precondition(reset.update(before, start: 0, end: 1) == nil)
+      precondition(reset.update(after, start: 0, end: 1.2) == before)
+      precondition(reset.latest == after)
+    }
+    var later = DictationTranscript()
+    precondition(later.update("五三", start: 0, end: 0.75) == nil)
+    precondition(later.update("530", start: 0.88, end: 1.4) == "五三")
+    precondition(later.latest == "530")
+
     // Revised timestamps can move backwards with the revised text.
     for (before, after) in [
       ("分析", "帮我分析一下"),

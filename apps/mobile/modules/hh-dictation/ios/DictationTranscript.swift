@@ -12,6 +12,15 @@ struct DictationTranscript {
     text.filter { !$0.isPunctuation && !$0.isWhitespace }.lowercased()
   }
 
+  /// Speech can replace a whole spoken number while still adding digits.
+  /// Compare the entire active prefix, never use folded lengths to split text.
+  private func reformatsNumber(_ next: String) -> Bool {
+    guard next.contains(where: { $0.isASCII && $0.isNumber }) else { return false }
+    let spoken = SpokenNumbers.fold(latest)
+    guard spoken != latest else { return false }
+    return key(SpokenNumbers.fold(next)).hasPrefix(key(spoken))
+  }
+
   /// Speech can revise a couple of leading characters or the first English
   /// word while adding more speech at the end of the same hypothesis.
   private func revisesOpening(
@@ -89,7 +98,7 @@ struct DictationTranscript {
       // Timestamps can be zero for partial results. Fall back to the text,
       // while allowing ordinary corrections to the last word or punctuation.
       let possibleReset = rewound || (established && (lostPrefix || shortened))
-      if advanced || (possibleReset && !revisesOpening(
+      if advanced || (possibleReset && !reformatsNumber(next) && !revisesOpening(
         next, previous: previous, incoming: incoming, windowMoved: windowMoved
       )) {
         if !advanced && previous.hasSuffix(incoming) { return nil }
@@ -110,5 +119,61 @@ struct DictationTranscript {
     start = first
     end = last
     return segment
+  }
+}
+
+private enum SpokenNumbers {
+  private static let digits = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+  ]
+  private static let numbers: NSRegularExpression = {
+    let units = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+      + "|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million"
+    let word = "(?:\(digits.joined(separator: "|"))|\(units))"
+    return try! NSRegularExpression(
+      pattern: #"[零〇幺一二两三四五六七八九十百千万亿]+|\b\#(word)(?:[ -](?:and )?\#(word))*\b"#,
+      options: .caseInsensitive)
+  }()
+
+  private static func formatter(_ locale: String) -> NumberFormatter {
+    let formatter = NumberFormatter()
+    formatter.locale = Locale(identifier: locale)
+    formatter.numberStyle = .spellOut
+    return formatter
+  }
+
+  private static let chinese = formatter("zh_CN")
+  private static let english = formatter("en_US")
+
+  // Spell-out parsers can interpret "five three" as 503. Read sequences of
+  // individual digits literally, including leading and trailing zeroes.
+  private static func value(_ text: String) -> String? {
+    if text.first?.isASCII == true {
+      let words = text.lowercased().split { $0 == " " || $0 == "-" }
+      let values = words.compactMap { digits.firstIndex(of: String($0)) }
+      if values.count == words.count { return values.map(String.init).joined() }
+      return english.number(from: text.lowercased())?.stringValue
+    }
+    let values = text.compactMap(\.wholeNumberValue)
+    if values.count == text.count && values.allSatisfy({ $0 < 10 }) {
+      return values.map(String.init).joined()
+    }
+    return chinese.number(from: text)?.stringValue
+  }
+
+  static func fold(_ text: String) -> String {
+    let result = NSMutableString(string: text)
+    let range = NSRange(location: 0, length: result.length)
+    for match in numbers.matches(in: text, range: range).reversed() {
+      if let number = value(result.substring(with: match.range)) {
+        result.replaceCharacters(in: match.range, with: number)
+      }
+    }
+    // Keep the first decimal point significant when key() drops punctuation.
+    // "一点三零" can become "1.3.0", but must not match "130".
+    return (result as String)
+      .replacingOccurrences(
+        of: #"(?<=[0-9]) point\b"#, with: "点", options: [.regularExpression, .caseInsensitive])
+      .replacingOccurrences(of: #"([0-9]+)\.([0-9.]+)"#, with: "$1点$2", options: .regularExpression)
   }
 }
