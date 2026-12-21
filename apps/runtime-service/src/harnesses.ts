@@ -140,7 +140,14 @@ function configureRuntimeProfile(
   }
   const source =
     configured.kind !== 'registered' &&
-    referenceSource(configured, { profile, nativeHistory, geminiRoot, piSessionDir, entry });
+    referenceSource(configured, {
+      profile,
+      nativeHistory,
+      geminiRoot,
+      piSessionDir,
+      entry,
+      installations: options.harnessInstallations,
+    });
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   const sidechatForks =
     configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);

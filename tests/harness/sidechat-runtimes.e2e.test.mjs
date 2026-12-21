@@ -113,7 +113,12 @@ async function startMockOpenCodeServer(t) {
   };
 }
 
-async function startService(t, root, profiles, manageHarnesses = true) {
+async function startService(
+  t,
+  root,
+  profiles,
+  { manageHarnesses = true, extraAccounts = [], authenticate } = {},
+) {
   const runtimeConfigPath = join(root, 'profiles.json');
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles }));
   const token = 'sidechat-runtimes-e2e-token-for-gateway';
@@ -126,10 +131,13 @@ async function startService(t, root, profiles, manageHarnesses = true) {
       runtimeConfigPath,
       storage: { dataRoot: root },
       agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [{ tenantId: 'test', accountId: 'owner', token, manageHarnesses }],
+      accounts: [
+        { tenantId: 'test', accountId: 'owner', token, manageHarnesses },
+        ...extraAccounts,
+      ],
     },
   );
-  const start = () => startRuntimeService(config);
+  const start = () => startRuntimeService(config, { authenticate });
   let service = await start();
   t.after(async () => {
     await service.stop();
@@ -290,30 +298,61 @@ test('local references list, search and freeze only visible text without startin
   }
 });
 
-test('without local owner access, host files are hidden while scoped history stays available', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'hh-references-private-'));
-  const local = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
-    kind,
-    profileId: 'local-' + kind,
-    cwd: root,
-  }));
-  const { client } = await startService(
-    t,
-    root,
-    [...local, { kind: 'pi', profileId: 'scoped', cwd: root }],
-    false,
-  );
-  assert.deepEqual(
-    (await client.referenceSources()).map((source) => source.id),
-    ['pi:scoped'],
-  );
-  assert.deepEqual(await client.referenceSessions({ sourceId: 'pi:scoped' }), { items: [] });
-  for (const { kind, profileId } of local) {
-    const sourceId = kind + ':' + profileId;
-    await assert.rejects(client.referenceSessions({ sourceId }), { status: 404 });
-    await assert.rejects(client.prepareReference({ sourceId, id: 'guess' }), { status: 404 });
-  }
+test('missing DSH and empty Pi history do not appear in the source catalog', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-references-empty-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  });
+  await mkdir(join(root, 'sessions', '--project--'), { recursive: true });
+  const { client } = await startService(t, root, [
+    { kind: 'dsh', profileId: 'dsh', cwd: root, command: join(root, 'missing-dsh') },
+    { kind: 'pi', profileId: 'pi', cwd: root },
+    { kind: 'antigravity', profileId: 'empty', cwd: root, commandArgs: ['--gemini-dir', root] },
+  ]);
+  assert.deepEqual(await client.referenceSources(), []);
 });
+
+for (const [mode, options] of [
+  ['no host permission', { manageHarnesses: false }],
+  [
+    'multiple tenants',
+    { extraAccounts: [{ tenantId: 'other', accountId: 'member', token: 'other-account-token' }] },
+  ],
+  [
+    'external authentication',
+    {
+      authenticate: async () => ({
+        scope: { tenantId: 'test', accountId: 'owner' },
+        principalId: 'owner',
+      }),
+    },
+  ],
+]) {
+  test('host files are inaccessible with ' + mode, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-references-private-'));
+    const local = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
+      kind,
+      profileId: 'local-' + kind,
+      cwd: root,
+    }));
+    const { client } = await startService(
+      t,
+      root,
+      [...local, { kind: 'pi', profileId: 'scoped', cwd: root }],
+      options,
+    );
+    assert.deepEqual(await client.referenceSources(), []);
+    assert.deepEqual(await client.referenceSessions({ sourceId: 'pi:scoped' }), { items: [] });
+    for (const { kind, profileId } of local) {
+      const sourceId = kind + ':' + profileId;
+      await assert.rejects(client.referenceSessions({ sourceId }), { status: 404 });
+      await assert.rejects(client.prepareReference({ sourceId, id: 'guess' }), { status: 404 });
+    }
+  });
+}
 
 test('Runtime Service supports creating and continuing multi-turn sidechats on Antigravity, Claude Code, and OpenCode 1.x while keeping native history gated', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-sidechat-runtimes-e2e-'));
@@ -353,6 +392,7 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
 
   const { client } = env;
 
+  assert.ok((await client.referenceSources()).some((source) => source.id === 'opencode:opencode'));
   assert.deepEqual(
     (await client.historySources()).map((item) => item.profileId),
     ['antigravity', 'claude-code', 'opencode'],
@@ -670,6 +710,10 @@ test('Runtime Service offers OpenClaw side chats and reports the capabilities th
   const { client } = env;
 
   // Issue #312: OpenClaw is now a side chat source, while native history browsing stays gated.
+  assert.deepEqual(
+    (await client.referenceSources()).map((source) => source.id),
+    ['openclaw:openclaw'],
+  );
   assert.deepEqual(
     (await client.historySources()).map((item) => item.profileId),
     ['openclaw'],

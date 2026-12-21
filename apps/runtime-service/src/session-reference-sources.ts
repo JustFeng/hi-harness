@@ -1,12 +1,18 @@
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { ApplicationError, isHhHistory, type RequestContext } from '@hi-harness/contracts';
-import { isLocalDirectoryEmptyOrMissing } from '@hi-harness/fs';
+import {
+  isLocalDirectoryEmptyOrMissing,
+  isLocalExecutableFile,
+  localDirectoryHasEntries,
+} from '@hi-harness/fs';
 import { createHarness, type Harness } from '@hi-harness/harness-adapter';
 import {
   nativeReferences,
   type RuntimeProfileConfiguration as HostProfile,
 } from '@hi-harness/runtime';
-import type { RuntimeProfileConfiguration } from './harnesses-api.js';
+import type { RuntimeHarnessOptions, RuntimeProfileConfiguration } from './harnesses-api.js';
+import { localHarnessEnvironment } from './launch/environment.js';
 import { readSavedGeminiApiKey } from './install/gemini-setup.js';
 
 type Driver = Exclude<RuntimeProfileConfiguration['driver'], { kind: 'registered' }>;
@@ -16,6 +22,7 @@ interface ReaderSetup {
   profile: RuntimeProfileConfiguration;
   nativeHistory: boolean;
   geminiRoot: string | undefined;
+  installations: RuntimeHarnessOptions['harnessInstallations'];
   piSessionDir(context: RequestContext): string;
   entry(
     kind: Exclude<Driver['kind'], 'openclaw'>,
@@ -36,12 +43,38 @@ interface Registration<D> {
   projects?: true;
   pageSize?: number;
   enabled?(driver: D, nativeHistory: boolean): boolean;
+  available?(driver: D, setup: ReaderSetup, context: RequestContext): Promise<boolean>;
   useConversationTranscript?(driver: D): boolean;
   open(driver: D, setup: ReaderSetup, context: RequestContext): ReturnType<Source['open']>;
 }
 
 const missingReader = () =>
   new ApplicationError('harness_cli_missing', 'Reference CLI is unavailable');
+
+async function hasCommand(
+  kind: 'pi' | 'codex' | 'dsh' | 'opencode',
+  options: { command?: string; env?: NodeJS.ProcessEnv },
+  { installations }: ReaderSetup,
+) {
+  const command = options.command ?? kind;
+  if (isAbsolute(command)) return isLocalExecutableFile(command);
+  if (installations && command === kind) {
+    if (installations.hasEntry) return installations.hasEntry(kind);
+    return !!(await installations.discover(
+      kind,
+      true,
+      undefined,
+      kind === 'opencode' ? 'acp' : undefined,
+    ));
+  }
+  const env = await localHarnessEnvironment(options.env);
+  const name =
+    process.platform === 'win32' && !command.endsWith('.exe') ? command + '.exe' : command;
+  for (const dir of (env.PATH ?? '').split(delimiter)) {
+    if (isAbsolute(dir) && (await isLocalExecutableFile(join(dir, name)))) return true;
+  }
+  return false;
+}
 
 // Keep each reader's access policy and history capabilities beside its factory.
 const registry: {
@@ -52,6 +85,7 @@ const registry: {
     iconUrl: '/source-codex.png',
     access: 'profile',
     projects: true,
+    available: ({ options }, setup) => hasCommand('codex', options, setup),
     async open({ options, historyHome }, { entry }) {
       const args = options.commandArgs ?? [];
       const native = {
@@ -94,6 +128,13 @@ const registry: {
     access: 'profile',
     pageSize: 10,
     enabled: (driver, nativeHistory) => nativeHistory && !!driver.historyDirectory,
+    async available({ options }, setup, context) {
+      const hasLog = await localDirectoryHasEntries(
+        setup.piSessionDir(context),
+        (entry) => entry.isFile() && entry.name.endsWith('.jsonl'),
+      );
+      return hasLog && hasCommand('pi', options, setup);
+    },
     async open({ options }, { entry, piSessionDir }, context) {
       const sessionDir = piSessionDir(context);
       if (await isLocalDirectoryEmptyOrMissing(sessionDir))
@@ -110,6 +151,9 @@ const registry: {
     iconUrl: '/source-opencode.png',
     access: 'profile',
     enabled: ({ options }, nativeHistory) => options.transport !== 'acp' || nativeHistory,
+    async available({ options }, setup) {
+      return options.transport !== 'acp' || hasCommand('opencode', options, setup);
+    },
     useConversationTranscript: ({ options }) => options.transport === 'acp',
     async open({ options }, { entry, profile }) {
       if (options.transport === 'acp')
@@ -126,6 +170,15 @@ const registry: {
     iconUrl: '/source-deepseek.svg',
     access: 'profile',
     enabled: (_, nativeHistory) => nativeHistory,
+    async available({ options }, setup) {
+      const env = options.env ?? process.env;
+      const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir();
+      const root = resolve(options.cwd, env.DSH_HOME || join(home, '.dsh'));
+      return (
+        (await localDirectoryHasEntries(join(root, 'sessions'), (entry) => entry.isDirectory())) &&
+        hasCommand('dsh', options, setup)
+      );
+    },
     async open({ options }, { entry }) {
       const { entryIdentity: _identity, ...resolved } = await entry('dsh', options, missingReader);
       return createHarness('dsh', { ...options, ...resolved });
@@ -182,12 +235,31 @@ export function referenceSource<K extends Driver['kind']>(
   if (registration.enabled && !registration.enabled(driver, setup.nativeHistory)) return;
   const { label, iconUrl, projects, pageSize } = registration;
   const { profileId } = setup.profile;
+  const isAvailable: NonNullable<Source['isAvailable']> = async (context, resource) => {
+    try {
+      if (registration.access === 'hostFiles') {
+        const reader = await resource();
+        return (await reader.describe()).availability === 'ready';
+      }
+      return (await registration.available?.(driver, setup, context)) ?? true;
+    } catch (error) {
+      // One inaccessible history directory must not hide the other sources.
+      if (
+        ['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP'].includes(
+          (error as NodeJS.ErrnoException).code ?? '',
+        )
+      )
+        return false;
+      throw error;
+    }
+  };
   const source = { id: driver.kind + ':' + profileId, label, iconUrl, searchable: true };
   const open: Source['open'] = (context) => registration.open(driver, setup, context);
-  if (projects) return { ...source, open };
+  if (projects) return { ...source, isAvailable, open };
   const flat = { ...source, profileId, crossProfile: true };
   return {
     ...flat,
+    isAvailable,
     open,
     provider: (resource, readTranscript) =>
       nativeReferences(flat, resource, {

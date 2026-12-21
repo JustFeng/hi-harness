@@ -8,7 +8,7 @@ import type { AcpStartOptions } from '@hi-harness/harness-adapter/driver-acp';
 export function cliPaths({ args, env }: Pick<AcpStartOptions, 'args' | 'env'>, probe: boolean) {
   const home = (process.platform === 'win32' ? env?.USERPROFILE : env?.HOME) || homedir();
   let gemini = '.gemini';
-  let app = 'antigravity-cli';
+  let app: string | undefined;
   let cli = '';
   const forwarded: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -30,7 +30,13 @@ export function cliPaths({ args, env }: Pick<AcpStartOptions, 'args' | 'env'>, p
     forwarded.push(arg);
     if (match[2] === undefined) forwarded.push(value);
   }
-  return { args: forwarded, app: join(resolve(home, gemini), app), cli };
+  const directory = resolve(home, gemini);
+  return {
+    args: forwarded,
+    app: join(directory, app ?? 'antigravity-cli'),
+    ...(app === undefined && { alternateApp: join(directory, 'antigravity') }),
+    cli,
+  };
 }
 
 async function hostSettings(directory: string) {

@@ -37,6 +37,8 @@ export interface PreparedSessionReference extends SessionReferenceItem {
   contextText: string;
 }
 export interface SessionReferenceProvider extends SessionReferenceSource {
+  /** Optional catalog hint. Access to list and read is authorized independently. */
+  isAvailable?(): Promise<boolean>;
   list(
     query: string,
     cursor?: string,

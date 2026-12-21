@@ -7,12 +7,13 @@ import type { AntigravityOptions } from './contract.js';
 import { cliPaths } from './adapters/antigravity-settings.js';
 
 export function historyDriver(options: AntigravityOptions) {
-  const { app } = cliPaths(
+  const { app, alternateApp } = cliPaths(
     { args: options.commandArgs ?? [], env: options.env ?? process.env },
     false,
   );
   return fileHistoryDriver('antigravity', {
     root: join(app, 'brain'),
+    ...(alternateApp && { fallbackRoot: join(alternateApp, 'brain') }),
     subdirectory: join('.system_generated', 'logs'),
     filename: /^transcript_full\.jsonl$/,
     parse({ group }, records) {

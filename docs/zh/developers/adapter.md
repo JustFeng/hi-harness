@@ -51,9 +51,11 @@ OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可�
 
 在聊天输入框打开「+」，或输入 `@` 和关键词。点击「更多会话」可以搜索、翻页，跨来源最多选择四条对话。即使当前聊天使用其他执行器，Runtime 仍会校验来源配置的访问权限。选中后，Runtime 保存正文的只读快照，不恢复原会话。发给模型的消息包含正文前 3,000 个字符和完整快照路径。
 
-Codex 保留原有的项目列表。Pi 读取当前身份和配置对应的原生会话目录。DeepSeek Harness 和 OpenCode 2.x 通过 ACP 列出会话。OpenCode 1.x 通过 HTTP 读取已配置目录的历史。OpenClaw 需要具备读取所绑定 Agent 的会话列表和聊天记录的权限。
+来源列表会按执行器检查本机可执行文件或历史记录。Codex 保留原有的项目列表。Pi 需要在当前账号和配置对应的原生会话目录中有会话日志。DeepSeek Harness 需要本地会话存档，它和 OpenCode 2.x 都通过 ACP 列出会话。OpenCode 1.x 和 OpenClaw 使用已配置的服务地址。OpenCode 只读取已配置目录的历史。OpenClaw 需要具备读取所绑定 Agent 的会话列表和聊天记录的权限。
 
-在单一所有者的私有 Runtime 上，Claude Code、Antigravity CLI 和 Gemini CLI 可以直接读取主机上的本地日志，无需启动 CLI。例如，用 `createHarness('claude-code', { cwd, historyOnly: true })` 创建只读实例，调用 `searchReferences({ query, cursor })` 和 `readReference(id)`，最后释放实例。Antigravity 需要完整的 JSONL 对话记录。日志缺失或无法读取时，无法插入引用。
+在单一所有者的私有 Runtime 上，Claude Code、Antigravity CLI 和 Gemini CLI 可以直接读取主机上的本地日志，无需启动 CLI。机主保留原访客数据登录后，仍可在桌面和通过 Direct 或 Hub 配对的设备上引用这些记录。若原访客空间尚未被认领，独立注册的账号需有主机批准的有效配对，且所有已配对设备均属于该账号。仅用密码登录设备不会获得此权限。
+
+例如，用 `createHarness('claude-code', { cwd, historyOnly: true })` 创建只读实例，调用 `searchReferences({ query, cursor })` 和 `readReference(id)`，最后释放实例。Antigravity 需要完整的 JSONL 对话记录。日志缺失或无法读取时，无法插入引用。
 
 ## DeepSeek Harness 附件
 

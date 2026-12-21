@@ -51,9 +51,11 @@ OpenCode publishes tool arguments from the registered JSON Schemas. A string fie
 
 In the chat composer, open **+** or type `@` and a keyword. Choose **More chats** to search, page through results and select up to four conversations across sources. The Runtime checks access to the source profile even when the current chat uses another runtime. It saves a read-only snapshot of the selected text without resuming the original conversation. The message includes the first 3,000 characters and a path to the complete snapshot.
 
-Codex keeps its project library. Pi uses the profile's scoped native directory. DeepSeek Harness and OpenCode 2.x use ACP session lists. OpenCode 1.x uses the configured HTTP directory. OpenClaw needs session listing and chat history access for the bound agent.
+The picker checks for local executables and history files before offering a source. Codex keeps its project library. Pi needs a session log in the current account and profile's native directory. DeepSeek Harness needs a local session archive. It and OpenCode 2.x use ACP session lists. OpenCode 1.x and OpenClaw use their configured endpoints. OpenCode limits history to the configured directory, and OpenClaw needs session listing and chat history access for the bound agent.
 
-On a private single-owner Runtime, Claude Code, Antigravity CLI and Gemini CLI can read local logs without starting a CLI. For example, create a reader with `createHarness('claude-code', { cwd, historyOnly: true })`, call `searchReferences({ query, cursor })` and `readReference(id)`, then dispose of the reader. Antigravity needs the full JSONL transcript. A missing or unreadable log prevents insertion.
+On a private single-owner Runtime, Claude Code, Antigravity CLI and Gemini CLI can read local logs without starting a CLI. An owner who keeps the original guest data retains access after signing in, including on devices paired through Direct or Hub. If the guest space is unclaimed, an independent account needs an active pairing approved by the host, with all paired devices belonging to that account. Signing in on a device with a password alone does not grant access.
+
+For example, create a reader with `createHarness('claude-code', { cwd, historyOnly: true })`, call `searchReferences({ query, cursor })` and `readReference(id)`, then dispose of the reader. Antigravity needs the full JSONL transcript. A missing or unreadable log prevents insertion.
 
 ## DeepSeek Harness attachments
 

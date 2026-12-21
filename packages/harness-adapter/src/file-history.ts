@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DriverPort, HistoryReferenceContent } from './api.js';
 import { WorkspaceError } from './workspace.js';
@@ -9,6 +9,8 @@ type Entry = { group: string; name: string; path: string; updatedAt: number };
 type Summary = Omit<Transcript, 'messages'> & { title: string };
 interface FileHistory {
   root: string;
+  /** Use this directory only if the primary root has no matching transcripts. */
+  fallbackRoot?: string;
   /** Fixed subdirectory within each native project or conversation directory. */
   subdirectory?: string;
   filename: RegExp;
@@ -55,13 +57,13 @@ function missing(error: unknown) {
 
 const maxLogBytes = 64 * 1024 * 1024;
 
-async function entries(config: FileHistory) {
+async function entries(config: FileHistory, rootPath: string, firstOnly: boolean) {
   const files: Entry[] = [];
-  const root = await realpath(config.root).catch((error) => {
+  const root = await realpath(rootPath).catch((error) => {
     if (!missing(error)) throw error;
   });
   if (!root) return files;
-  for (const group of await readdir(root, { withFileTypes: true })) {
+  for await (const group of await opendir(root)) {
     if (!group.isDirectory()) continue;
     const dir = join(root, group.name, config.subdirectory ?? '');
     try {
@@ -80,6 +82,7 @@ async function entries(config: FileHistory) {
               files.push({ group: group.name, name, path, updatedAt: stat.mtimeMs });
           }),
         );
+        if (firstOnly && files.length) return files;
       }
     } catch (error) {
       if (!missing(error)) throw error;
@@ -150,11 +153,21 @@ export function fileHistoryDriver(name: string, config: FileHistory): DriverPort
   let index: Promise<Entry[]> | undefined;
   let expires = 0;
   const summaries = new Map<Entry, Summary | undefined>();
+  async function inventory(firstOnly: boolean) {
+    const files = await entries(config, config.root, firstOnly);
+    return files.length || !config.fallbackRoot
+      ? files
+      : entries(config, config.fallbackRoot, firstOnly);
+  }
+  async function hasFiles() {
+    if (index && Date.now() < expires) return (await index).length > 0;
+    return (await inventory(true)).length > 0;
+  }
   async function catalog() {
     if (!index || Date.now() >= expires) {
       summaries.clear();
       expires = Date.now() + 30_000;
-      index = entries(config).catch((error) => {
+      index = inventory(false).catch((error) => {
         index = undefined;
         throw error;
       });
@@ -178,7 +191,7 @@ export function fileHistoryDriver(name: string, config: FileHistory): DriverPort
     describe: async () => ({
       name,
       version: null,
-      availability: 'ready',
+      availability: (await hasFiles()) ? 'ready' : 'unavailable',
       capabilities: {
         ...capabilities,
         events: false,

@@ -31,6 +31,11 @@ test('Pi references read the existing native directory only for its owning profi
   const key = JSON.stringify([dataScopeKey(scope), owner.principalId, profileId]);
   const dir = join(root, createHash('sha256').update(key).digest('hex'), 'sessions');
   await mkdir(dir, { recursive: true });
+  const references = createSessionReferenceService({
+    root,
+    providers: async (ctx) => host.referenceProviders(ctx),
+  });
+  assert.deepEqual(await references.sources(owner), []);
   const rows = [
     { type: 'session', version: 3, id: 'pi-native', cwd: root },
     {
@@ -70,6 +75,11 @@ test('Pi references read the existing native directory only for its owning profi
       .join('\n') + '\n',
   );
   const [provider] = host.referenceProviders(owner);
+  assert.deepEqual(
+    (await references.sources(owner)).map((s) => s.id),
+    ['pi:local-pi'],
+  );
+  assert.deepEqual(await references.sources({ ...owner, principalId: 'other' }), []);
   assert.equal(provider.id, 'pi:local-pi');
   assert.equal(provider.crossProfile, true);
   const page = await provider.list('release');
@@ -120,6 +130,13 @@ test('Codex references distinguish a missing CLI from a failed reader startup an
     });
     return { status: response.status, body: await response.json() };
   }
+  async function sources() {
+    const response = await fetch(gateway.url + '/v1/chat/references', {
+      headers: { authorization: 'Bearer fixture' },
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).map((source) => source.id);
+  }
   try {
     // The inference entry point shares CLI discovery with references.
     await assert.rejects(host.checkInference(context, 'codex'), (error) => {
@@ -128,8 +145,10 @@ test('Codex references distinguish a missing CLI from a failed reader startup an
       return true;
     });
     const missing = { status: 503, body: { error: 'harness_cli_missing' } };
+    assert.deepEqual(await sources(), []);
     assert.deepEqual(await list(), missing);
     entry = { command: process.execPath, args: ['-e', 'process.exit(1)', '--'] };
+    assert.deepEqual(await sources(), ['codex:codex']);
     assert.deepEqual(await list(), { status: 503, body: { error: 'harness_startup_failed' } });
     entry = undefined;
     assert.deepEqual(await list(), missing);
