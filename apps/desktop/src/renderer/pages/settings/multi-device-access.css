@@ -94,8 +94,17 @@
 }
 .multi-device-channel .multi-device-configure {
   gap: 3px;
-  color: var(--muted);
+  padding-inline: 0;
+  color: var(--ink);
   font-size: var(--hh-font-size-sm);
+  font-weight: 400;
+}
+.multi-device-channel
+  .multi-device-actions
+  button.multi-device-configure:enabled:is(:hover, [data-hovered='true']) {
+  background: transparent;
+  color: var(--blue);
+  font-weight: 400;
 }
 .multi-device-load-error {
   min-height: min(420px, 50vh);

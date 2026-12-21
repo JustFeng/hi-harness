@@ -101,6 +101,12 @@ for (const lang of ['zh-CN', 'en']) {
     throw Error('Unexpected settings overview');
   if (!button('add').disabled || !page.textContent.includes(t('settings.devices.noneReady')))
     throw Error('Missing disabled state or connection guidance');
+  for (const channel of [direct, hub]) {
+    if (
+      toggle(channel).getBoundingClientRect().right > config(channel).getBoundingClientRect().left
+    )
+      throw Error('The channel switch must appear to the left of Configure');
+  }
   button('add').click();
   await delay(30);
   if (panel()) throw Error('No connection is ready for pairing');

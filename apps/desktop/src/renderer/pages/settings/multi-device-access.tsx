@@ -446,6 +446,12 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         }
         action={
           <div className="multi-device-actions">
+            <UiSwitch
+              checked={checked}
+              disabled={busy || (channel === 'hub' && !hub?.relayUrl)}
+              aria-labelledby={id}
+              onClick={() => void toggle(channel)}
+            />
             <Button
               className="multi-device-configure"
               aria-label={t('settings.devices.configureChannel', { channel: label })}
@@ -457,12 +463,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
               {t('settings.devices.configure')}
               <Icon name="chevron" />
             </Button>
-            <UiSwitch
-              checked={checked}
-              disabled={busy || (channel === 'hub' && !hub?.relayUrl)}
-              aria-labelledby={id}
-              onClick={() => void toggle(channel)}
-            />
           </div>
         }
       />
