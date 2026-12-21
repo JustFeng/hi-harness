@@ -11,11 +11,26 @@ private final class AudioFeed {
 
   private var pauseHandler: (() -> Void)?
   private var silence: TimeInterval = 0
-  private var meter = DictationMeter()
+  private var meter: DictationMeter?
+  private var levelTimer: Timer?
   private let onLevel: (Float) -> Void
 
   init(onLevel: @escaping (Float) -> Void) {
     self.onLevel = onLevel
+  }
+
+  // Pace bridge events independently of the tap. Never wait for the audio
+  // thread on the main queue, or replay a burst of callbacks after a stall.
+  func startMetering(sampleRate: Double) {
+    meter = DictationMeter(sampleRate: sampleRate)
+    let timer = Timer(timeInterval: DictationMeter.interval, repeats: true) { [weak self] _ in
+      guard let self, self.lock.try() else { return }
+      let level = self.meter?.nextLevel()
+      self.lock.unlock()
+      if let level { self.onLevel(level) }
+    }
+    levelTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
   }
 
   func onPause(_ handler: @escaping () -> Void) {
@@ -31,14 +46,12 @@ private final class AudioFeed {
     destination.append(buffer)
     guard let channel = buffer.floatChannelData?[0],
           buffer.frameLength > 0 else { return }
+    meter?.append(channel, count: Int(buffer.frameLength), stride: buffer.stride)
+    // Prefer a brief pause to splitting a word near the rollover.
+    guard let pauseHandler else { return }
     let duration = Double(buffer.frameLength) / buffer.format.sampleRate
     var rms: Float = 0
     vDSP_rmsqv(channel, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
-    if let level = meter.append(rms: rms, duration: duration) {
-      DispatchQueue.main.async { [onLevel] in onLevel(level) }
-    }
-    // Prefer a brief pause to splitting a word near the rollover.
-    guard let pauseHandler else { return }
     silence = rms < 0.012 ? silence + duration : 0
     if silence >= 0.16 {
       self.pauseHandler = nil
@@ -47,6 +60,10 @@ private final class AudioFeed {
   }
 
   func switchTo(_ next: SFSpeechAudioBufferRecognitionRequest?) {
+    if next == nil {
+      levelTimer?.invalidate()
+      levelTimer = nil
+    }
     lock.lock()
     let previous = destination
     destination = next
@@ -160,7 +177,9 @@ final class DictationSession {
       guard format.sampleRate > 0, format.channelCount > 0 else { return fail("noInput") }
       let first = newRequest()
       feed.switchTo(first)
-      input.installTap(onBus: 0, bufferSize: 1024, format: format) { [feed] buffer, _ in
+      feed.startMetering(sampleRate: format.sampleRate)
+      let tapFrames = AVAudioFrameCount(max(1, format.sampleRate * DictationMeter.interval / 2))
+      input.installTap(onBus: 0, bufferSize: tapFrames, format: format) { [feed] buffer, _ in
         feed.append(buffer)
       }
       self.engine = engine

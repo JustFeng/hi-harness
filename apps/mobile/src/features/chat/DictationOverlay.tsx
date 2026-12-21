@@ -1,38 +1,63 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { MobileIcon } from '../../ui';
 import type { LevelListener } from './useDictation';
 
-const baseHeight = 96;
-const cancelBand = 140;
+const baseHeight = 82;
+const cancelBand = 124;
 const diameter = 64;
-const circleTop = 28;
+const circleTop = 20;
 export const cancelCenter = baseHeight + cancelBand - circleTop - diameter / 2;
 
-function Waveform({ meter, color }: { meter: LevelListener; color: string }) {
-  const [levels, setLevels] = useState(() => Array<number>(31).fill(0));
+const barCount = 42;
+
+function WaveBar({
+  heights,
+  index,
+  color,
+}: {
+  heights: SharedValue<number[]>;
+  index: number;
+  color: string;
+}) {
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scaleY: heights.value[index]! / 6 }],
+  }));
+  return <Animated.View style={[styles.bar, { backgroundColor: color }, style]} />;
+}
+
+const Waveform = memo(function Waveform({ meter, color }: { meter: LevelListener; color: string }) {
+  const heights = useSharedValue(Array<number>(barCount).fill(3));
   useEffect(() => {
-    // Only the meter should rerender at audio cadence.
-    meter.current = (level) => setLevels((previous) => [...previous.slice(1), level]);
+    // Only real RMS samples advance the history. Interpolate the whole row on
+    // the UI thread, without reading shared values or laying out bars on JS.
+    let history = Array<number>(barCount).fill(3);
+    meter.current = (level) => {
+      history = [...history.slice(1), 3 + level * level * 22];
+      heights.value = withTiming(history, { duration: 55, easing: Easing.linear });
+    };
     return () => {
       meter.current = null;
     };
-  }, [meter]);
+  }, [heights, meter]);
   return (
     <View style={styles.wave} accessible={false}>
-      {levels.map((level, index) => (
-        <View
-          key={index}
-          style={[styles.bar, { backgroundColor: color, height: 3 + level * level * 26 }]}
-        />
+      {Array.from({ length: barCount }, (_, index) => (
+        <WaveBar key={index} heights={heights} index={index} color={color} />
       ))}
     </View>
   );
-}
+});
 
 export function SpokenText({ text, color }: { text: string; color: string }) {
   const { theme } = useTheme();
@@ -161,7 +186,7 @@ export function DictationOverlay({
           preserveAspectRatio="none"
           pointerEvents="none"
         >
-          <Path d="M0 42 Q200 -42 400 42 V120 H0 Z" fill={dark ? '#3A3A3F' : '#F1F1F3'} />
+          <Path d="M0 38 Q200 -38 400 38 V120 H0 Z" fill={dark ? '#3A3A3F' : '#F1F1F3'} />
         </Svg>
         <Pressable
           onPress={onFinish}
@@ -190,14 +215,20 @@ const styles = StyleSheet.create({
   bubble: {
     width: '84%',
     maxWidth: 390,
-    paddingHorizontal: 20,
-    paddingVertical: 17,
-    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    gap: 8,
     borderRadius: 22,
   },
-  status: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  wave: { height: 30, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 3 },
-  bar: { width: 3, flexShrink: 1, borderRadius: 2 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  wave: {
+    flex: 1,
+    height: 26,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  bar: { width: 3, height: 6, borderRadius: 2 },
   clock: { fontWeight: '500', fontVariant: ['tabular-nums'] },
   preview: { maxHeight: 120, flexGrow: 0 },
   transcript: { fontSize: 16, lineHeight: 24 },
@@ -218,12 +249,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.32)',
   },
   red: { backgroundColor: '#E04145', borderColor: 'transparent' },
-  cancelHint: { marginTop: 13, color: '#FAFAFA', fontWeight: '500' },
+  cancelHint: { marginTop: 9, color: '#FAFAFA', fontWeight: '500' },
   base: { width: '100%', alignItems: 'center' },
   release: {
     height: baseHeight,
     justifyContent: 'center',
-    paddingBottom: 9,
+    paddingBottom: 4,
     paddingHorizontal: 18,
   },
 });

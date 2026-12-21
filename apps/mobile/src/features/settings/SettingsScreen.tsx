@@ -8,7 +8,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,6 +24,7 @@ import {
   AppBar,
   AppBottomSheet,
   Button,
+  FieldInput,
   HaiAvatar,
   IconButton,
   InitialAvatar,
@@ -436,7 +436,7 @@ export function SettingsScreen({
                 <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
                   {t('settings.start')}
                 </Text>
-                <TextInput
+                <FieldInput
                   editable={!savingOutput}
                   value={startDraft}
                   onChangeText={setStartDraft}
@@ -457,7 +457,7 @@ export function SettingsScreen({
                 <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
                   {t('settings.end')}
                 </Text>
-                <TextInput
+                <FieldInput
                   editable={!savingOutput}
                   value={endDraft}
                   onChangeText={setEndDraft}

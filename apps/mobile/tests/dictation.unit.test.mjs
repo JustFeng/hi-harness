@@ -41,6 +41,8 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const displayed = new Set();
   const tools = [];
   let preview;
+  let viewRenders = 0;
+  const samples = [];
   let followed = 0;
   let hold,
     keyboardFocus = 0,
@@ -94,6 +96,7 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   };
   globalThis.dictationHost = {
     speech,
+    samples,
     useLocale: () => ({ language, t: (key) => key }),
     Button: button,
     Text({ children }) {
@@ -106,6 +109,7 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
       return props.children;
     },
     View(props) {
+      viewRenders++;
       if (props.onResponderGrant) hold = props;
       return props.children;
     },
@@ -131,7 +135,11 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
       {Text,ScrollView}=globalThis.dictationHost,Image=Text,ActivityIndicator=Text;`,
     'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({bottom:34})',
     'react-native-reanimated': `export default {View:globalThis.dictationHost.View};
-      export const useAnimatedStyle=fn=>fn(), withTiming=value=>value;`,
+      export const useAnimatedStyle=fn=>fn(), Easing={linear:value=>value},
+        useSharedValue=value=>({value}), withTiming=value=>{
+          if (Array.isArray(value)) globalThis.dictationHost.samples.push(value);
+          return value;
+        };`,
     'react-native-svg': `export default ()=>null;
       export const Defs=()=>null,LinearGradient=Defs,Path=Defs,Rect=Defs,Stop=Defs;`,
     '../../ui': 'export const IconButton=globalThis.dictationHost.Button,MobileIcon=()=>null',
@@ -253,7 +261,15 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   assert.equal(followed, 1);
   const stale = listener,
     first = id;
-  await act(async () => listener({ id, kind: 'level', level: 0.8 }));
+  const beforeLevels = viewRenders;
+  for (const level of [0, 0.8, 0]) {
+    await act(async () => listener({ id, kind: 'level', level }));
+  }
+  assert.equal(viewRenders, beforeLevels);
+  assert.equal(samples.length, 3);
+  assert.ok(samples[1].at(-1) > samples[0].at(-1));
+  assert.equal(samples[2].at(-2), samples[1].at(-1));
+  assert.equal(samples[2].at(-1), samples[0].at(-1));
   assert.ok(displayed.has('chat.dictation.release'));
   // A swipe next to the circle should not cancel or buzz.
   await act(async () => hold.onResponderMove(finger(663, 88)));

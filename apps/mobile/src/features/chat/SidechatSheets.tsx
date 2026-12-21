@@ -375,7 +375,7 @@ export function ReferenceChatSheet({
             />
           </View>
         ) : null}
-        <ScrollView style={styles.refScroll}>
+        <ScrollView style={styles.refScroll} keyboardShouldPersistTaps="handled">
           {loading ? (
             <LoadingState />
           ) : loadError && items.length === 0 ? (

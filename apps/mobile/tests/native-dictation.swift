@@ -61,14 +61,40 @@ struct NativeDictationTests {
     precondition(receive("Tomorrow", 3, 4) == "We need two books.Tomorrow")
     precondition(receive("Tomorrow", 5, 6) == "We need two books.TomorrowTomorrow")
 
-    var meter = DictationMeter()
-    precondition(meter.append(rms: 0, duration: 0.08) == 0)
-    precondition(meter.append(rms: 0.02, duration: 0.02) == nil)
-    precondition(meter.append(rms: 0.02, duration: 0.02) == nil)
-    let quiet = meter.append(rms: 0.02, duration: 0.04)!
-    let speech = meter.append(rms: 0.1, duration: 0.08)!
+    // At 48 kHz each 30 Hz window contains 1600 frames. Split one across
+    // two taps, then deliver several windows at once as AVAudioEngine may do.
+    var meter = DictationMeter(sampleRate: 48_000)
+    func sample(_ value: Float, frames: Int, stride: Int = 1) {
+      var pcm = [Float](repeating: 1, count: frames * stride)
+      for index in 0..<frames { pcm[index * stride] = value }
+      meter.append(pcm, count: frames, stride: stride)
+    }
+    sample(0, frames: 1024, stride: 2)
+    precondition(meter.nextLevel() == nil)
+    sample(0, frames: 576, stride: 2)
+    precondition(meter.nextLevel() == 0)
+    sample(0.02, frames: 1600)
+    sample(0.1, frames: 1600)
+    sample(1, frames: 1600)
+    let quiet = meter.nextLevel()!
+    let speech = meter.nextLevel()!
     precondition(quiet > 0 && quiet < speech && speech < 1)
-    precondition(meter.append(rms: 1, duration: 0.08) == 1)
-    precondition(meter.append(rms: 0, duration: 0.08) == 0)
+    precondition(meter.nextLevel() == 1 && meter.nextLevel() == nil)
+
+    // Sample rate and tap size must not change the reporting cadence.
+    meter = DictationMeter(sampleRate: 44_100)
+    var windows = 0
+    for _ in 0..<10 {
+      sample(0.01, frames: 4410)
+      while let level = meter.nextLevel() {
+        precondition(abs(level - 16.0 / 46) < 0.001)
+        windows += 1
+      }
+    }
+    precondition(windows == 30)
+    sample(1, frames: 44_100)
+    sample(0, frames: 44_100)
+    precondition(meter.nextLevel() == 0)
+    while let level = meter.nextLevel() { precondition(level == 0) }
   }
 }

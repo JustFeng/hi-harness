@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -29,6 +28,7 @@ import {
   Button,
   Divider,
   ErrorState,
+  FieldInput,
   IconButton,
   ListRow,
   MobileIcon,
@@ -513,7 +513,7 @@ export function WorkScreen({
               <Text style={[styles.confirmQuestion, { color: theme.colors.inkStrong }]}>
                 {selectedTask.confirmation.question}
               </Text>
-              <TextInput
+              <FieldInput
                 value={replyFeedback}
                 onChangeText={setReplyFeedback}
                 placeholder={
