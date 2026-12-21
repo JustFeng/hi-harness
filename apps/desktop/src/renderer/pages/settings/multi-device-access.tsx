@@ -15,6 +15,7 @@ import { desktopBridge } from '../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { Icon, IconButton } from '../../ui/components.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
+import { deviceLabels } from './multi-device-labels.js';
 import { PairingDialog, type Channel } from './multi-device-pairing.js';
 import { DirectSettingsForm, HubSettingsForm, ServiceNameForm } from './multi-device-forms.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -56,6 +57,17 @@ function DeviceStatusDot({ online }: { online: DeviceGrantView['online'] }) {
       data-ui-tooltip={label}
       data-online={online}
     />
+  );
+}
+
+function DeviceLabel({ device }: { device: DeviceGrantView }) {
+  const { name, model } = deviceLabels(device);
+  return (
+    <>
+      {name}
+      <DeviceStatusDot online={device.online} />
+      {model && ` · ${model}`}
+    </>
   );
 }
 
@@ -359,7 +371,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       if (!result.revoked) throw new Error('Device unavailable');
       setDevices((items) => items.filter((item) => item.deviceId !== device.deviceId));
       setConfirmRevoke(undefined);
-      showNotice(t('settings.devices.revokedToast', { name: device.alias || device.deviceName }));
+      showNotice(t('settings.devices.revokedToast', { name: deviceLabels(device).name }));
     } catch {
       showError(t('settings.devices.revokeFailed'));
     } finally {
@@ -599,15 +611,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                   />
                 </span>
                 <SettingsFormCopy
-                  label={
-                    <>
-                      {device.alias || device.deviceName}
-                      <DeviceStatusDot online={device.online} />
-                      {device.deviceModel &&
-                        device.deviceModel !== (device.alias || device.deviceName) &&
-                        ` · ${device.deviceModel}`}
-                    </>
-                  }
+                  label={<DeviceLabel device={device} />}
                   description={t(
                     device.grantSource === 'password'
                       ? 'settings.devices.deviceMeta.password'
@@ -674,7 +678,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             name="alias"
             maxLength={64}
             required
-            defaultValue={renaming.alias || renaming.deviceName}
+            defaultValue={deviceLabels(renaming).name}
             aria-label={t('settings.devices.rename')}
           />
           {feedback}
@@ -684,7 +688,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       {confirmRevoke && (
         <SettingsFormDialog
           title={t('settings.devices.revokeConfirmTitle', {
-            name: confirmRevoke.alias || confirmRevoke.deviceName,
+            name: deviceLabels(confirmRevoke).name,
           })}
           onClose={() => setConfirmRevoke(undefined)}
           submitVariant="danger"
@@ -694,7 +698,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         >
           <p>
             {t('settings.devices.revokeConfirmBody', {
-              name: confirmRevoke.alias || confirmRevoke.deviceName,
+              name: deviceLabels(confirmRevoke).name,
             })}
           </p>
           {feedback}

@@ -15,6 +15,7 @@ import { LoadingLabel } from '../../ui/loading.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { DirectAddress } from './multi-device-forms.js';
+import { deviceLabels } from './multi-device-labels.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 
 export type Channel = 'direct' | 'hub';
@@ -174,7 +175,7 @@ export function PairingDialog(props: PairProps) {
           <UiEmptyState
             media={<Icon name="check" />}
             title={t('settings.devices.paired')}
-            description={paired.alias || paired.deviceName}
+            description={deviceLabels(paired).name}
           >
             <Button className="pill primary" variant="primary" onPress={onClose}>
               {t('settings.devices.done')}

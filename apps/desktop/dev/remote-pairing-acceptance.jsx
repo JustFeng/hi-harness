@@ -389,10 +389,10 @@ try {
         deviceId: 'one',
         deviceName: 'Phone',
         alias: 'Work',
-        deviceModel: 'Model A',
+        deviceModel: 'iPhone19,2',
         online: true,
       },
-      { ...grant, deviceId: 'two', deviceName: 'Tablet', online: false },
+      { ...grant, deviceId: 'two', deviceName: 'iPad17,3', deviceModel: 'iPad17,3', online: false },
       { ...grant, deviceId: 'three', deviceName: 'Other', grantSource: 'password' },
     ],
   });
@@ -408,7 +408,10 @@ try {
       find(`.multi-device-row [aria-label="${t('settings.devices.online')}"]`),
     );
     const names = Array.from(document.querySelectorAll('.multi-device-row .settings-form-label'));
-    if (names.map((name) => name.textContent).join('|') !== 'Work · Model A|Tablet|Other')
+    if (
+      names.map((name) => name.textContent).join('|') !==
+      'Work · iPhone 18 Pro|iPad Pro 13″ (M5)|Other'
+    )
       throw Error('Unexpected device name or visible status text');
     const metadata = Array.from(
       document.querySelectorAll('.multi-device-row .settings-form-description'),
@@ -492,8 +495,8 @@ try {
     await wait('lock hides pairing', () => !panel());
     accepted = false;
     const prior = requests.length;
-    iconAction('rename').click();
-    await wait('rename without unlock', () => find('[name=alias]'));
+    iconAction('rename', document.querySelectorAll('.multi-device-row')[1]).click();
+    await wait('rename without unlock', () => find('[name=alias]')?.value === 'iPad Pro 13″ (M5)');
     await closeDialog();
     deviceClient.revokeDevice = async (id) => ({ revoked: id === 'one' });
     iconAction('revoke').click();
@@ -529,9 +532,9 @@ try {
   rows.push({ ...grant, deviceId: 'password', deviceName: 'Browser', grantSource: 'password' });
   await wait('password device', () => document.querySelectorAll('.multi-device-row').length === 2);
   if (!visibleCode('direct-e2ee')) throw Error('Password login consumed pairing UI');
-  rows.push({ ...grant, deviceId: 'new', deviceName: 'New phone' });
+  rows.push({ ...grant, deviceId: 'new', deviceName: 'iPhone19,2' });
   await wait('successful exchange', () =>
-    find('.multi-device-success')?.textContent.includes('New phone'),
+    find('.multi-device-success')?.textContent.includes('iPhone 18 Pro'),
   );
   if (qr() || find('.multi-device-countdown') || button('copyPairingUri'))
     throw Error('Obsolete pairing ticket visible');
