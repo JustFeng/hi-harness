@@ -788,7 +788,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
   }, []);
 
   const hasUnread = items.some((item) => !readIds.has(item.updateId));
-  const readProgress = useVisibleReceipts('progress', isOpen, undefined, (ids) => {
+  const readProgress = useVisibleReceipts('progress', isOpen, key, undefined, (ids) => {
     if (ids.every((id) => readIds.has(id))) return;
     const next = new Set([...readUpdateIds(key), ...readIds, ...ids]);
     setReadIds(next);

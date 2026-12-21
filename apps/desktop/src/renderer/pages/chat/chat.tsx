@@ -1627,7 +1627,12 @@ export function ChatView({
     (item) => item.conversationId === chat?.conversationId,
   );
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const readMessage = useVisibleReceipts('speak', !hidden && !attention, chat?.conversationId);
+  const readMessage = useVisibleReceipts(
+    'speak',
+    !hidden && !attention,
+    scopeKey,
+    chat?.conversationId,
+  );
   const displayMessages = useMemo(() => {
     const messages = chat?.messages ?? [];
     const extra = submittedMessages.filter(
