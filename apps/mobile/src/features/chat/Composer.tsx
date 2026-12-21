@@ -1,6 +1,7 @@
 import {
   ActivityIndicator,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +16,8 @@ import { IconButton, MobileIcon } from '../../ui';
 import { resolveComposerAction } from './composer-action';
 import { useDictation } from './useDictation';
 import { DictationControls } from './DictationControls';
+
+const ios = Platform.OS === 'ios';
 
 export interface PendingAttachmentChip {
   readonly attachmentId: string;
@@ -103,6 +106,9 @@ export function Composer({
   });
 
   const recording = dictation.phase === 'listening';
+  const overlay = recording || dictation.phase === 'finishing';
+  const showPrimary =
+    !ios || submitting || isRunning || !!value.trim() || pendingAttachments.length > 0;
   const primaryDisabled =
     action.disabled || recording || dictation.phase === 'finishing' || dictation.phase === 'review';
   const handlePrimaryPress = () => {
@@ -115,7 +121,7 @@ export function Composer({
   const addButton = (
     <IconButton
       icon="plus"
-      size={20}
+      size={ios ? 28 : 20}
       color={theme.colors.ink}
       accessibilityLabel={t('chat.sheet.addToMessage')}
       disabled={isOffline || recording}
@@ -131,6 +137,7 @@ export function Composer({
       accessibilityState={{ disabled: primaryDisabled, busy: submitting }}
       style={({ pressed }) => [
         styles.sendBtn,
+        ios && styles.sendCircle,
         {
           backgroundColor: primaryDisabled ? theme.colors.sendDisabled : theme.colors.primaryButton,
           borderRadius: theme.radius.pill,
@@ -143,7 +150,8 @@ export function Composer({
       ) : (
         <MobileIcon
           name={action.icon}
-          size={17}
+          size={ios ? 22 : 17}
+          strokeWidth={ios ? 2 : 1.5}
           color={primaryDisabled ? theme.colors.inkMuted : theme.colors.primaryButtonText}
         />
       )}
@@ -160,193 +168,284 @@ export function Composer({
   const permissionIcon =
     permission === 'full' ? 'shield-alert' : permission === 'ask' ? 'shield' : 'shield-check';
 
-  return (
+  const metaColor = ios ? theme.colors.inkMuted : theme.colors.inkSecondary;
+  const meta = (
     <View
       style={[
-        styles.outer,
-        {
-          backgroundColor: theme.colors.canvas,
-          paddingHorizontal: theme.spacing.md,
-          paddingTop: theme.spacing.xs,
-          paddingBottom: theme.spacing.sm,
-        },
+        styles.metaRow,
+        ios && styles.infoRow,
+        { gap: ios ? theme.spacing.lg : theme.spacing.md },
       ]}
     >
-      {activeQuote ? (
-        <View
-          style={[
-            styles.quoteBar,
-            {
-              backgroundColor: theme.colors.surfaceSubtle,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radius.md,
-              marginBottom: theme.spacing.xs,
-            },
-          ]}
-        >
-          <View style={styles.flex}>
-            <Text style={[theme.typography.sectionLabel, { color: theme.colors.inkMuted }]}>
-              {t('chat.quoting')}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[theme.typography.meta, { color: theme.colors.inkSecondary }]}
-            >
-              {activeQuote.previewText}
-            </Text>
-          </View>
-          {onClearQuote ? (
-            <IconButton
-              icon="close"
-              size={15}
-              accessibilityLabel={t('common.close')}
-              onPress={onClearQuote}
-            />
-          ) : null}
-        </View>
-      ) : null}
-
-      {references.length > 0 || pendingAttachments.length > 0 || uploadingAttachment ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={[styles.chipsScroll, { gap: theme.spacing.xs }]}
-        >
-          {uploadingAttachment ? (
-            <View
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: theme.colors.surfaceSubtle,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radius.pill,
-                },
-              ]}
-            >
-              <ActivityIndicator size="small" color={theme.colors.inkMuted} />
-              <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
-                {t('chat.uploading')}
-              </Text>
-            </View>
-          ) : null}
-          {pendingAttachments.map((att) => (
-            <View
-              key={att.attachmentId}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: theme.colors.surfaceSubtle,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radius.pill,
-                },
-              ]}
-            >
-              {att.previewUri ? (
-                <Image
-                  source={{ uri: att.previewUri }}
-                  style={styles.thumbnail}
-                  resizeMode="cover"
-                />
-              ) : (
-                <MobileIcon
-                  name={att.kind === 'image' ? 'photo' : 'file'}
-                  size={13}
-                  color={theme.colors.inkSecondary}
-                />
-              )}
-              <Text
-                numberOfLines={1}
-                style={[styles.chipText, theme.typography.meta, { color: theme.colors.ink }]}
-              >
-                {att.name}
-              </Text>
-              {onRemovePendingAttachment ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.close')}
-                  hitSlop={6}
-                  onPress={() => onRemovePendingAttachment(att.attachmentId)}
-                >
-                  <MobileIcon name="close" size={12} color={theme.colors.inkMuted} />
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
-          {references.map((ref, idx) => (
-            <View
-              key={`${ref.sourceId}-${ref.id}-${idx}`}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: theme.colors.surfaceSubtle,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radius.pill,
-                },
-              ]}
-            >
-              <MobileIcon name="reference-chat" size={13} color={theme.colors.inkSecondary} />
-              <Text
-                numberOfLines={1}
-                style={[styles.chipText, theme.typography.meta, { color: theme.colors.ink }]}
-              >
-                {ref.title}
-              </Text>
-              {onRemoveReference ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={t('common.close')}
-                  hitSlop={6}
-                  onPress={() => onRemoveReference(idx)}
-                >
-                  <MobileIcon name="close" size={12} color={theme.colors.inkMuted} />
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
-        </ScrollView>
-      ) : null}
-
-      {action.blockedReasonKey ? (
+      <Pressable
+        onPress={onOpenModel}
+        disabled={recording}
+        style={[styles.metaChip, ios && styles.infoControl]}
+        accessibilityRole="button"
+        accessibilityLabel={t('chat.sheet.selectModel')}
+      >
         <Text
+          numberOfLines={1}
           style={[
             theme.typography.meta,
+            ios && styles.infoText,
+            styles.metaText,
+            { color: metaColor },
+          ]}
+        >
+          {modelLabel}
+        </Text>
+        <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
+      </Pressable>
+      <Pressable
+        onPress={onOpenPermission}
+        disabled={recording}
+        style={[styles.metaChip, ios && styles.infoControl]}
+        accessibilityRole="button"
+        accessibilityLabel={t('chat.sheet.permission')}
+      >
+        <MobileIcon
+          name={permissionIcon}
+          size={14}
+          color={permission === 'full' ? theme.colors.danger : metaColor}
+        />
+        <Text
+          numberOfLines={1}
+          style={[
+            theme.typography.meta,
+            ios && styles.infoText,
+            styles.metaText,
             {
-              color: theme.colors.warning,
-              marginBottom: theme.spacing.xs,
-              paddingHorizontal: theme.spacing.xs,
+              color: permission === 'full' ? theme.colors.danger : metaColor,
             },
           ]}
         >
-          {t(action.blockedReasonKey)}
+          {permissionLabel}
         </Text>
-      ) : null}
-
+        <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
+      </Pressable>
+    </View>
+  );
+  const capsule = [
+    styles.capsule,
+    { backgroundColor: theme.colors.inputBackground, borderColor: theme.colors.border },
+  ];
+  const actions = (
+    <View style={styles.actions}>
+      {ios && <View style={styles.iconSlot}>{addButton}</View>}
+      {showPrimary && <View style={ios && styles.iconSlot}>{primaryButton}</View>}
+    </View>
+  );
+  return (
+    <View
+      style={{
+        backgroundColor: theme.colors.canvas,
+        paddingHorizontal: theme.spacing.md,
+        paddingTop: ios ? 0 : theme.spacing.xs,
+        paddingBottom: theme.spacing.sm,
+      }}
+    >
       <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.composer,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radius.xl,
-          },
-        ]}
+        style={overlay && styles.concealed}
+        pointerEvents={overlay ? 'none' : 'auto'}
+        accessibilityElementsHidden={overlay}
       >
-        {dictation.phase ? (
-          <DictationControls
-            phase={dictation.phase}
-            online={dictation.online}
-            draft={value}
-            transcript={dictation.transcript}
-            meter={dictation.meter}
-            primary={primaryButton}
-            onKeyboard={dictation.keyboard}
-            onStart={dictation.start}
-            onFinish={dictation.finish}
-            onCancel={dictation.cancel}
-          />
-        ) : (
-          <View style={styles.topRow}>
-            {addButton}
+        {activeQuote ? (
+          <View
+            style={[
+              styles.quoteBar,
+              {
+                backgroundColor: theme.colors.surfaceSubtle,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radius.md,
+                marginBottom: theme.spacing.xs,
+              },
+            ]}
+          >
+            <View style={styles.flex}>
+              <Text style={[theme.typography.sectionLabel, { color: theme.colors.inkMuted }]}>
+                {t('chat.quoting')}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[theme.typography.meta, { color: theme.colors.inkSecondary }]}
+              >
+                {activeQuote.previewText}
+              </Text>
+            </View>
+            {onClearQuote ? (
+              <IconButton
+                icon="close"
+                size={15}
+                accessibilityLabel={t('common.close')}
+                onPress={onClearQuote}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {references.length > 0 || pendingAttachments.length > 0 || uploadingAttachment ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[styles.chipsScroll, { gap: theme.spacing.xs }]}
+          >
+            {uploadingAttachment ? (
+              <View
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.pill,
+                  },
+                ]}
+              >
+                <ActivityIndicator size="small" color={theme.colors.inkMuted} />
+                <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
+                  {t('chat.uploading')}
+                </Text>
+              </View>
+            ) : null}
+            {pendingAttachments.map((att) => (
+              <View
+                key={att.attachmentId}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.pill,
+                  },
+                ]}
+              >
+                {att.previewUri ? (
+                  <Image
+                    source={{ uri: att.previewUri }}
+                    style={styles.thumbnail}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <MobileIcon
+                    name={att.kind === 'image' ? 'photo' : 'file'}
+                    size={13}
+                    color={theme.colors.inkSecondary}
+                  />
+                )}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.chipText, theme.typography.meta, { color: theme.colors.ink }]}
+                >
+                  {att.name}
+                </Text>
+                {onRemovePendingAttachment ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.close')}
+                    hitSlop={6}
+                    onPress={() => onRemovePendingAttachment(att.attachmentId)}
+                  >
+                    <MobileIcon name="close" size={12} color={theme.colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+            {references.map((ref, idx) => (
+              <View
+                key={`${ref.sourceId}-${ref.id}-${idx}`}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: theme.colors.surfaceSubtle,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.pill,
+                  },
+                ]}
+              >
+                <MobileIcon name="reference-chat" size={13} color={theme.colors.inkSecondary} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.chipText, theme.typography.meta, { color: theme.colors.ink }]}
+                >
+                  {ref.title}
+                </Text>
+                {onRemoveReference ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('common.close')}
+                    hitSlop={6}
+                    onPress={() => onRemoveReference(idx)}
+                  >
+                    <MobileIcon name="close" size={12} color={theme.colors.inkMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {action.blockedReasonKey ? (
+          <Text
+            style={[
+              theme.typography.meta,
+              {
+                color: theme.colors.warning,
+                marginBottom: theme.spacing.xs,
+                paddingHorizontal: theme.spacing.xs,
+              },
+            ]}
+          >
+            {t(action.blockedReasonKey)}
+          </Text>
+        ) : null}
+
+        {ios && meta}
+      </View>
+      {dictation.phase ? (
+        <DictationControls
+          phase={dictation.phase}
+          draft={value}
+          transcript={dictation.transcript}
+          meter={dictation.meter}
+          capsule={capsule}
+          actions={actions}
+          hasPrimary={showPrimary}
+          onKeyboard={dictation.keyboard}
+          onStart={dictation.start}
+          onFinish={dictation.finish}
+          onCancel={dictation.cancel}
+          onEnterCancel={dictation.enteredCancelTarget}
+        />
+      ) : (
+        <View
+          style={
+            ios
+              ? capsule
+              : [
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.composer,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.xl,
+                  },
+                ]
+          }
+        >
+          <View style={ios ? styles.capsuleRow : styles.topRow}>
+            {ios
+              ? dictation.visible && (
+                  <View style={styles.iconSlot}>
+                    <IconButton
+                      icon="microphone"
+                      size={24}
+                      color={theme.colors.ink}
+                      accessibilityLabel={t('chat.dictate')}
+                      disabled={dictationPaused || submitting}
+                      onPress={dictation.prepare}
+                    />
+                  </View>
+                )
+              : addButton}
             <TextInput
               ref={dictation.input}
               value={value}
@@ -362,73 +461,26 @@ export function Composer({
               placeholderTextColor={theme.colors.inkFaint}
               multiline
               editable={!submitting}
-              style={[styles.input, theme.typography.body, { color: theme.colors.inkStrong }]}
-            />
-            {dictation.visible && !submitting ? (
-              <IconButton
-                icon="microphone"
-                size={21}
-                color={theme.colors.ink}
-                accessibilityLabel={t('chat.dictate')}
-                onPress={dictation.prepare}
-              />
-            ) : null}
-
-            {primaryButton}
-          </View>
-        )}
-        <View style={[styles.metaRow, { gap: theme.spacing.md }]}>
-          <Pressable
-            onPress={onOpenModel}
-            disabled={recording}
-            style={styles.metaChip}
-            accessibilityRole="button"
-            accessibilityLabel={t('chat.sheet.selectModel')}
-          >
-            <Text
-              numberOfLines={1}
-              style={[theme.typography.meta, styles.metaText, { color: theme.colors.inkSecondary }]}
-            >
-              {modelLabel}
-            </Text>
-            <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
-          </Pressable>
-          <Pressable
-            onPress={onOpenPermission}
-            disabled={recording}
-            style={styles.metaChip}
-            accessibilityRole="button"
-            accessibilityLabel={t('chat.sheet.permission')}
-          >
-            <MobileIcon
-              name={permissionIcon}
-              size={14}
-              color={permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary}
-            />
-            <Text
-              numberOfLines={1}
               style={[
-                theme.typography.meta,
-                styles.metaText,
-                {
-                  color: permission === 'full' ? theme.colors.danger : theme.colors.inkSecondary,
-                },
+                styles.input,
+                theme.typography.body,
+                ios && styles.capsuleInput,
+                { color: theme.colors.inkStrong },
               ]}
-            >
-              {permissionLabel}
-            </Text>
-            <MobileIcon name="chevron-down" size={12} color={theme.colors.inkMuted} />
-          </Pressable>
-          {dictation.phase ? <View style={styles.voiceAdd}>{addButton}</View> : null}
+            />
+
+            {actions}
+          </View>
+          {!ios && meta}
         </View>
-      </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   thumbnail: { width: 28, height: 28, borderRadius: 6 },
-  outer: {},
+  concealed: { opacity: 0 },
   flex: { flex: 1 },
   quoteBar: {
     flexDirection: 'row',
@@ -461,7 +513,20 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 6,
   },
-  voiceAdd: { marginLeft: 'auto' },
+  capsule: {
+    borderWidth: 1,
+    borderRadius: 27,
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+  },
+  capsuleRow: { flexDirection: 'row', alignItems: 'flex-end' },
+  iconSlot: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', alignItems: 'center' },
+  capsuleInput: { minHeight: 44, fontSize: 16, paddingVertical: 10, paddingHorizontal: 5 },
+  sendCircle: { width: 36, height: 36, marginBottom: 0 },
+  infoRow: { paddingHorizontal: 10, marginBottom: 2 },
+  infoControl: { minHeight: 34, gap: 3 },
+  infoText: { fontSize: 12.5, fontWeight: '500' },
   topRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',

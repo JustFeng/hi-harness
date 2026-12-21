@@ -63,6 +63,8 @@ final class DictationSession {
   let id: String
   private let emit: (String, String, String) -> Void
   private let audio = AVAudioSession.sharedInstance()
+  private let cancelFeedback = UIImpactFeedbackGenerator(style: .light)
+  private var restoreHaptics = false
   private let feed: AudioFeed
   private var engine: AVAudioEngine?
   private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
@@ -73,7 +75,7 @@ final class DictationSession {
   private var deadline: DispatchWorkItem?
   private var idle: DispatchWorkItem?
   private var observers: [NSObjectProtocol] = []
-  private(set) var requiresLocal = true
+  private var requiresLocal = true
   private var transcript = DictationTranscript()
   private var stopping = false
   private var closed = false
@@ -145,6 +147,12 @@ final class DictationSession {
     do {
       previousAudio = (audio.category, audio.mode, audio.categoryOptions)
       try audio.setCategory(.record, mode: .measurement)
+      // Recording normally suppresses haptics. Feedback is optional and must
+      // not prevent capture on devices where the session rejects this option.
+      if !audio.allowHapticsAndSystemSoundsDuringRecording {
+        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        restoreHaptics = audio.allowHapticsAndSystemSoundsDuringRecording
+      }
       try audio.setActive(true)
       let engine = AVAudioEngine()
       let input = engine.inputNode
@@ -158,6 +166,7 @@ final class DictationSession {
       self.engine = engine
       engine.prepare()
       try engine.start()
+      cancelFeedback.prepare()
       observe(UIApplication.willResignActiveNotification) { $0.interrupt() }
       observe(AVAudioSession.interruptionNotification) { $0.interrupt() }
       observe(AVAudioSession.mediaServicesWereResetNotification) { $0.interrupt() }
@@ -275,6 +284,11 @@ final class DictationSession {
     }
   }
 
+  func enteredCancelTarget() {
+    guard !closed, !stopping, engine != nil else { return }
+    cancelFeedback.impactOccurred()
+  }
+
   func finish() {
     guard !closed, !stopping else { return }
     guard engine != nil else { return fail("noSpeech") }
@@ -294,6 +308,10 @@ final class DictationSession {
     if let (category, mode, options) = previousAudio {
       previousAudio = nil
       try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+      if restoreHaptics {
+        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(false)
+        restoreHaptics = false
+      }
       try? audio.setCategory(category, mode: mode, options: options)
     }
   }

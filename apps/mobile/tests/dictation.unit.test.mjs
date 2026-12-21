@@ -72,6 +72,9 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
     async start(token) {
       calls.push(['start', token]);
     },
+    async enteredCancelTarget(token) {
+      calls.push(['feedback', token]);
+    },
     async finish(token) {
       calls.push(['finish', token]);
     },
@@ -124,7 +127,13 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
     expo: `export const requireOptionalNativeModule=name=>name==='HhDictation'?globalThis.dictationHost.speech:null`,
     'react-native': `export const {TextInput,View,Button:Pressable}=globalThis.dictationHost,
       Platform={OS:'ios'},Keyboard={dismiss(){}}, Alert={alert:globalThis.dictationHost.alert},Linking={},StyleSheet={create:v=>v},
+      useWindowDimensions=()=>({width:402,height:874}),
       {Text,ScrollView}=globalThis.dictationHost,Image=Text,ActivityIndicator=Text;`,
+    'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>({bottom:34})',
+    'react-native-reanimated': `export default {View:globalThis.dictationHost.View};
+      export const useAnimatedStyle=fn=>fn(), withTiming=value=>value;`,
+    'react-native-svg': `export default ()=>null;
+      export const Defs=()=>null,LinearGradient=Defs,Path=Defs,Rect=Defs,Stop=Defs;`,
     '../../ui': 'export const IconButton=globalThis.dictationHost.Button,MobileIcon=()=>null',
     '../../i18n/locale': 'export const {useLocale}=globalThis.dictationHost',
     '../../theme/theme':
@@ -198,21 +207,34 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
       displayed.clear();
       listener({ id, kind, text, reason });
     });
-  const finger = (pageY) => ({ nativeEvent: { pageY } });
+  const finger = (pageY, pageX = 201, timestamp = 2000) => ({
+    nativeEvent: { pageX, pageY, timestamp },
+  });
   const begin = async () => {
     await event('ready');
     assert.equal(hold.onStartShouldSetResponder(), true);
-    await act(async () => hold.onResponderGrant(finger(790)));
+    await act(async () => hold.onResponderGrant(finger(790, 201, 1000)));
     assert.deepEqual(calls.at(-1), ['start', id]);
     await event('started');
   };
   const original = '前文旧词后文';
+  await render('', 'main', { pendingAttachments: [] });
+  assert.equal(actions.has('chat.action.send'), false);
+  assert.equal(typeof actions.get('chat.sheet.addToMessage'), 'function');
+  assert.equal(typeof actions.get('chat.dictate'), 'function');
+  await render('', 'main', { pendingAttachments: [], isRunning: true });
+  assert.equal(typeof actions.get('chat.action.stop'), 'function');
+  await render('');
+  assert.equal(typeof actions.get('chat.action.send'), 'function');
+  assert.equal(typeof actions.get('chat.sheet.addToMessage'), 'function');
   await render(original);
   input.onSelectionChange({ nativeEvent: { selection: { start: 2, end: 4 } } });
   await press('dictate');
   assert.deepEqual(calls, [['prepare', 'zh-CN']]);
   assert.equal(hold.onStartShouldSetResponder(), false);
   await event('ready');
+  assert.equal(typeof actions.get('chat.action.send'), 'function');
+  assert.ok(displayed.has('chat.dictation.hold'));
   await press('sheet.selectModel');
   await press('sheet.permission');
   await press('sheet.addToMessage');
@@ -232,9 +254,24 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   const stale = listener,
     first = id;
   await act(async () => listener({ id, kind: 'level', level: 0.8 }));
+  assert.ok(displayed.has('chat.dictation.release'));
+  // A swipe next to the circle should not cancel or buzz.
+  await act(async () => hold.onResponderMove(finger(663, 88)));
+  assert.equal(hold.accessibilityLabel, 'chat.dictation.finish');
+  assert.equal(
+    calls.some(([kind]) => kind === 'feedback'),
+    false,
+  );
   await act(async () => hold.onResponderMove(finger(701)));
   assert.equal(hold.accessibilityLabel, 'chat.dictation.cancelOnRelease');
-  assert.ok(displayed.has('chat.dictation.resumeHint'));
+  assert.ok(displayed.has('chat.dictation.cancelOnRelease'));
+  assert.ok(displayed.has('chat.dictation.discardHint'));
+  await act(async () => hold.onResponderMove(finger(670)));
+  await act(async () => hold.onResponderMove(finger(715)));
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === 'feedback'),
+    [['feedback', first]],
+  );
   await act(async () => hold.onResponderRelease(finger(701)));
   assert.ok(displayed.has(original));
   assert.deepEqual(changes, []);
@@ -306,7 +343,15 @@ test('dictation only commits a reviewed draft and ignores previous sessions', as
   await render('', 'main', { submitting: true });
   assert.equal(actions.has('chat.dictate'), false);
   assert.equal(listener, undefined);
-  await render('');
+  await render('', 'main', { pendingAttachments: [] });
+  await event('ready');
+  assert.equal(actions.has('chat.action.send'), false);
+  assert.equal(typeof actions.get('chat.sheet.addToMessage'), 'function');
+  assert.equal(typeof actions.get('chat.dictation.keyboard'), 'function');
+  await begin();
+  const quickTap = id;
+  await act(async () => hold.onResponderRelease(finger(790, 201, 1100)));
+  assert.ok(calls.some(([kind, token]) => kind === 'cancel' && token === quickTap));
   await begin();
   await event('partial', 'Another message');
   await act(async () => hold.onResponderRelease(finger(790)));

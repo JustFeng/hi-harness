@@ -26,9 +26,8 @@ public final class HhDictationModule: Module {
         self.sendEvent("onDictation", ["id": id, "kind": "level", "level": level])
       }) { [weak self] kind, text, reason in
         guard let self, self.active?.id == id else { return }
-        let online = self.active?.requiresLocal == false
         if kind == "error" || kind == "final" { self.active = nil }
-        self.sendEvent("onDictation", ["id": id, "kind": kind, "text": text, "reason": reason, "online": online])
+        self.sendEvent("onDictation", ["id": id, "kind": kind, "text": text, "reason": reason])
       }
       self.active = session
       session.prepare(locale, allowOnline: self.allowOnline)
@@ -37,6 +36,11 @@ public final class HhDictationModule: Module {
     AsyncFunction("start") { [weak self] (id: String) in
       guard let self, self.active?.id == id else { return }
       self.active?.beginCapture(allowOnline: self.allowOnline)
+    }.runOnQueue(.main)
+
+    AsyncFunction("enteredCancelTarget") { [weak self] (id: String) in
+      guard let self, self.active?.id == id else { return }
+      self.active?.enteredCancelTarget()
     }.runOnQueue(.main)
 
     AsyncFunction("finish") { [weak self] (id: String) in

@@ -22,7 +22,6 @@ type DictationEvent =
       kind: 'ready' | 'started' | 'partial' | 'segment' | 'final' | 'error';
       text: string;
       reason?: Failure;
-      online?: boolean;
     };
 
 interface DictationModule {
@@ -30,6 +29,7 @@ interface DictationModule {
   setOnlineRecognition(enabled: boolean): void;
   prepare(id: string, locale: string): Promise<void>;
   start(id: string): Promise<void>;
+  enteredCancelTarget(id: string): Promise<void>;
   finish(id: string): Promise<void>;
   cancel(id: string): Promise<void>;
   addListener(name: 'onDictation', callback: (event: DictationEvent) => void): { remove(): void };
@@ -39,7 +39,6 @@ interface Session {
   id: string;
   selection: Selection;
   phase: DictationPhase;
-  online: boolean;
   committed: string;
   partial: string;
   subscription?: { remove(): void };
@@ -103,7 +102,6 @@ export function useDictation(
   const [state, setState] = useState<{
     phase: DictationPhase;
     text: string;
-    online: boolean;
   } | null>(null);
   // Sheets stop capture. Once released, keep the final callback and any
   // interrupted text for review, but only in the same conversation.
@@ -153,14 +151,13 @@ export function useDictation(
           ? cursor
           : { start: value.length, end: value.length },
       phase: 'preparing',
-      online: false,
       committed: '',
       partial: '',
     };
     current.current = session;
     const update = (phase: DictationPhase) => {
       session.phase = phase;
-      setState({ phase, online: session.online, text: transcript(session) });
+      setState({ phase, text: transcript(session) });
     };
     const fail = (reason: Failure) => {
       if (current.current !== session) return;
@@ -191,7 +188,6 @@ export function useDictation(
       }
       if (event.kind === 'ready') {
         if (session.phase !== 'preparing') return;
-        session.online = !!event.online;
         return update('ready');
       }
       if (event.text) session.partial = event.text;
@@ -220,7 +216,7 @@ export function useDictation(
     const session = current.current;
     if (!session || !speech || session.phase !== 'ready') return;
     session.phase = 'listening';
-    setState({ phase: 'listening', online: session.online, text: '' });
+    setState({ phase: 'listening', text: '' });
     void speech.start(session.id).catch(() => {
       if (current.current !== session) return;
       close(false);
@@ -234,19 +230,25 @@ export function useDictation(
     if (session.phase === 'review') return close(true);
     if (session.phase !== 'listening') return;
     session.phase = 'finishing';
-    setState({ phase: 'finishing', online: session.online, text: transcript(session) });
+    setState({ phase: 'finishing', text: transcript(session) });
     void speech.finish(session.id).catch(() => {
       if (current.current !== session) return;
       release(session);
       session.phase = 'review';
-      setState({ phase: 'review', online: session.online, text: transcript(session) });
+      setState({ phase: 'review', text: transcript(session) });
     });
   };
 
   return {
-    visible: Boolean(speech && scope && !paused),
+    visible: Boolean(speech && scope),
     phase: voice ? (state?.phase ?? 'preparing') : undefined,
-    online: state?.online ?? false,
+    enteredCancelTarget: () => {
+      const session = current.current;
+      if (session?.phase === 'listening')
+        void speech
+          ?.enteredCancelTarget(session.id)
+          .catch(() => console.warn('Haptic unavailable'));
+    },
     transcript: state?.text ?? '',
     meter,
     input,
