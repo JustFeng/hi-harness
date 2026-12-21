@@ -11,11 +11,19 @@
 }
 .mobile-reminder-card .multi-device-configure {
   border: 0;
-  box-shadow: none;
+  padding-inline: 0;
   background: transparent;
   gap: 3px;
-  color: var(--muted);
+  color: var(--ink);
   font-size: var(--hh-font-size-sm);
+  font-weight: 400;
+}
+.mobile-reminder-card
+  .multi-device-actions
+  button.multi-device-configure:enabled:is(:hover, [data-hovered='true']) {
+  background: transparent;
+  color: var(--blue);
+  font-weight: 400;
 }
 .mobile-reminder-card .multi-device-configure svg {
   flex: none;

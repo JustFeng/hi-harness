@@ -289,6 +289,12 @@ export function MobileReminderSettingsPanel({ reminders }: { reminders: Reminder
               </Button>
             ) : (
               <div className="multi-device-actions">
+                <UiSwitch
+                  checked={enabled}
+                  disabled={!settings || busy}
+                  aria-label={title}
+                  onClick={() => void change({ enabled: !enabled })}
+                />
                 <Button
                   className="multi-device-configure"
                   variant="ghost"
@@ -301,12 +307,6 @@ export function MobileReminderSettingsPanel({ reminders }: { reminders: Reminder
                   {t('settings.mobilePush.configure')}
                   <Icon name="chevron" />
                 </Button>
-                <UiSwitch
-                  checked={enabled}
-                  disabled={!settings || busy}
-                  aria-label={title}
-                  onClick={() => void change({ enabled: !enabled })}
-                />
               </div>
             )
           }
