@@ -242,7 +242,7 @@ test('local references list, search and freeze only visible text without startin
       { sessionId: 'patched', projectHash: 'workspace' },
       { id: 'removed-user', type: 'user', content: 'private question' },
       { id: 'u', type: 'user', content: 'Question' },
-      { id: 'removed-reply', type: 'gemini', content: 'private answer' },
+      { id: 'removed-reply', type: 'gemini', content: 'private answer' + 'x'.repeat(65536) },
       { id: 'a', type: 'gemini', content: 'Answer' },
       { $patch: { removeIds: ['removed-user', 'removed-reply'] } },
     ),
@@ -269,7 +269,12 @@ test('local references list, search and freeze only visible text without startin
         ['session-11'],
       );
       assert.equal(items[0].project.name, 'work');
-    } else assert.equal(items.length, source.profileId === 'gemini' ? 3 : 1);
+    } else if (source.profileId === 'gemini') {
+      assert.equal(items.length, 3);
+      assert.equal(items.find((item) => item.id === 'patched')?.title, 'Question');
+      const removed = await client.referenceSessions({ sourceId, query: 'private question' });
+      assert.deepEqual(removed.items, []);
+    } else assert.equal(items.length, 1);
     for (const item of items) {
       assert.match(item.title, /^Question/);
       const ref = await client.prepareReference({ sourceId, id: item.id });

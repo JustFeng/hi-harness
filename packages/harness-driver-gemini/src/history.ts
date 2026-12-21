@@ -14,6 +14,8 @@ export function historyDriver({ env = process.env }: GeminiOptions) {
     root: join(home, '.gemini', 'tmp'),
     subdirectory: 'chats',
     filename: /^session-[\w.-]+\.jsonl?$/,
+    // Later patches and rewinds can remove the first user message used as the title.
+    summaryRequiresFullLog: true,
     parse({ group }, [header, ...records]) {
       if (!header || typeof header.sessionId !== 'string' || header.kind === 'subagent') return;
       const messages = new Map<string, HistoryReferenceContent['messages'][number]>();

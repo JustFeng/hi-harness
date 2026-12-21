@@ -12,6 +12,7 @@ interface FileHistory {
   /** Fixed subdirectory within each native project or conversation directory. */
   subdirectory?: string;
   filename: RegExp;
+  summaryRequiresFullLog?: boolean;
   parse(
     file: Pick<Entry, 'group' | 'name'>,
     records: Record<string, unknown>[],
@@ -98,7 +99,8 @@ async function transcript(config: FileHistory, entry: Entry, preview: boolean) {
       const stat = await file.stat();
       if (!stat.isFile()) return;
       const json = entry.name.endsWith('.json');
-      const size = preview && !json ? Math.min(stat.size, 65536) : stat.size;
+      const size =
+        preview && !json && !config.summaryRequiresFullLog ? Math.min(stat.size, 65536) : stat.size;
       if (size > maxLogBytes) throw new WorkspaceError('rejected', 'Session log too large');
       const buffer = Buffer.alloc(size);
       let bytesRead = 0;
