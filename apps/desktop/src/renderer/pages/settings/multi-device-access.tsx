@@ -24,7 +24,7 @@ import { UiSwitch } from '../../ui/ui-switch.js';
 import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
-import { SettingsFormCopy, SettingsFormRow, SettingsFormGroup } from './settings-form-row.js';
+import { SettingsFormCopy, SettingsFormRow } from './settings-form-row.js';
 import './multi-device-access.css';
 
 interface MultiDeviceAccessSettingsProps {
@@ -470,7 +470,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   }
   return (
     <div className="multi-device-access grouped-settings">
-      <SettingsFormGroup className="multi-device-host">
+      <div className="settings-group multi-device-host">
         <div className="multi-device-host-info">
           <button
             type="button"
@@ -499,7 +499,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           <Icon name="plus" />
           {t('settings.devices.add')}
         </Button>
-      </SettingsFormGroup>
+      </div>
       <SettingsFieldGroup
         title={t('settings.devices.channels')}
         cardClassName="settings-rows-card settings-form-group multi-device-channels"
