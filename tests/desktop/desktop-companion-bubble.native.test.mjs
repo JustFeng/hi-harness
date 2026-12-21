@@ -230,7 +230,6 @@ test(
           'RuntimeLog',
           'CompanionState',
           'CompanionUsage',
-          'CompanionPushRouter',
           'CompanionView',
           'CompanionSprite',
           'PetDefinition',

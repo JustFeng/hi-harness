@@ -243,23 +243,7 @@ Codex CLI 请求 Computer Use 应用访问时，聊天显示应用名称、“�
 
 系统通知默认关闭，在伙伴设置中主动开启后申请系统权限。审批、未知结果和最新人工请求失败即时提示；等待至少 30 秒（含排队）的人工最终回复进入固定五秒合并窗口，期间已读或失效的结果不再发送；普通 Goal 进展与短回复不触发系统通知。Goal 汇报唤醒主聊后，等主聊完成并有用户可见回复才提醒。hi harness 客户端在前台时不主动弹提醒；后台优先使用桌宠气泡，桌宠隐藏时使用已开启的原生通知，不抢焦点。消息卡标明「主聊」或具体 Goal 来源。打开主聊或 Goal 会话时，将该会话的全部通知标记已读，不要求逐条滚动、展开汇报或加载全部历史；当前会话在前台保持打开时，新到通知同样标为已读。Goal 汇报产生的回复归实际展示正文的主聊。点击通知进入对应会话后沿用此规则；仅划掉横幅不标已读，已读也不代表业务解决。已看过的待处理事项继续保留角标，业务解决后同步移除。失败或结果未确认的卡片提供「不再提醒」：点击后立即移除该条卡片、角标计数及相关提醒，执行状态和会话记录保持原样，不重试执行。选择仅对本机当前身份的该条提醒生效，刷新或重启后仍保留；后续新的异常继续提醒。审批卡片仍需完成审批，不提供此入口；合并通知中任一事项已读或失效时移除旧摘要，剩余事项仍留在面板。桌宠数字仅统计待处理数，新结果使用蓝点；待审批不持续招手。
 
-macOS 原生层可向 `DesktopCompanion` 注入 `CompanionPushRouter`，默认未注入。它只处理现有提醒流里未读、允许系统提醒且无需单独领取输出渠道的新增事项。桌宠气泡与本机横幅继续沿用原设置。宿主按当前账号与 Agent 作用域提供已授权、已开启通知的设备列表，未列出的设备不接收提醒。每条规则可选种类、最短间隔（默认 30 秒）和通用或分类文案。审批、失败和待核对立即判断，回复沿用五秒合并窗口。冷却期内跳过，不排队。Direct 和 Hub 的同一安装共用一个安装标识和冷却期，按顺序采用第一条匹配规则。远端文案始终排除聊天原文，即使开启了 Mac 通知预览。
-
-```swift
-let router = CompanionPushRouter(routes: { scope in
-    guard scope == activeScope else { return [] }
-    return [
-        .init(deviceID: phoneGrant, installationID: phoneInstall, platform: .ios,
-              kinds: [.approval, .failed], minimumIntervalSeconds: 30, content: .category),
-        .init(deviceID: tabletGrant, installationID: tabletInstall, platform: .android,
-              kinds: [.result], minimumIntervalSeconds: 120, content: .generic),
-    ]
-}, enqueue: { deliveries in
-    // Hand off to a host-owned queue. Never resolve provider tokens on the desktop.
-})
-```
-
-以上是可选的原生接入点。当前由 Runtime 统一调度手机提醒，默认关闭自动投递。「设置 → 多端连接 → 手机提醒」可选择已授权的 iPhone，配置主动提醒消息、新的进展、新的待办，并查看各台手机上报的类型。宿主和手机都允许的类型才可自动发送。配对码保持 v1，手机在授权后单独登记推送地址。
+手机提醒由 Runtime 调度，独立于本机横幅和桌宠气泡。在「设置 → 多端连接 → 移动端通知提醒」中配置主动提醒消息、新的进展和新的待办，在「已连接设备」中用铃铛选择接收设备。桌面通过已读回执取消尚未发送的提醒。详见[移动端通知配置](../../docs/zh/developers/source-dev.md)。
 
 macOS 和 Windows 桌宠面板展开时按执行编号读取待审批请求。能够完整展示的简短命令和应用控制请求可「确认一次」。命令授权仅限当前命令，应用控制权限持续到本次执行结束。「查看请求」仍可进入会话。其他请求、详情不可用或提交结果不确定时，请进入会话核对。审批以服务端状态为准。
 

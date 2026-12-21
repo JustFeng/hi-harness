@@ -123,7 +123,6 @@ test(
         ...[
           'CompanionState',
           'CompanionUsage',
-          'CompanionPushRouter',
           'CompanionView',
           'DesktopLanguage',
           'DesktopStorage',

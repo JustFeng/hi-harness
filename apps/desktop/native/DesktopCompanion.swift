@@ -94,7 +94,6 @@ private final class CompanionSpeechPanel: NSPanel {
     private let transport = LocalTransport()
     private lazy var sync = DesktopSync(session: transport.session)
     private var ledger = CompanionLedger()
-    private var pushRouter: CompanionPushRouter?
     private var allItems: [CompanionItem] = []
     private var isClosed = false
     private var generation = UUID()
@@ -138,9 +137,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
-    init(accounts: DesktopAccounts? = nil, config: CollectorConfig? = nil, preview: Bool = false,
-         pets: DesktopPets? = nil, pushRouter: CompanionPushRouter? = nil) {
-        self.pushRouter = pushRouter
+    init(accounts: DesktopAccounts? = nil, config: CollectorConfig? = nil, preview: Bool = false, pets: DesktopPets? = nil) {
         self.accounts = accounts; self.config = config; self.preview = preview
         self.pets = pets ?? DesktopPets()
         super.init()
@@ -211,7 +208,6 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
-        pushRouter = nil
         resetApprovals()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
         budgetTask?.cancel(); budgetTask = nil
@@ -251,7 +247,6 @@ private final class CompanionSpeechPanel: NSPanel {
     func resetIdentity() {
         resetApprovals()
         guard !isClosed else { return }
-        pushRouter?.reset()
         dismissSpeech()
         budgetTask?.cancel(); budgetTask = nil
         readTask?.cancel(); readTask = nil
@@ -474,6 +469,15 @@ private final class CompanionSpeechPanel: NSPanel {
             await self.present(self.allItems.filter { keys.contains($0.key) }, generation: current)
         }
     }
+    private func noticeText(_ candidates: [CompanionItem]) -> (String, String) {
+        let item = candidates[0]
+        if candidates.count > 1 {
+            return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 hi harness 查看全部事项。", "Open hi harness to view all tasks."))
+        }
+        if showNotificationPreviews { return (item.displayTitle, String(item.displaySummary.prefix(160))) }
+        let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
+        return (titles[item.kind] ?? "hi harness", DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
+    }
     // Claim is durable before presenting. A lost acknowledgement remains unknown, never retried as a new send.
     private func claimOutputs(_ items: [CompanionItem], channel: String, generation current: UUID) async -> [(CompanionItem, String?)] {
         var claimed: [(CompanionItem, String?)] = []
@@ -534,10 +538,6 @@ private final class CompanionSpeechPanel: NSPanel {
             live.contains($0.key) && !ledger.seen.contains($0.key)
                 && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled)
         }
-        // A mobile subscription is independent of this Mac's banner permission or pet visibility.
-        if !preview, !candidates.isEmpty {
-            pushRouter?.route(candidates, scope: scopeKey)
-        }
         if pet?.isVisible == true, panel?.isVisible != true, CompanionSpeech(candidates) != nil {
             let claimed = await claimOutputs(candidates.filter { $0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble") }, channel: "companion_bubble", generation: current)
             guard generation == current else { return }
@@ -573,7 +573,7 @@ private final class CompanionSpeechPanel: NSPanel {
         await reportOutputs(claimed.filter { entry in !remaining.contains(where: { $0.key == entry.0.key }) }, state: "failed", generation: current)
         guard !remaining.isEmpty else { return }
         let sent = claimed.filter { entry in remaining.contains(where: { $0.key == entry.0.key }) }
-        let (liveTitle, liveBody) = CompanionPushRouter.noticeText(remaining, previews: showNotificationPreviews)
+        let (liveTitle, liveBody) = noticeText(remaining)
         let content = UNMutableNotificationContent()
         content.title = liveTitle; content.body = liveBody
         content.threadIdentifier = scopeKey
