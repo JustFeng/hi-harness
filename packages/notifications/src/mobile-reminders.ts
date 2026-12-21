@@ -11,6 +11,9 @@ import { hasAttentionReceipt } from './read-receipts.js';
 
 const lifetime = 5 * 60_000;
 const cooldown = 30_000;
+function reminderTiming(settings: MobileReminderSettings, kind: MobileNotice['kind']) {
+  return settings.enabled === false ? 'off' : settings[kind];
+}
 type Pending = {
   notice: MobileNotice;
   due: number;
@@ -187,7 +190,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
           continue;
         }
         row.devices = row.devices.filter((d) => box.settings.deviceIds.includes(d));
-        if (!row.devices.length || box.settings[row.notice.kind] === 'off') {
+        if (!row.devices.length || reminderTiming(box.settings, row.notice.kind) === 'off') {
           await done(t, ctx, row.notice, 'muted');
           continue;
         }
@@ -256,7 +259,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
         if (
           !devices.length ||
           at + cooldown >= expires(row) ||
-          box.settings[row.notice.kind] === 'off' ||
+          reminderTiming(box.settings, row.notice.kind) === 'off' ||
           (await seen(t, ctx, row.notice))
         )
           continue;
@@ -402,7 +405,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
         const keep: Pending[] = [];
         for (const row of box.pending) {
           row.devices = row.devices.filter((d) => settings.deviceIds.includes(d));
-          if (settings[row.notice.kind] === 'off' || !row.devices.length)
+          if (reminderTiming(settings, row.notice.kind) === 'off' || !row.devices.length)
             await done(t, ctx, row.notice, 'muted');
           else keep.push(row);
         }
@@ -414,7 +417,7 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
       if (!deps.prepare || closed || ctx.principalId !== ctx.scope.accountId) return;
       try {
         await change(ctx, async (box, t) => {
-          const timing = box.settings[notice.kind];
+          const timing = reminderTiming(box.settings, notice.kind);
           const registered = deps.registeredDevices?.(ctx);
           const devices = box.settings.deviceIds.filter(
             (id) => !registered || registered.includes(id),

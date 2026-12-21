@@ -1,35 +1,43 @@
+.mobile-reminder-card .settings-form-row-heading {
+  flex-wrap: nowrap;
+}
 .mobile-reminder-card .settings-form-row-heading > .settings-form-copy {
+  flex: 1 1 auto;
+}
+
+.mobile-reminder-card .multi-device-actions {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.mobile-reminder-card .mobile-reminder-configure {
+  gap: 3px;
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+}
+.mobile-reminder-configure svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
+}
+.mobile-reminder-options .settings-form-row-heading > .settings-form-copy {
   flex-basis: min(100%, 7rem);
 }
-
-.mobile-reminder-card .mobile-reminder-controls {
+.mobile-reminder-controls {
   gap: var(--hh-space-4);
 }
-
 .mobile-reminder-note {
   margin: 0;
   padding: 12px 14px;
 }
-
-.mobile-reminder-device {
-  display: grid;
-  justify-items: start;
-  gap: var(--hh-space-3);
-  padding-block-end: var(--hh-space-2);
+.mobile-reminder-preferences {
+  display: block;
 }
-
-.mobile-reminder-card .mobile-reminder-test {
-  min-height: 30px;
-  padding-inline: 12px;
-  border: var(--hh-divider-width) solid var(--border);
-  border-radius: var(--hh-radius-md);
-  background: var(--app);
-  color: var(--ink);
-  font-size: var(--hh-font-size-sm);
+.multi-device-row > .settings-form-copy {
+  flex: 1 1 160px;
 }
-
-.mobile-reminder-card .mobile-reminder-test:not(:disabled):hover {
-  background: var(--hover);
+.multi-device-row .multi-device-actions {
+  margin-inline-start: auto;
 }
 
 .mobile-reminder-title {

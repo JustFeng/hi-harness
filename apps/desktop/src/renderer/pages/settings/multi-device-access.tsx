@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { MobileReminderSettingsPanel } from './mobile-reminder-settings.js';
+import { deviceName, labeledDevices } from './device-display-name.js';
+import {
+  DeviceReminderActions,
+  MobileReminderSettingsPanel,
+  phonePreferences,
+  useMobileReminders,
+} from './mobile-reminder-settings.js';
 import QRCode from 'qrcode';
 import { Button } from '@heroui/react/button';
 import type {
@@ -134,6 +140,13 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const showError = useCallback((text: string) => {
     setErrorMessage({ id: Date.now(), text });
   }, []);
+
+  const reminders = useMobileReminders(
+    !isLocalGuest && status ? session.agent.agentId : undefined,
+    devices,
+    showError,
+    showNotice,
+  );
 
   useEffect(() => {
     if (isLocalGuest) {
@@ -424,7 +437,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       if (!result.revoked) throw new Error('Device unavailable');
       setDevices((items) => items.filter((item) => item.deviceId !== device.deviceId));
       setConfirmRevoke(undefined);
-      showNotice(t('settings.devices.revokedToast', { name: device.deviceName }));
+      showNotice(t('settings.devices.revokedToast', { name: deviceName(device) }));
     } catch {
       showError(t('settings.devices.revokeFailed'));
     } finally {
@@ -681,12 +694,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           {t('settings.devices.loadFailed')}
         </FeedbackToast>
       )}
-      <MobileReminderSettingsPanel
-        key={session.agent.agentId}
-        devices={devices}
-        showError={showError}
-        showNotice={showNotice}
-      />
+      <MobileReminderSettingsPanel key={session.agent.agentId} reminders={reminders} />
       <SettingsFieldGroup
         title={t('settings.devices.authorizedTitle')}
         description={t('settings.devices.authorizedDescription')}
@@ -696,29 +704,36 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           <p className="multi-device-empty">{t('settings.devices.noDevices')}</p>
         ) : (
           <ul className="multi-device-list">
-            {devices.map((device) => (
+            {labeledDevices(devices).map(({ device, label }) => (
               <li key={device.deviceId} className="multi-device-row">
                 <SettingsFormCopy
                   label={
                     <>
-                      {device.alias || device.deviceName}
+                      {label}
                       <DeviceStatusDot online={device.online} />
-                      {device.deviceModel &&
-                        device.deviceModel !== (device.alias || device.deviceName) &&
-                        ` · ${device.deviceModel}`}
                     </>
                   }
-                  description={t(
-                    device.grantSource === 'password'
-                      ? 'settings.devices.deviceMeta.password'
-                      : 'settings.devices.deviceMeta',
-                    {
-                      platform: formatPlatform(device.platform),
-                      lastSeen: formatLastActive(device.lastSeenAt, nowMs),
-                    },
-                  )}
+                  description={
+                    <>
+                      {t(
+                        device.grantSource === 'password'
+                          ? 'settings.devices.deviceMeta.password'
+                          : 'settings.devices.deviceMeta',
+                        {
+                          platform: formatPlatform(device.platform),
+                          lastSeen: formatLastActive(device.lastSeenAt, nowMs),
+                        },
+                      )}
+                      {device.platform === 'ios' && (
+                        <span className="mobile-reminder-preferences">
+                          {phonePreferences(device)}
+                        </span>
+                      )}
+                    </>
+                  }
                 />
                 <div className="multi-device-actions">
+                  <DeviceReminderActions device={device} reminders={reminders} label={label} />
                   {device.online !== undefined && (
                     <Button
                       variant="secondary"
@@ -776,7 +791,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             name="alias"
             maxLength={64}
             required
-            defaultValue={renaming.alias ?? renaming.deviceName}
+            defaultValue={deviceName(renaming)}
             aria-label={t('settings.devices.rename')}
           />
         </SettingsFormDialog>
@@ -785,7 +800,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       {confirmRevoke && (
         <SettingsFormDialog
           title={t('settings.devices.revokeConfirmTitle', {
-            name: confirmRevoke.alias || confirmRevoke.deviceName,
+            name: deviceName(confirmRevoke),
           })}
           onClose={() => setConfirmRevoke(undefined)}
           submitLabel={t('settings.devices.revokeConfirmAction')}
@@ -794,7 +809,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         >
           <p>
             {t('settings.devices.revokeConfirmBody', {
-              name: confirmRevoke.alias || confirmRevoke.deviceName,
+              name: deviceName(confirmRevoke),
             })}
           </p>
         </SettingsFormDialog>

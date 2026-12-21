@@ -174,6 +174,38 @@ test('speak shares the actual message receipt and urgent to-dos bypass the delay
   await conversations.close();
 });
 
+test('the master switch cancels pending reminders and preserves timing and device choices after restart', async (t) => {
+  const { open, calls, tick } = await fixture(t);
+  const q = open(undefined, () => settings.deviceIds);
+  const choices = {
+    ...settings,
+    deviceIds: ['primary'],
+    speak: 'off',
+    todo: 'urgent',
+    delaySeconds: 30,
+  };
+  await q.configure(ctx, choices);
+  await q.published(ctx, progress);
+  await q.configure(ctx, { ...choices, enabled: false });
+  await q.close();
+  const resumed = open(undefined, () => settings.deviceIds);
+  await resumed.resume(ctx);
+  const saved = (await resumed.settings(ctx)).settings;
+  assert.deepEqual(saved, { ...choices, enabled: false });
+  await resumed.published(ctx, { kind: 'todo', id: 'while-off' });
+  await resumed.configure(ctx, { ...saved, enabled: true });
+  tick(30000);
+  await resumed.drain(ctx);
+  assert.deepEqual(calls, []);
+  const fresh = { kind: 'todo', id: 'after-enabling' };
+  await resumed.published(ctx, fresh);
+  await resumed.drain(ctx);
+  assert.deepEqual(
+    calls.map(([notice, devices]) => [notice, devices]),
+    [[fresh, ['primary']]],
+  );
+});
+
 test('muting an event removes pending work even if enabled again before the deadline', async (t) => {
   const { open, tick, calls } = await fixture(t);
   const q = open();

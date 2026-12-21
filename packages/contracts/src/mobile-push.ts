@@ -5,6 +5,8 @@ export type MobileNoticeKind = (typeof mobileNoticeKinds)[number];
 const timing = z.enum(['off', 'normal', 'urgent']);
 export const mobileReminderDeviceLimit = 64;
 export const MobileReminderSettingsSchema = z.strictObject({
+  // Stored settings without a master switch retain automatic delivery.
+  enabled: z.boolean().optional(),
   speak: timing,
   progress: timing,
   todo: timing,

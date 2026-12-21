@@ -407,7 +407,10 @@ for (const direct of [false, true]) {
         delaySeconds: 15,
         deviceIds: [device.deviceId],
       });
-      const settings = { ...defaults.settings, delaySeconds: 5 };
+      const settings = { ...defaults.settings, enabled: true, delaySeconds: 5 };
+      await api(path, { ...settings, enabled: 'false' }, 400);
+      await api(path, { ...settings, enabled: false });
+      assert.deepEqual((await api(path)).settings, { ...settings, enabled: false });
       await assert.rejects(createDeviceClient(mobile).setPushSettings(settings));
       await api(path, { ...settings, deviceIds: ['unknown'] }, 403);
       assert.deepEqual((await api(path, settings)).settings, settings);
