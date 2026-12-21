@@ -534,10 +534,17 @@ async function startWithProvider(
       ? { prepare: iosPush.prepare, reportRead: iosPush.reportRead }
       : {}),
   });
-  const goalTasks = createGoalTaskService(storage, async (ctx, task) => {
-    if (task.worker === 'human' && task.state === 'open')
-      await reminders.published(ctx, { kind: 'todo', id: task.taskId });
-  });
+  // Both desktop and tool creation use the same service and the original request scope.
+  const tasks = createGoalTaskService(storage);
+  const goalTasks: typeof tasks = {
+    ...tasks,
+    async createTask(context, input) {
+      const result = await tasks.createTask(context, input);
+      if (result.status === 'created' && !result.replayed)
+        await reminders.events.onTaskCreated(context, result.task);
+      return result;
+    },
+  };
   startupPhase(dependencies, 'storage');
   const agents = createAgentDirectory(storage, provider, {
     // A WebView can change language without restarting the service. Only PA creation needs a fresh read.
@@ -1298,7 +1305,7 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
-          onMobileNotice: reminders.published,
+          reminderEvents: reminders.events,
           readOutputReplies: (context, event, id, signal) =>
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),

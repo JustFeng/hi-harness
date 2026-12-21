@@ -751,8 +751,6 @@ export const zhCN = {
   'settings.devices.renameFailed': '设备重命名失败，请检查名称后重试。',
   'settings.devices.online': '在线',
   'settings.mobilePush.title': '移动端通知提醒',
-  'settings.mobilePush.configure': '配置',
-  'settings.mobilePush.configureLabel': '配置移动端通知提醒',
   'settings.mobilePush.delayedSummary': '{types} · 延迟 {count} 秒',
   'settings.mobilePush.immediateSummary': '{types} · 立即提醒',
   'settings.mobilePush.none': '未开启任何提醒类型',
@@ -4730,8 +4728,6 @@ export const en = {
   'settings.general.memoryDescription':
     'This profile and these memories belong to {agent} and are specific to this agent.',
   'settings.mobilePush.title': 'Mobile notifications',
-  'settings.mobilePush.configure': 'Configure',
-  'settings.mobilePush.configureLabel': 'Configure mobile notifications',
   'settings.mobilePush.delayedSummary': '{types} · after {count}s',
   'settings.mobilePush.immediateSummary': '{types} · immediately',
   'settings.mobilePush.none': 'No reminder types enabled',

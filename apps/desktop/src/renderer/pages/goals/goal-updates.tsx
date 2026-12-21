@@ -788,15 +788,18 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
   }, []);
 
   const hasUnread = items.some((item) => !readIds.has(item.updateId));
-  const readProgress = useVisibleReceipts('progress', isOpen, key, undefined, (ids) => {
-    if (ids.every((id) => readIds.has(id))) return;
-    const next = new Set([...readUpdateIds(key), ...readIds, ...ids]);
-    setReadIds(next);
-    try {
-      localStorage.setItem(key, JSON.stringify([...next]));
-    } catch {
-      // Reading still clears the badge in this window when storage is unavailable.
-    }
+  const readProgress = useVisibleReceipts(key, isOpen, {
+    kind: 'progress',
+    onVisible(ids) {
+      if (ids.every((id) => readIds.has(id))) return;
+      const next = new Set([...readUpdateIds(key), ...readIds, ...ids]);
+      setReadIds(next);
+      try {
+        localStorage.setItem(key, JSON.stringify([...next]));
+      } catch {
+        // Reading still clears the badge in this window when storage is unavailable.
+      }
+    },
   });
 
   return {

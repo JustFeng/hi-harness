@@ -3,13 +3,15 @@ import { client, deviceClient } from './chat-client.js';
 import { observeVisibleReceipts } from './visible-receipts.js';
 
 // A mounted background tab, a preloaded card and a system banner are not reads.
-export function useVisibleReceipts(
-  kind: 'speak' | 'progress' | 'todo',
-  active: boolean,
-  scopeKey: string,
-  conversationId?: string,
-  onVisible?: (ids: string[]) => void,
-) {
+type ReceiptSource =
+  | { kind: 'speak'; conversationId: string | undefined }
+  | { kind: 'progress'; onVisible: (ids: string[]) => void }
+  | { kind: 'todo' };
+
+export function useVisibleReceipts(scopeKey: string, active: boolean, source: ReceiptSource) {
+  const { kind } = source;
+  const conversationId = source.kind === 'speak' ? source.conversationId : undefined;
+  const onVisible = source.kind === 'progress' ? source.onVisible : undefined;
   const targets = useRef(new Map<HTMLElement, string>());
   const observer = useRef<IntersectionObserver | undefined>(undefined);
   const completed = useMemo(() => new Set<string>(), [scopeKey, kind, conversationId]);

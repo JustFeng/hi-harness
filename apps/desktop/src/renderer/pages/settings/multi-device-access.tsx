@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DeviceReminderActions,
   MobileReminderSettingsPanel,
@@ -23,10 +23,14 @@ import { Icon, IconButton } from '../../ui/components.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { deviceLabels, labeledDevices } from './multi-device-labels.js';
 import { PairingDialog, type Channel } from './multi-device-pairing.js';
-import { DirectSettingsForm, HubSettingsForm, ServiceNameForm } from './multi-device-forms.js';
+import {
+  ChannelActions,
+  DirectSettingsForm,
+  HubSettingsForm,
+  ServiceNameForm,
+} from './multi-device-forms.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { UiSwitch } from '../../ui/ui-switch.js';
 import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
@@ -94,8 +98,6 @@ export function MultiDeviceAccessSettings(props: MultiDeviceAccessSettingsProps)
 }
 function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
-  const toggleLabelId = useId();
-  const hubLabelId = useId();
   const [panel, setPanel] = useState<'name' | 'pair' | Channel>();
   const [returnChannel, setReturnChannel] = useState<Channel>();
   const authGeneration = useRef(0);
@@ -430,7 +432,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   function connection(
     channel: Channel,
     label: string,
-    id: string,
     summary: string,
     ready: boolean,
     checked: boolean,
@@ -439,7 +440,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       <SettingsFormRow
         className="multi-device-channel"
         label={label}
-        labelId={id}
         description={
           <span className="multi-device-status-inline" data-listening={ready}>
             <span className="multi-device-status-dot" aria-hidden="true" />
@@ -447,25 +447,16 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           </span>
         }
         action={
-          <div className="multi-device-actions">
-            <UiSwitch
-              checked={checked}
-              disabled={busy || (channel === 'hub' && !hub?.relayUrl)}
-              aria-labelledby={id}
-              onClick={() => void toggle(channel)}
-            />
-            <Button
-              className="multi-device-configure"
-              aria-label={t('settings.devices.configureChannel', { channel: label })}
-              variant="ghost"
-              size="sm"
-              isDisabled={busy || (channel === 'hub' && !hub)}
-              onPress={() => void openPanel(channel)}
-            >
-              {t('settings.devices.configure')}
-              <Icon name="chevron" />
-            </Button>
-          </div>
+          <ChannelActions
+            label={label}
+            checked={checked}
+            toggle={
+              busy || (channel === 'hub' && !hub?.relayUrl) ? undefined : () => void toggle(channel)
+            }
+            configure={
+              busy || (channel === 'hub' && !hub) ? undefined : () => void openPanel(channel)
+            }
+          />
         }
       />
     );
@@ -509,7 +500,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         {connection(
           'direct',
           t('settings.devices.encryptedPair'),
-          toggleLabelId,
           directState + ' · ' + tlsLabel,
           canPair,
           status.enabled,
@@ -517,7 +507,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         {connection(
           'hub',
           t('settings.devices.hubPair'),
-          hubLabelId,
           !hub
             ? t('settings.devices.upgrade')
             : (refreshFailed ? t('settings.devices.unknown') : hubState) +

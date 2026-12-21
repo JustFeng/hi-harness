@@ -14,7 +14,8 @@ import { UiTooltip } from '../../ui/ui-tooltip.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { Icon, IconButton } from '../../ui/components.js';
+import { ChannelActions } from './multi-device-forms.js';
+import { IconButton } from '../../ui/components.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsFormGroup, SettingsFormRow } from './settings-form-row.js';
 import './mobile-reminder-settings.css';
@@ -288,26 +289,12 @@ export function MobileReminderSettingsPanel({ reminders }: { reminders: Reminder
                 {t('settings.connections.retry')}
               </Button>
             ) : (
-              <div className="multi-device-actions">
-                <UiSwitch
-                  checked={enabled}
-                  disabled={!settings || busy}
-                  aria-label={title}
-                  onClick={() => void change({ enabled: !enabled })}
-                />
-                <Button
-                  className="multi-device-configure"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('settings.mobilePush.configureLabel')}
-                  aria-haspopup="dialog"
-                  isDisabled={!enabled || busy}
-                  onPress={() => setEditing(true)}
-                >
-                  {t('settings.mobilePush.configure')}
-                  <Icon name="chevron" />
-                </Button>
-              </div>
+              <ChannelActions
+                label={title}
+                checked={enabled}
+                toggle={settings && !busy ? () => void change({ enabled: !enabled }) : undefined}
+                configure={enabled && !busy ? () => setEditing(true) : undefined}
+              />
             )
           }
         />

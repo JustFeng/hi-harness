@@ -43,10 +43,7 @@ function storedTimes({ checkAt, dueAt }: TaskTimes) {
   }
 }
 
-export function createGoalTaskService(
-  storage: Pick<SqliteStorageHandle, 'goals' | 'tasks'>,
-  onCreated?: (context: RequestContext, task: Task) => Promise<void>,
-) {
+export function createGoalTaskService(storage: Pick<SqliteStorageHandle, 'goals' | 'tasks'>) {
   function owned(context: RequestContext, goal: Awaited<ReturnType<GoalStore['get']>>) {
     return (
       goal?.scope.tenantId === context.scope.tenantId &&
@@ -194,13 +191,11 @@ export function createGoalTaskService(
       if ('goalId' in input.owner && !(await getGoal(context, input.owner.goalId)))
         return { status: 'not_found' } as const;
       const { checkAt, dueAt, ...fields } = input;
-      const created = await storage.tasks.create(
+      return storage.tasks.create(
         context.scope,
         { ...fields, ...storedTimes({ checkAt: checkAt ?? null, dueAt: dueAt ?? null }) },
         context.principalId,
       );
-      if (created.status === 'created') await onCreated?.(context, created.task);
-      return created;
     },
     async updateTask(context: RequestContext, input: UpdateTask, owner: TaskOwner | null) {
       const before = await getTask(context, input.taskId);

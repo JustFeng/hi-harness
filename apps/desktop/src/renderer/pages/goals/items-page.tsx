@@ -123,11 +123,9 @@ export function ItemsPage({
   const itemsBody = useRef<HTMLDivElement>(null);
   const activeFilterButton = useRef<HTMLButtonElement>(null);
   const reading = active && savingIds.length === 0;
-  const readTask = useVisibleReceipts(
-    'todo',
-    reading && expanded.open && !goalDetailOpen,
-    scopeKey,
-  );
+  const readTask = useVisibleReceipts(scopeKey, reading && expanded.open && !goalDetailOpen, {
+    kind: 'todo',
+  });
   const open = useItemGroup('open', filter, versions?.tasksVersion, reading && expanded.open);
   const done = useItemGroup(
     'done',

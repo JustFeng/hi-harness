@@ -4,6 +4,7 @@ import {
   ApplicationError,
   outputReviewCategories,
   type OutputGateObserver,
+  type OutputInput,
   goalContactDenial,
   type JsonValue,
   type RequestContext,
@@ -26,10 +27,12 @@ const verdict = z.object({
   quote: z.string().min(1).max(480).optional(),
 });
 export function createUnifiedOutput(options: {
-  onMobileNotice?: (
+  onMessageWritten?(
     context: RequestContext,
-    notice: import('@hi-harness/contracts').MobileNotice,
-  ) => Promise<void>;
+    conversationId: string,
+    messageId: string,
+    reason: OutputInput['reason'],
+  ): Promise<void>;
   readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
   onOutputGate?: OutputGateObserver;
   storage: SqliteStorageHandle;
@@ -546,12 +549,12 @@ export function createUnifiedOutput(options: {
             text: content.text,
             sourceRef: `speak:${call.origin.conversationId}:${call.origin.runId}`,
           });
-          if (input.reason !== 'direct_reply')
-            await options.onMobileNotice?.(context, {
-              kind: 'speak',
-              conversationId: call.origin.conversationId,
-              id: message.messageId,
-            });
+          await options.onMessageWritten?.(
+            context,
+            call.origin.conversationId,
+            message.messageId,
+            input.reason,
+          );
           return { state: 'written', messageId: message.messageId };
         }
         if (content.type === 'artifacts') {

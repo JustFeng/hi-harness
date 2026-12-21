@@ -4,6 +4,8 @@ import {
   mobileReminderDeviceLimit,
   type MobileNotice,
   type MobileReminderSettings,
+  type OutputInput,
+  type Task,
   type RequestContext,
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction } from '@hi-harness/storage';
@@ -355,7 +357,65 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
       .finally(() => reports.delete(pending));
     reports.add(pending);
   }
+  async function published(ctx: RequestContext, notice: MobileNotice) {
+    if (!deps.prepare || closed || ctx.principalId !== ctx.scope.accountId) return;
+    try {
+      await change(ctx, async (box, t) => {
+        const timing = reminderTiming(box.settings, notice.kind);
+        const registered = deps.registeredDevices?.(ctx);
+        const devices = box.settings.deviceIds.filter(
+          (id) => !registered || registered.includes(id),
+        );
+        if (
+          timing === 'off' ||
+          !devices.length ||
+          (await t.get(outcomes, key(ctx, notice))) ||
+          box.pending.some((e) => e.notice.kind === notice.kind && e.notice.id === notice.id)
+        )
+          return;
+        if (box.pending.length >= 256) {
+          await done(t, ctx, notice, 'muted');
+          return;
+        }
+        deps.trace?.('queued', {
+          traceId: key(ctx, notice),
+          source: notice.kind,
+          delaySeconds: timing === 'urgent' ? 0 : box.settings.delaySeconds,
+        });
+        box.pending.push({
+          notice,
+          devices,
+          expires: now() + lifetime,
+          due: now() + (timing === 'urgent' ? 0 : box.settings.delaySeconds * 1000),
+        });
+        box.pending.sort((a, b) => a.due - b.due);
+      });
+    } catch (error) {
+      deps.onError(error);
+    }
+  }
+
+  // Translate committed business events into references. Never enqueue message content.
+  const events = {
+    async onTaskCreated(ctx: RequestContext, task: Pick<Task, 'taskId' | 'worker' | 'state'>) {
+      if (task.worker === 'human' && task.state === 'open')
+        await published(ctx, { kind: 'todo', id: task.taskId });
+    },
+    onProgressCreated: (ctx: RequestContext, id: string) =>
+      published(ctx, { kind: 'progress', id }),
+    async onMessageWritten(
+      ctx: RequestContext,
+      conversationId: string,
+      id: string,
+      reason: OutputInput['reason'],
+    ) {
+      if (reason !== 'direct_reply') await published(ctx, { kind: 'speak', conversationId, id });
+    },
+  };
+
   return {
+    events,
+    published,
     async resolveNotices(ctx: RequestContext, deviceId: string, ids: string[]) {
       const requested = new Set(ids);
       return transaction(ctx, async (t) => {
@@ -412,43 +472,6 @@ export function createMobileReminders(deps: MobileReminderDependencies) {
         box.pending = keep;
       });
       return { settings, deliveryEnabled: !!deps.prepare };
-    },
-    async published(ctx: RequestContext, notice: MobileNotice) {
-      if (!deps.prepare || closed || ctx.principalId !== ctx.scope.accountId) return;
-      try {
-        await change(ctx, async (box, t) => {
-          const timing = reminderTiming(box.settings, notice.kind);
-          const registered = deps.registeredDevices?.(ctx);
-          const devices = box.settings.deviceIds.filter(
-            (id) => !registered || registered.includes(id),
-          );
-          if (
-            timing === 'off' ||
-            !devices.length ||
-            (await t.get(outcomes, key(ctx, notice))) ||
-            box.pending.some((e) => e.notice.kind === notice.kind && e.notice.id === notice.id)
-          )
-            return;
-          if (box.pending.length >= 256) {
-            await done(t, ctx, notice, 'muted');
-            return;
-          }
-          deps.trace?.('queued', {
-            traceId: key(ctx, notice),
-            source: notice.kind,
-            delaySeconds: timing === 'urgent' ? 0 : box.settings.delaySeconds,
-          });
-          box.pending.push({
-            notice,
-            devices,
-            expires: now() + lifetime,
-            due: now() + (timing === 'urgent' ? 0 : box.settings.delaySeconds * 1000),
-          });
-          box.pending.sort((a, b) => a.due - b.due);
-        });
-      } catch (error) {
-        deps.onError(error);
-      }
     },
     mark: (ctx: RequestContext, kind: 'progress' | 'todo', ids: string[]) =>
       trackRead(ctx, kind, ids),

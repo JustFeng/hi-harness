@@ -60,7 +60,7 @@ test('new reminders default to all paired phones with a 15 second read window', 
   const phones = ['primary'];
   const q = open(undefined, () => [...phones]);
   // Publishing works without the desktop ever having opened Settings.
-  await q.published(ctx, progress);
+  await q.events.onProgressCreated(ctx, progress.id);
   phones.push('spare');
   assert.deepEqual((await q.settings(ctx)).settings, settings);
   tick(14999);
@@ -145,6 +145,25 @@ test('replay, concurrent drain, other scopes and device changes keep at most one
   assert.match(calls[0][2], /^[0-9a-f]{64}$/);
 });
 
+test('ordinary replies, agent tasks and completed tasks never enter the reminder queue', async (t) => {
+  const { open, tick, calls } = await fixture(t);
+  const q = open();
+  await q.configure(ctx, settings);
+  await q.events.onMessageWritten(ctx, 'chat', 'reply', 'direct_reply');
+  await q.events.onTaskCreated(ctx, { worker: 'agent', state: 'open', taskId: 'agent' });
+  await q.events.onTaskCreated(ctx, { worker: 'human', state: 'done', taskId: 'done' });
+  tick();
+  await q.drain(ctx);
+  assert.deepEqual(calls, []);
+  await q.events.onMessageWritten(ctx, 'chat', 'notice', 'task_followup');
+  tick();
+  await q.drain(ctx);
+  assert.deepEqual(
+    calls.map(([notice]) => notice),
+    [{ kind: 'speak', id: 'notice', conversationId: 'chat' }],
+  );
+});
+
 test('speak shares the actual message receipt and urgent to-dos bypass the delay', async (t) => {
   const { storage, open, tick, calls } = await fixture(t);
   const conversations = createConversationService({
@@ -161,10 +180,10 @@ test('speak shares the actual message receipt and urgent to-dos bypass the delay
     sourceRef: 'speak:' + conversationId + ':run',
     text: 'Only in the conversation',
   });
-  await q.published(ctx, { kind: 'speak', id: messageId, conversationId });
+  await q.events.onMessageWritten(ctx, conversationId, messageId, 'update');
   await createAttentionReadReceipts(storage).mark(ctx, conversationId, [messageId]);
   const todo = { kind: 'todo', id: 'urgent' };
-  await q.published(ctx, todo);
+  await q.events.onTaskCreated(ctx, { worker: 'human', state: 'open', taskId: todo.id });
   await q.drain(ctx);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0][0], todo);
