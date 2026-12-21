@@ -470,6 +470,15 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   // 8. Desktop-to-Mobile interop: file placed directly in <agentWorkspace>/.hh-attachments/<uuid>/
   const wsRes = await localApi('/v1/me/workspace', { bearer: tokenA });
   assert.equal(wsRes.status, 200);
+  // The Mac bridge saves uppercase UUIDs without a database record. Its draft and
+  // stored bubble use the same content route as the phone upload.
+  const draftId = randomUUID().toUpperCase();
+  const draftDir = join(wsRes.json.workspace, '.hh-attachments', draftId);
+  await mkdir(draftDir, { recursive: true });
+  await writeFile(join(draftDir, '图 A.png'), TINY_PNG);
+  const draft = await preview(draftId);
+  assert.equal(draft.status, 200);
+  assert.equal(await draft.json(), 'data:image/png;base64,' + TINY_PNG.toString('base64'));
   const desktopUuid = randomUUID();
   const desktopDir = join(wsRes.json.workspace, '.hh-attachments', desktopUuid);
   await mkdir(desktopDir, { recursive: true });

@@ -287,8 +287,8 @@ test('inline images are bound to the visible assistant message and its original 
   }
   const original = [
     '![diagram](diagram.png)',
-    '![generated](<' + generated + '>)',
-    '![other thread](<' + foreign + '>)',
+    '![generated](<' + generated.replaceAll('\\', '/') + '>)',
+    '![other thread](<' + foreign.replaceAll('\\', '/') + '>)',
     '![outside](../outside.png)',
     '![invalid](invalid.png)',
     '![link](linked/outside.png)',
@@ -333,6 +333,8 @@ test('inline images are bound to the visible assistant message and its original 
   const reply = messages.find((message) => message.id === messageId);
   assert.equal(reply.text, original);
   assert.deepEqual(reply.inlineFileImages, [
+    { url: generated.replaceAll('\\', '/'), index: 1 },
+    { url: foreign.replaceAll('\\', '/'), index: 2 },
     { url: localURL, index: 6 },
     { url: pathToFileURL(join(dataRoot, 'outside.png')).href, index: 7 },
   ]);
@@ -341,13 +343,13 @@ test('inline images are bound to the visible assistant message and its original 
     undefined,
   );
   const preview = await get(
-    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[0].index),
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[2].index),
   );
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
   const outside = await get(
-    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[1].index),
+    chatInlineImagePath(conversationId, messageId, reply.inlineFileImages[3].index),
   );
   assert.equal(outside.status, 404);
   await assert.rejects(read(-1), { code: 'invalid_request' });

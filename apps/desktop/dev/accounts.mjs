@@ -284,9 +284,7 @@ export function desktopAccounts(
         (installedHost || process.platform === 'win32') &&
         ((request.method === 'POST' &&
           ['/hh-attachments/import', '/hh-attachments/add'].includes(path)) ||
-          (request.method === 'GET' &&
-            (path === '/hh-attachments/image' ||
-              (installedHost && path === '/windows-host/file'))));
+          (installedHost && request.method === 'GET' && path === '/windows-host/file'));
       const nativeIngest =
         installedHost && request.url === '/windows-host/notifications' && request.method === 'POST';
       const nativeAttention =

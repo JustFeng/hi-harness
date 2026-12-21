@@ -212,9 +212,22 @@ const transport: ChatTransport = {
     }
   },
 };
-export async function readChatImage(path: string, identity: string | null) {
+// Standalone Markdown documents have no message ID. Only the native
+// workspace reader is available for their local images.
+export type ImageSource =
+  | { route: string; filePath?: string }
+  | { route?: never; filePath: string };
+
+export async function readChatImage(image: ImageSource, identity: string | null) {
   if (!identity || identity !== desktopIdentity()) throw new Error('identity_changed');
-  const source = await transport.request(path);
+  const source =
+    image.route === undefined
+      ? await desktopBridge()?.postMessage({
+          method: 'readWorkspaceImage',
+          path: image.filePath,
+          identity,
+        })
+      : await transport.request(image.route);
   if (typeof source !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(source))
     throw new Error('image_unavailable');
   return source;

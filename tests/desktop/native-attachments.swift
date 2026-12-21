@@ -43,6 +43,10 @@ struct BridgeError: Error { let code: String }
         func rejects(_ operation: () throws -> Void) {
             do { try operation(); fatalError("expected rejection") } catch {}
         }
+        let source = try DesktopAttachmentFile.imageSource(stored, expectedMime: mime)
+        precondition(source == "data:image/gif;base64," + gif.base64EncodedString())
+        rejects { _ = try DesktopAttachmentFile.imageSource(stored, expectedMime: "image/png") }
+        rejects { _ = try DesktopAttachmentFile.imageSource(Data("not an image".utf8), expectedMime: "image/png") }
         rejects { _ = try DesktopAttachmentFile.save(Data(repeating: 0, count: DesktopAttachmentFile.limit + 1), name: "large.bin", root: root) }
         rejects { _ = try DesktopAttachmentFile.save(Data(), name: "bad\nname", root: root) }
         let secret = outside.appendingPathComponent("outside.gif")

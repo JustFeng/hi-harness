@@ -1,9 +1,21 @@
+import { attachmentImage } from '../chat-image.js';
 import { attachmentMarkdown } from '../attachments.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MessageMarkdown, UserMessage } from './message-markdown.js';
-import { UserMessage as UserBubble } from './message-reference-chips.js';
+import { MessageMarkdown } from './message-markdown.js';
+import { UserMessage } from './message-reference-chips.js';
+import type { ChatAttachmentView } from '@hi-harness/contracts';
+
+function renderUser(text: string, attachments: ChatAttachmentView[] = []) {
+  return renderToStaticMarkup(
+    <UserMessage
+      message={{ id: 'm', role: 'user', text, createdAt: '', attachments }}
+      sources={[]}
+      onPreview={() => assert.fail('Unexpected reference preview')}
+    />,
+  );
+}
 
 test('assistant Markdown renders readable structure with inert source HTML and web-only links', () => {
   const text = [
@@ -77,10 +89,10 @@ test('relative, protocol-relative, control-character and file-scheme links canno
 });
 
 test('local attachment paths survive spaces and Markdown delimiters without formatting user text', () => {
-  const path = '/workspace/.hh-attachments/one/图片 [x](y)#?%.gif';
+  const path = '/workspace/.hh-attachments/688EB6B5-B5FE-4DA7-B8F8-059093E78E32/图片 [x](y)#?%.gif';
   const text =
     '**literal**\n\n' + attachmentMarkdown({ path, name: '图片 [x](y)#?%.gif', kind: 'image' });
-  const html = renderToStaticMarkup(<UserMessage text={text} />);
+  const html = renderUser(text);
   assert.match(html, /\*\*literal\*\*/);
   assert.doesNotMatch(html, /<strong>/);
   assert.ok(html.includes('data-image-path="' + path.replaceAll('&', '&amp;') + '"'));
@@ -89,6 +101,8 @@ test('local attachment paths survive spaces and Markdown delimiters without form
     <MessageMarkdown text={attachmentMarkdown({ path, name: '结果', kind: 'image' })} />,
   );
   assert.match(assistant, /data-image-path=/);
+  const invalid = renderUser('![example](</workspace/.hh-attachments/not-an-id/p.png>)');
+  assert.doesNotMatch(invalid, /class="chat-image"|data-image-path=/);
   const untrusted = renderToStaticMarkup(
     <MessageMarkdown text="![bad](file:///etc/password) ![remote](https://example.com/a.png)" />,
   );
@@ -99,21 +113,25 @@ test('a phone image renders once with either a local attachment line or just the
   const attachmentId = '45cd39a1-ef17-40ae-82c7-b5c8da4ea097';
   const image = { attachmentId, name: 'camera.png', kind: 'image' as const };
   const path = '/Application Support/agent/.hh-attachments/' + attachmentId + '/camera.png';
-  const render = (text: string) =>
-    renderToStaticMarkup(
-      <UserBubble
-        message={{ id: 'm', role: 'user', text, createdAt: '', attachments: [image] }}
-        sources={[]}
-        onPreview={() => assert.fail('Unexpected reference preview')}
-      />,
-    );
+  const render = (text: string) => renderUser(text, [image]);
   const local = render('See below\n' + attachmentMarkdown({ ...image, path }));
   assert.equal(local.match(/class="chat-image"/g)?.length, 1);
   assert.ok(local.includes('data-image-path="' + path + '"'));
+  const route = '/v1/chat/attachments/' + attachmentId + '/content';
+  assert.equal(attachmentImage({ path })?.route, route);
+  assert.equal(attachmentImage(image)?.route, route);
   const projected = render('');
   assert.equal(projected.match(/class="chat-image"/g)?.length, 1);
   assert.match(projected, /camera\.png/);
   assert.doesNotMatch(projected, /data-image-path=/);
+  assert.equal(render('Literal path: ' + path).match(/class="chat-image"/g)?.length, 1);
+  assert.doesNotMatch(
+    renderUser('', [{ ...image, attachmentId: 'not-an-id' }]),
+    /class="chat-image"/,
+  );
+  for (const bad of ['//share' + path, path + '/../other.png', path + '%00']) {
+    assert.doesNotMatch(renderUser('![bad](<' + bad + '>)'), /class="chat-image"|data-image-path=/);
+  }
 });
 
 test('assistant file images use only the mapped reply resource and never a native file action', () => {
@@ -145,6 +163,24 @@ test('assistant file images use only the mapped reply resource and never a nativ
   ]) {
     assert.doesNotMatch(renderToStaticMarkup(message), /class="chat-image"|data-image-path=/);
   }
+});
+
+test('an absolute path in an assistant reply requires a matching Gateway entry', () => {
+  const text = '![Diagram](</work/图 A.png>) ![Unknown](/outside/file.png)';
+  const source = {
+    conversationId: 'c',
+    messageId: 'm',
+    images: [{ url: '/work/图 A.png', index: 2 }],
+  };
+  const html = renderToStaticMarkup(
+    <MessageMarkdown text={text} assistantMessage imageSource={source} />,
+  );
+  assert.equal(html.match(/class="chat-image"/g)?.length, 1);
+  assert.match(html, /Unknown/);
+  assert.doesNotMatch(
+    renderToStaticMarkup(<MessageMarkdown text={text} assistantMessage />),
+    /class="chat-image"/,
+  );
 });
 
 test('CJK punctuation supports emphasis without changing code or link destinations', () => {

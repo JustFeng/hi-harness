@@ -35,20 +35,20 @@ import { redactDevicePayload } from './device-redaction.js';
 function projectDesktopImages(snapshot: ChatSnapshot): ChatSnapshot {
   let messages: ChatSnapshot['messages'] | undefined;
   snapshot.messages.forEach((message, i) => {
-    if (
-      message.role !== 'assistant' ||
-      !message.text.includes('![') ||
-      !/file:\/\//i.test(message.text)
-    )
-      return;
+    if (message.role !== 'assistant' || !message.text.includes('![')) return;
     const inlineFileImages = scanChatInlineImages(message.text).localImages.flatMap(
       ({ rawTarget, candidates, index }) => {
-        if (
-          !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(rawTarget) ||
-          !/\.(?:png|jpe?g|gif|webp)$/i.test(candidates[0] ?? '')
-        )
-          return [];
-        return [{ url: new URL(rawTarget).href, index }];
+        // Only project local Markdown targets, never a resource path from message text.
+        if (!candidates.length || rawTarget.startsWith('/v1/chat/')) return [];
+        if (/^file:/i.test(rawTarget)) {
+          if (
+            !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(rawTarget) ||
+            !/\.(?:png|jpe?g|gif|webp)$/i.test(candidates[0]!)
+          )
+            return [];
+          return [{ url: new URL(rawTarget).href, index }];
+        }
+        return /^(?:\/(?!\/)|[a-z]:\/)/i.test(rawTarget) ? [{ url: rawTarget, index }] : [];
       },
     );
     if (!inlineFileImages.length) return;
