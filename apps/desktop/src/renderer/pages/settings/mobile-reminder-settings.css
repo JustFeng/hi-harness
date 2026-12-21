@@ -7,29 +7,6 @@
 
 .mobile-reminder-card .multi-device-actions {
   flex-wrap: nowrap;
-  gap: 12px;
-}
-.mobile-reminder-card .multi-device-configure {
-  border: 0;
-  padding-inline: 0;
-  background: transparent;
-  gap: 3px;
-  color: var(--ink);
-  font-size: var(--hh-font-size-sm);
-  font-weight: 400;
-}
-.mobile-reminder-card
-  .multi-device-actions
-  button.multi-device-configure:enabled:is(:hover, [data-hovered='true']) {
-  background: transparent;
-  color: var(--blue);
-  font-weight: 400;
-}
-.mobile-reminder-card .multi-device-configure svg {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  transform: rotate(-90deg);
 }
 .mobile-reminder-options .settings-form-row-heading > .settings-form-copy {
   flex-basis: min(100%, 7rem);
@@ -44,14 +21,6 @@
 .mobile-reminder-preferences {
   display: block;
 }
-.multi-device-row > .settings-form-copy {
-  flex: 1 1 160px;
-}
-.multi-device-row .multi-device-actions {
-  margin-inline-start: auto;
-  gap: var(--hh-space-1);
-}
-
 .multi-device-actions .mobile-reminder-bell[aria-pressed='true'] {
   color: var(--accent);
   background-color: color-mix(in srgb, var(--desktop-preset-blue) 12%, transparent);

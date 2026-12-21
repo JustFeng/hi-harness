@@ -10,7 +10,7 @@ export function SettingsFieldGroup({
   actions,
   children,
 }: {
-  title: ReactNode;
+  title: string;
   description?: string;
   cardClassName?: string;
   headingInside?: boolean;

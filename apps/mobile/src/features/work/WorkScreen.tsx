@@ -1,6 +1,7 @@
 import { createDeviceClient } from '@hi-harness/client-sdk';
 import { useConnection, isAuthError } from '../../session/connection-manager';
 import { syncDelivered } from '../../session/push-inbox';
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -32,6 +32,7 @@ import {
   Button,
   Divider,
   ErrorState,
+  FieldInput,
   IconButton,
   ListRow,
   MobileIcon,
@@ -112,6 +113,7 @@ export function WorkScreen({
   initialTaskId,
   initialProgressId,
   onOpenDrawer,
+  onBack,
   onOpenGoalChat,
   onOpenSchedule,
 }: {
@@ -120,6 +122,7 @@ export function WorkScreen({
   initialTaskId?: string | null;
   initialProgressId?: string | undefined;
   onOpenDrawer(): void;
+  onBack(): void;
   onOpenGoalChat(goalId: string, title?: string): void;
   onOpenSchedule?(schedule: Schedule, goalTitle?: string): void;
 }) {
@@ -379,6 +382,16 @@ export function WorkScreen({
     }
   };
 
+  function closeDetail() {
+    if (selectedProgress) setSelectedProgress(null);
+    else if (selectedTask) setSelectedTask(null);
+    else if (initialGoalId) onBack();
+    else setSelectedGoalId(null);
+  }
+  useDetailBack(
+    selectedProgress || selectedTask || (selectedGoalId && !initialGoalId) ? closeDetail : null,
+  );
+
   if (selectedProgress) {
     const linkedTitle =
       selectedProgress.goalTitle ??
@@ -394,7 +407,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedProgress(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
@@ -445,7 +458,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedTask(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
@@ -561,7 +574,7 @@ export function WorkScreen({
               <Text style={[styles.confirmQuestion, { color: theme.colors.inkStrong }]}>
                 {selectedTask.confirmation.question}
               </Text>
-              <TextInput
+              <FieldInput
                 value={replyFeedback}
                 onChangeText={setReplyFeedback}
                 placeholder={
@@ -623,7 +636,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedGoalId(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
