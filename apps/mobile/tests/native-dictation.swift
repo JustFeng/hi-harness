@@ -11,6 +11,55 @@ struct NativeDictationTests {
       return committed + task.latest
     }
 
+    // Inserting and then removing the same leading character must not seal
+    // either partial before the final result arrives.
+    let finalText = "我分析一下，如果明天要发完一点3.0话还剩下多少工作量？"
+    precondition(receive("我分析一下") == "我分析一下")
+    precondition(receive("帮我分析一下，如果明") == "帮我分析一下，如果明")
+    precondition(receive(finalText) == finalText)
+    precondition(committed.isEmpty)
+
+    // Revised timestamps can move backwards with the revised text.
+    for (before, after) in [
+      ("分析", "帮我分析一下"),
+      ("帮我核对发布时间", "核对发布时间"),
+      ("明天见", "今天见。"),
+      ("Send the draft", "Please send the draft by noon."),
+      ("Please send it.", "Send it."),
+      ("“Can you review this?”", "Could you review this, too?"),
+    ] {
+      var revision = DictationTranscript()
+      precondition(revision.update(before, start: 4, end: 6) == nil)
+      precondition(revision.update(after, start: 0, end: 0.04) == nil)
+      precondition(revision.latest == after)
+    }
+
+    // A full-task replay may revise just the active sentence after a real reset.
+    precondition(receive("核对发布时间", 0, 0.1) == finalText + "核对发布时间")
+    precondition(receive(finalText + "请核对发布时间。") == finalText + "请核对发布时间。")
+    precondition(committed == finalText)
+
+    // Retiming both ends of the same partial is not a forward-moving window.
+    task = DictationTranscript()
+    committed = ""
+    precondition(receive("帮我查一下进度", 0, 2.5) == "帮我查一下进度")
+    precondition(receive("我查一下进度", 0.4, 1.9) == "我查一下进度")
+
+    // A later utterance can intentionally repeat a phrase. A window that moves
+    // into the previous utterance must preserve the words that scrolled out.
+    task = DictationTranscript()
+    committed = ""
+    precondition(receive("Send the draft.", 0, 1.5) == "Send the draft.")
+    precondition(receive("Please send the draft.", 1.7, 3) == "Send the draft.Please send the draft.")
+
+    task = DictationTranscript()
+    committed = ""
+    precondition(receive("请看明天的排期", 0, 2) == "请看明天的排期")
+    precondition(receive("明天的排期有冲突", 0.7, 3) == "请看明天的排期有冲突")
+    precondition(committed == "请看")
+
+    task = DictationTranscript()
+    committed = ""
     precondition(receive("明天上午去图书馆", 0.2, 2.1) == "明天上午去图书馆")
     precondition(receive("明天上午去图书馆。", 0.2, 2.2) == "明天上午去图书馆。")
     precondition(receive("记得", 0, 0.5) == "明天上午去图书馆。记得")

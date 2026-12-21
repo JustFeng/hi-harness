@@ -12,6 +12,31 @@ struct DictationTranscript {
     text.filter { !$0.isPunctuation && !$0.isWhitespace }.lowercased()
   }
 
+  /// Speech can revise a couple of leading characters or the first English
+  /// word while adding more speech at the end of the same hypothesis.
+  private func revisesOpening(
+    _ next: String, previous: String, incoming: String, windowMoved: Bool
+  ) -> Bool {
+    func tails(_ text: String, _ key: String) -> [Substring] {
+      var result = [key[...], key.dropFirst(), key.dropFirst(2)]
+      let word = text.drop { $0.isPunctuation || $0.isWhitespace }
+        .prefix { $0.isASCII && $0.isLetter }
+      if word.count > 2 { result.append(key.dropFirst(word.count)) }
+      return result
+    }
+
+    // Match the entire retained tail. Short fragments like "it" or a single
+    // Chinese character are too weak to discard an established hypothesis.
+    let minimum = previous.allSatisfy(\.isASCII)
+      ? max(4, (previous.count + 1) / 2)
+      : max(2, previous.count / 2 + 1)
+    let retained = tails(latest, previous).filter { $0.count >= minimum }
+    // Preserve words that scrolled out of a moving recognition window.
+    if windowMoved && retained.contains(where: { incoming.starts(with: $0) }) { return false }
+    let candidates = tails(next, incoming)
+    return retained.contains { tail in candidates.contains { $0.starts(with: tail) } }
+  }
+
   /// Ignore punctuation changes when matching previously emitted words, but
   /// keep the recognizer's original casing and punctuation in the result.
   private func split(_ text: String, after count: Int) -> (prefix: String, tail: String) {
@@ -54,13 +79,19 @@ struct DictationTranscript {
     if !previous.isEmpty && (advanced || !incoming.hasPrefix(previous)) {
       let rewound = (last.map { $0 + 0.35 < (end ?? 0) } ?? false)
         || (first.map { $0 + 0.25 < (start ?? 0) } ?? false)
+      let windowMoved = if let start, let end, let first, let last {
+        first > start + 0.25 && first < end && last > end
+      } else { false }
       let common = previous.commonPrefix(with: incoming).count
       let lostPrefix = common == 0 || (common == 1 && previous.count >= 3)
       let shortened = incoming.count * 2 < previous.count
       let established = previous.count >= 4 || (previous.count >= 2 && previous.contains { !$0.isASCII })
       // Timestamps can be zero for partial results. Fall back to the text,
       // while allowing ordinary corrections to the last word or punctuation.
-      if advanced || rewound || (established && (lostPrefix || shortened)) {
+      let possibleReset = rewound || (established && (lostPrefix || shortened))
+      if advanced || (possibleReset && !revisesOpening(
+        next, previous: previous, incoming: incoming, windowMoved: windowMoved
+      )) {
         if !advanced && previous.hasSuffix(incoming) { return nil }
         var fixed = latest
         if !advanced {
