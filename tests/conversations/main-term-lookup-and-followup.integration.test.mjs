@@ -241,7 +241,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   let createdTaskRevision;
   const request = 'Tell me once the GMV_NET metric definition is decided.';
   const confirmation = 'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.';
-  // Keep the scheduled check outside the scripted exchange, even across time zones.
+  // Keep the scheduled check after both scripted user turns, even across time zones.
   const checkDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 
   const harness = await startMainHarness(t, {
@@ -330,8 +330,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   assert.deepEqual(created.doneWhen, [
     'GMV_NET metric definition is finalized and delivered to the user',
   ]);
-  assert.ok(created.checkAt);
-  assert.ok(Date.parse(created.checkAt) > Date.now());
+  assert.ok(Date.parse(created.checkAt) > Date.now(), 'follow-up must not already be due');
   assert.equal(created.dueAt, null);
 
   // No dedicated Goal was needed for a standalone follow-up question.
