@@ -1,6 +1,9 @@
 import { t } from '../../../i18n/locale.js';
 import { UserMessage as AttachmentMessage } from './message-markdown.js';
 import { Fragment } from 'react';
+import { chatAttachmentContentPath } from '@hi-harness/client-sdk';
+import { CHAT_ATTACHMENT_ID_PATTERN } from '@hi-harness/contracts/chat-attachment';
+import { ChatImage } from '../attachments.js';
 import type { ChatMessage, MessageReference, SessionReferenceSource } from '@hi-harness/contracts';
 import { messageReferences, referenceDisplayTitle } from './message-references.js';
 import { referenceSegments } from '../references/reference-draft.js';
@@ -70,6 +73,18 @@ export function UserMessage({
             </Fragment>
           ))}
         </UserMessageText>
+      )}
+      {message.attachments?.map(({ attachmentId, kind, name }) =>
+        kind === 'image' &&
+        CHAT_ATTACHMENT_ID_PATTERN.test(attachmentId) &&
+        !text.includes('/.hh-attachments/' + attachmentId + '/') ? (
+          <ChatImage
+            key={attachmentId}
+            path={chatAttachmentContentPath(attachmentId)}
+            name={name}
+            gateway
+          />
+        ) : null,
       )}
       {!inline && references.length > 0 && (
         <div

@@ -212,6 +212,14 @@ const transport: ChatTransport = {
     }
   },
 };
+export async function readChatImage(path: string, identity: string | null) {
+  if (!identity || identity !== desktopIdentity()) throw new Error('identity_changed');
+  const source = await transport.request(path);
+  if (typeof source !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(source))
+    throw new Error('image_unavailable');
+  return source;
+}
+
 export const client = createChatClient(transport);
 export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);

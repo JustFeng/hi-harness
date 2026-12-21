@@ -1546,6 +1546,16 @@ private final class DesktopTitlebarDragView: NSView {
             } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             return NSNull()
         case "chatRequest":
+            if let path = input["path"] as? String, let verb = input["verb"] as? String,
+               DesktopLocation.allowsChatImage(verb: verb, path: path) {
+                let revision = identity.revision
+                let (data, response) = try await accounts.requestData(path, post: false)
+                let mime = try DesktopAttachmentFile.image(data)
+                guard response.mimeType == mime else { throw BridgeError(code: "invalid_image") }
+                let base64 = await Task.detached(priority: .userInitiated) { data.base64EncodedString() }.value
+                guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                return "data:\(mime);base64,\(base64)"
+            }
             guard let path = input["path"] as? String,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb),
                   DesktopLocation.allowsSkillRoute(verb: verb, path: path) ||

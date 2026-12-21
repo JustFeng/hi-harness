@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MessageMarkdown, UserMessage } from './message-markdown.js';
+import { UserMessage as UserBubble } from './message-reference-chips.js';
 
 test('assistant Markdown renders readable structure with inert source HTML and web-only links', () => {
   const text = [
@@ -92,6 +93,58 @@ test('local attachment paths survive spaces and Markdown delimiters without form
     <MessageMarkdown text="![bad](file:///etc/password) ![remote](https://example.com/a.png)" />,
   );
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
+});
+
+test('a phone image renders once with either a local attachment line or just the uploaded ID', () => {
+  const attachmentId = '45cd39a1-ef17-40ae-82c7-b5c8da4ea097';
+  const image = { attachmentId, name: 'camera.png', kind: 'image' as const };
+  const path = '/Application Support/agent/.hh-attachments/' + attachmentId + '/camera.png';
+  const render = (text: string) =>
+    renderToStaticMarkup(
+      <UserBubble
+        message={{ id: 'm', role: 'user', text, createdAt: '', attachments: [image] }}
+        sources={[]}
+        onPreview={() => assert.fail('Unexpected reference preview')}
+      />,
+    );
+  const local = render('See below\n' + attachmentMarkdown({ ...image, path }));
+  assert.equal(local.match(/class="chat-image"/g)?.length, 1);
+  assert.ok(local.includes('data-image-path="' + path + '"'));
+  const projected = render('');
+  assert.equal(projected.match(/class="chat-image"/g)?.length, 1);
+  assert.match(projected, /camera\.png/);
+  assert.doesNotMatch(projected, /data-image-path=/);
+});
+
+test('assistant file images use only the mapped reply resource and never a native file action', () => {
+  const target = 'file:///work/图%20A.png';
+  const text = [
+    '![Diagram](' + target + ')',
+    '[Location](' + target + ')',
+    '![Unmapped](file:///outside/other.png)',
+    '![Injected](/v1/chat/conversations/other/messages/m/inline-images/0)',
+    '\x60![Example](' + target + ')\x60',
+  ].join('\n\n');
+  const imageSource = {
+    conversationId: 'c',
+    messageId: 'm',
+    images: [{ url: new URL(target).href, index: 1 }],
+  };
+  const html = renderToStaticMarkup(
+    <MessageMarkdown text={text} assistantMessage imageSource={imageSource} />,
+  );
+  assert.equal(html.match(/class="chat-image"/g)?.length, 1);
+  assert.match(html, /Location/);
+  assert.match(html, /Unmapped/);
+  assert.match(html, /Injected/);
+  assert.match(html, /<code>!\[Example\]/);
+  assert.doesNotMatch(html, /data-image-path=|markdown-file-link|href=|src="file:/);
+  for (const message of [
+    <MessageMarkdown key="unmapped" text={text} assistantMessage />,
+    <MessageMarkdown key="non-assistant" text={text} imageSource={imageSource} />,
+  ]) {
+    assert.doesNotMatch(renderToStaticMarkup(message), /class="chat-image"|data-image-path=/);
+  }
 });
 
 test('CJK punctuation supports emphasis without changing code or link destinations', () => {

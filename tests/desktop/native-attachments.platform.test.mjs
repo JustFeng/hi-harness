@@ -76,6 +76,7 @@ test(
         'apps/desktop/native/DesktopStorage.swift',
         'apps/desktop/native/DesktopEdition.swift',
         'apps/desktop/native/RuntimeLog.swift',
+        'apps/desktop/native/DesktopLocation.swift',
         'apps/desktop/native/DesktopAttachments.swift',
         'tests/desktop/native-attachments.swift',
         '-o',

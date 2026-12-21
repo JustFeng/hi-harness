@@ -109,31 +109,34 @@ function readImagePreview(
   identity: string | null,
   messageImage: boolean,
   conversationId: string | undefined,
+  gateway: boolean,
 ) {
   const pending = imageRequests.get(key);
   if (pending) return pending;
-  const request = (
-    windowsHost() && identity
-      ? fetch(
-          '/hh-attachments/image?' +
-            new URLSearchParams({
-              path,
-              ...(messageImage && { message: 'true' }),
-              ...(conversationId && { conversationId }),
-            }),
-          {
-            headers: { 'x-hh-identity': identity },
-          },
-        ).then(async (response) => {
-          if (!response.ok) throw new Error('image_unavailable');
-          return (await response.json()) as string;
-        })
-      : attachmentRequest<string>(
-          messageImage ? 'readMessageImage' : 'readImage',
-          { path, ...(conversationId ? { conversationId } : {}) },
-          identity,
-        )
-  )
+  async function load() {
+    if (gateway) {
+      const { readChatImage } = await import('../../host/chat-client.js');
+      return readChatImage(path, identity);
+    }
+    if (windowsHost() && identity) {
+      const query = new URLSearchParams({
+        path,
+        ...(messageImage && { message: 'true' }),
+        ...(conversationId && { conversationId }),
+      });
+      const response = await fetch('/hh-attachments/image?' + query, {
+        headers: { 'x-hh-identity': identity },
+      });
+      if (!response.ok) throw new Error('image_unavailable');
+      return (await response.json()) as string;
+    }
+    return attachmentRequest<string>(
+      messageImage ? 'readMessageImage' : 'readImage',
+      { path, ...(conversationId ? { conversationId } : {}) },
+      identity,
+    );
+  }
+  const request = load()
     .then((source) => {
       if (identity !== desktopIdentity()) throw new Error('identity_changed');
       if (source.length > 28_000_000) return source;
@@ -155,16 +158,18 @@ export function ChatImage({
   name,
   conversationId,
   messageImage = false,
+  gateway = false,
   linked = false,
 }: {
   path: string;
   name: string;
   conversationId?: string | undefined;
   messageImage?: boolean;
+  gateway?: boolean;
   linked?: boolean;
 }) {
   const identity = desktopIdentity();
-  const key = JSON.stringify([identity, path, messageImage, conversationId]);
+  const key = JSON.stringify([identity, path, messageImage, conversationId, gateway]);
   const [loaded, setLoaded] = useState<{ key: string; source: string }>();
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -173,7 +178,7 @@ export function ChatImage({
     if (source) return;
     let active = true;
     setError('');
-    readImagePreview(key, path, identity, messageImage, conversationId).then(
+    readImagePreview(key, path, identity, messageImage, conversationId, gateway).then(
       (value) => {
         if (active && identity === desktopIdentity()) setLoaded({ key, source: value });
       },
@@ -184,7 +189,8 @@ export function ChatImage({
     return () => {
       active = false;
     };
-  }, [identity, key, path, source, messageImage, conversationId]);
+  }, [identity, key, path, source, messageImage, conversationId, gateway]);
+  if (gateway && error && !source) return <span title={error}>{name}</span>;
   const content = source ? (
     <img src={source} alt={name} />
   ) : (
@@ -195,7 +201,36 @@ export function ChatImage({
       {!error && <LoadingSpinner />}
     </span>
   );
-  const imageData = { 'data-image-path': path, 'data-message-image': messageImage || undefined };
+  // Gateway resources must never reach native context-menu actions as filesystem paths.
+  const imageData = gateway
+    ? {}
+    : { 'data-image-path': path, 'data-message-image': messageImage || undefined };
+  function preview() {
+    if (!source || identity !== desktopIdentity()) return;
+    if (windowsHost() || !desktopBridge()) return setExpanded(true);
+    const request = gateway
+      ? attachmentRequest(
+          'previewArtifactImage',
+          {
+            name:
+              /^[^/\x00-\x1f\x7f]{1,255}$/.test(name) && name !== '.' && name !== '..'
+                ? name
+                : t('desktop.markdown.image'),
+            mimeType: source.slice(5, source.indexOf(';')),
+            base64: source.slice(source.indexOf(',') + 1),
+          },
+          identity,
+        )
+      : attachmentRequest(
+          messageImage ? 'previewMessageImage' : 'previewImage',
+          {
+            path,
+            ...(conversationId ? { conversationId } : {}),
+          },
+          identity,
+        );
+    void request.catch(() => setError(t('desktop.attachments.previewUnavailable')));
+  }
   return (
     <span className="chat-image" {...(linked ? imageData : {})}>
       {linked ? (
@@ -206,14 +241,7 @@ export function ChatImage({
           {...imageData}
           aria-label={t('desktop.attachments.openImagePreview', { name })}
           disabled={!source}
-          onClick={() =>
-            windowsHost()
-              ? setExpanded(true)
-              : void attachmentRequest(messageImage ? 'previewMessageImage' : 'previewImage', {
-                  path,
-                  ...(conversationId ? { conversationId } : {}),
-                }).catch(() => setError(t('desktop.attachments.previewUnavailable')))
-          }
+          onClick={preview}
         >
           {content}
         </button>

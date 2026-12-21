@@ -1,5 +1,17 @@
 import { useResultToast } from '../../../ui/result-toast.js';
-import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
+import {
+  chatAttachmentContentPath,
+  chatInlineImagePath,
+  isChatInlineImagePath,
+} from '@hi-harness/client-sdk';
+import { attachmentIdFromPath } from '@hi-harness/contracts/chat-attachment';
+import type { ChatMessage } from '@hi-harness/contracts';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsRequest,
+} from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { createContext, memo, useContext, useId, useMemo, type ReactNode } from 'react';
@@ -306,6 +318,18 @@ function componentsFor(
     img: function MarkdownImage({ src, alt }) {
       const linked = useContext(MarkdownLink);
       if (renderImage) return <>{renderImage(src ?? '', alt ?? '')}</>;
+      if (src?.startsWith('/v1/chat/conversations/')) {
+        if (!assistantMessage || !isChatInlineImagePath(src)) return <>{alt}</>;
+        return (
+          <ChatImage
+            key={src}
+            linked={linked}
+            path={src}
+            name={alt || t('desktop.markdown.image')}
+            gateway
+          />
+        );
+      }
       if (src && ((src.startsWith('/') && !src.startsWith('//')) || windowsDrivePath.test(src))) {
         try {
           return (
@@ -336,11 +360,19 @@ function componentsFor(
 export const MessageMarkdown = memo(function MessageMarkdown({
   text,
   conversationId,
+  imageSource,
   assistantMessage = false,
   renderImage,
 }: {
   text: string;
   conversationId?: string | undefined;
+  imageSource?:
+    | {
+        conversationId: string;
+        messageId: string;
+        images: NonNullable<ChatMessage['inlineFileImages']>;
+      }
+    | undefined;
   assistantMessage?: boolean;
   renderImage?: ((src: string, alt: string) => ReactNode) | undefined;
 }) {
@@ -351,6 +383,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   if (hasMath) plugins.push([normalizeMath, text]);
   if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
   const footnotePrefix = useId() + '-';
+  const images =
+    assistantMessage && imageSource
+      ? new Map(
+          imageSource.images.map(({ url, index }) => [
+            url,
+            chatInlineImagePath(imageSource.conversationId, imageSource.messageId, index),
+          ]),
+        )
+      : undefined;
   // A new renderer is a new React component type and would remount images on every refresh.
   const components = useMemo(
     () =>
@@ -371,12 +412,23 @@ export const MessageMarkdown = memo(function MessageMarkdown({
               reference: occurrence > 1 ? index + 1 + '-' + occurrence : index + 1,
             }),
         }}
-        urlTransform={(url, key) =>
-          (chatPetImport && key === 'href' && localPetImport.test(url)) ||
-          windowsDrivePath.test(url)
+        urlTransform={(url, key) => {
+          if (key === 'src') {
+            // Never accept a resource path supplied in prose or expose a file URL to the WebView.
+            if (url.startsWith('/v1/chat/')) return '';
+            if (images && /^file:\/\//i.test(url)) {
+              try {
+                return images.get(new URL(url).href) ?? '';
+              } catch {
+                return '';
+              }
+            }
+          }
+          return (chatPetImport && key === 'href' && localPetImport.test(url)) ||
+            windowsDrivePath.test(url)
             ? url
-            : defaultUrlTransform(url)
-        }
+            : defaultUrlTransform(url);
+        }}
         components={components}
       >
         {text}
@@ -396,6 +448,14 @@ export function UserMessage({ text }: { text: string }) {
         if (!match || !match[3]!.includes('/.hh-attachments/')) return line;
         // Stored attachment labels escape only brackets and backslashes. Render their literal name.
         const name = match[2]!.replace(/\\([\[\]\\])/g, '$1');
+        // The development browser has no native workspace reader.
+        if (match[1] && typeof window !== 'undefined' && !desktopBridge() && !windowsHost()) {
+          const id = attachmentIdFromPath(match[3]!);
+          if (id)
+            return (
+              <ChatImage key={index} path={chatAttachmentContentPath(id)} name={name} gateway />
+            );
+        }
         const label = name.replace(/[!-/:-@\[-`{-~]/g, '\\$&');
         return (
           <MessageMarkdown key={index} text={match[1] + '[' + label + '](<' + match[3] + '>)'} />

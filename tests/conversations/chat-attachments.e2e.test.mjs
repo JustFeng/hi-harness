@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import {
   chatAttachmentContentPath,
@@ -427,6 +429,29 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.ok(userDesktopMsg);
   assert.ok(userDesktopMsg.text.includes('/.hh-attachments/' + imageUpload.json.attachmentId));
   assert.equal(userDesktopMsg.attachments?.length, 2);
+
+  // Follow the desktop transport with the ID from the paired phone's message.
+  const accounts = desktopAccounts({ url: service.url, token: tokenA }, directory);
+  const proxy = createServer(
+    accounts.handler(
+      () => origin,
+      () => {},
+    ),
+  );
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  const origin = 'http://127.0.0.1:' + proxy.address().port;
+  const { revision } = await (await fetch(origin + '/hh-account/session')).json();
+  const preview = (id, identity = revision) =>
+    fetch(origin + '/hh-api' + chatAttachmentContentPath(id), {
+      headers: { 'x-hh-identity': identity },
+    });
+  const desktopImage = await preview(userDesktopMsg.attachments[0].attachmentId);
+  assert.equal(desktopImage.status, 200);
+  assert.equal(await desktopImage.json(), 'data:image/png;base64,' + TINY_PNG.toString('base64'));
+  assert.equal((await preview(imageUpload.json.attachmentId, 'stale')).status, 409);
+  assert.equal((await preview(docUpload.json.attachmentId)).status, 400);
+  assert.equal((await preview('not-an-id')).status, 403);
 
   // 7. Download attachment bytes over direct_access with safe security headers
   const downloaded = await pinnedHttpsRaw(
