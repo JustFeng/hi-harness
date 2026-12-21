@@ -310,22 +310,34 @@ for (const lang of ['zh-CN', 'en']) {
 }
 
 // Exercise all three device status responses after the live pairing checks.
-const listDevices = deviceClient.listDevices;
+const { listDevices, pushSettings } = deviceClient;
 const grant = { platform: 'ios', grantSource: 'pairing', lastSeenAt: new Date().toISOString() };
+const registered = { ...grant, mobilePushRegistered: true, mobileReminderKinds: ['speak', 'todo'] };
 try {
   deviceClient.listDevices = async () => ({
     items: [
       {
-        ...grant,
+        ...registered,
         deviceId: 'one',
         deviceName: 'Phone',
         alias: 'Work',
         deviceModel: 'Model A',
         online: true,
       },
-      { ...grant, deviceId: 'two', deviceName: 'Tablet', online: false },
+      { ...registered, deviceId: 'two', deviceName: 'Tablet', online: false },
       { ...grant, deviceId: 'three', deviceName: 'Other', grantSource: 'password' },
     ],
+  });
+  deviceClient.pushSettings = async () => ({
+    deliveryEnabled: true,
+    settings: {
+      enabled: true,
+      deviceIds: ['one', 'three'],
+      speak: 'normal',
+      progress: 'normal',
+      todo: 'normal',
+      delaySeconds: 15,
+    },
   });
   for (const lang of ['zh-CN', 'en']) {
     await saveDesktopLanguage(lang);
@@ -333,20 +345,40 @@ try {
     await wait('localized device status', () =>
       find(`.multi-device-row [aria-label="${t('settings.devices.online')}"]`),
     );
-    const names = Array.from(document.querySelectorAll('.multi-device-row .settings-form-label'));
+    await wait('phone selection', () => find('.multi-device-row .mobile-reminder-bell'));
+    const rows = Array.from(document.querySelectorAll('.multi-device-row'));
+    const names = rows.map((row) => row.querySelector('.settings-form-label'));
     if (names.map((name) => name.textContent).join('|') !== 'Work · Model A|Tablet|Other')
       throw Error('Unexpected device name or visible status text');
-    const metadata = Array.from(
-      document.querySelectorAll('.multi-device-row .settings-form-description'),
-      (element) => element.textContent,
-    );
     const paired = lang === 'zh-CN' ? 'iOS · 最近活跃 刚刚' : 'iOS · Last active just now';
     const password =
       lang === 'zh-CN'
         ? 'iOS · 密码登录 · 最近活跃 刚刚'
         : 'iOS · Password login · Last active just now';
-    if (metadata[0] !== paired || metadata[1] !== paired || metadata[2] !== password)
-      throw Error('Unexpected device login label or separator');
+    const preferences =
+      lang === 'zh-CN'
+        ? [
+            '手机已开启 · 主动提醒消息、新的待办',
+            '已关闭此设备的推送通知',
+            '已配对，等待 iPhone 上报推送地址',
+          ]
+        : [
+            'Enabled on phone · Proactive reminders, New to-dos',
+            'Push notifications are off for this device.',
+            'Paired. Waiting for the iPhone to send its push address.',
+          ];
+    for (const [index, row] of rows.entries()) {
+      const bell = row.querySelector('.mobile-reminder-bell');
+      if (bell?.getAttribute('aria-pressed') !== String(index !== 1))
+        throw Error(`Unexpected phone selection (${lang}, row ${index})`);
+      const description = row.querySelector('.settings-form-description').cloneNode(true);
+      const preference = description.querySelector('.mobile-reminder-preferences');
+      if (preference?.textContent !== preferences[index])
+        throw Error(`Unexpected phone preferences (${lang}, row ${index})`);
+      preference.remove();
+      if (description.textContent !== (index === 2 ? password : paired))
+        throw Error(`Unexpected device login label or separator (${lang}, row ${index})`);
+    }
     for (const [index, key] of ['online', 'offline'].entries()) {
       const label = t('settings.devices.' + key);
       const dot = names[index].querySelector('[role=img]');
@@ -361,5 +393,6 @@ try {
   }
 } finally {
   deviceClient.listDevices = listDevices;
+  deviceClient.pushSettings = pushSettings;
 }
 await fetch('/done');
