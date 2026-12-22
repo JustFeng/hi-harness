@@ -269,7 +269,7 @@ async function verifyChatFeedback(language) {
       ),
     );
     function expectAction(icon) {
-      const action = icon === 'arrow' ? 'addInstructions' : 'stopRun';
+      const action = icon === 'arrow' ? 'send' : 'stopRun';
       const buttons = document.querySelectorAll(
         '.composer button[type="submit"], .composer .stop-execution',
       );
@@ -281,7 +281,7 @@ async function verifyChatFeedback(language) {
         !button.querySelector(`svg[data-icon="${icon}"]`) ||
         button.getAttribute('aria-label') !== t('desktop.chat.' + action) ||
         button.dataset.uiTooltip !==
-          t('desktop.chat.' + (icon === 'arrow' ? 'addInstructionsEnter' : action)) ||
+          t('desktop.chat.' + (icon === 'arrow' ? 'sendEnter' : action)) ||
         document.querySelector('.connection-hint')
       )
         throw Error('Expected only the ' + icon + ' action');

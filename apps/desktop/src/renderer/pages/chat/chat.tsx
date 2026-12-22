@@ -3998,14 +3998,10 @@ export function ChatView({
                   <button
                     type="submit"
                     className="send icon-button"
-                    aria-label={
-                      active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
-                    }
+                    aria-label={t('desktop.chat.send')}
                     data-ui-tooltip={
                       canUseModel || packageDraft
-                        ? active(chat)
-                          ? t('desktop.chat.addInstructionsEnter')
-                          : t('desktop.chat.sendEnter')
+                        ? t('desktop.chat.sendEnter')
                         : t('desktop.chat.selectModelFirst')
                     }
                     disabled={
