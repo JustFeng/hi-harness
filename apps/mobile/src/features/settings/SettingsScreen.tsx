@@ -19,6 +19,7 @@ import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import type { SettingsView } from '../../state/navigation';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
+import { HubRelaySwitch } from '../connection/HubRelaySwitch';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import {
@@ -581,6 +582,7 @@ export function SettingsScreen({
             showDivider
             onPress={() => setLanguageSheetOpen(true)}
           />
+          <HubRelaySwitch showDivider />
           <ListRow
             title={t('settings.about')}
             icon="info"

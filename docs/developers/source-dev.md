@@ -82,7 +82,9 @@ Pairing and device authentication still go through Hub. When the Hub, Runtime an
 
 No public STUN server is configured by default. Peers can still try addresses they can reach directly. To discover addresses across different networks, set `HH_HUB_STUN_URL=stun:stun.example.com:3478` on the Runtime or set `gateway.hubAccess.stunUrl` in `hh.json`. Replace the example with a trusted STUN server reachable from both devices. During negotiation, the peers exchange network addresses and the STUN service can see the source addresses.
 
-To skip probing and keep Hub traffic on the relay, use either setting below. Restart the affected service and reconnect the client.
+Users can turn on **Force relay** in the desktop Hub settings or on their phone. Either switch skips peer discovery for that connection, including STUN requests. A Runtime that requires relay locks the desktop switch and preserves the user's preference for when the requirement is lifted.
+
+To enforce relay across a deployment, use either setting below. Restart the affected service and reconnect the client.
 
 - **One Runtime** — Set `HH_HUB_FORCE_RELAY=1` or `gateway.hubAccess.forceRelay` to `true`. The Runtime environment variables override the matching file settings.
 - **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` on the Hub or start it with `pnpm hub:start --force-relay`. A relay requirement on either service takes precedence.
