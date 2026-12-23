@@ -38,9 +38,11 @@ import {
   listSavedLogins,
   loginId,
   profileIdFor,
+  readPreference,
   setActiveSavedProfile,
   updateProfileActiveAgent,
   upsertSavedProfile,
+  writePreference,
   type SavedRuntimeProfile,
 } from '../storage/profiles';
 import { hashPairUrl, MobileAppStateStore, type ConnectionProfileRecord } from '../state/app-state';
@@ -120,6 +122,8 @@ export interface ConnectionContextValue {
   readonly connectingHostLabel: string | null;
   readonly failure: ConnectionFailure | null;
   readonly appState: MobileAppStateStore;
+  readonly forceHubRelay: boolean;
+  setForceHubRelay(enabled: boolean): Promise<boolean>;
   pairWithUri(uri: string): Promise<boolean>;
   loginManually(input: {
     baseUrl: string;
@@ -152,6 +156,8 @@ export interface ConnectionContextValue {
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
+const forceHubRelayKey = 'force_hub_relay';
+const readForceHubRelay = () => readPreference(forceHubRelayKey) === '1';
 
 function detectDevicePlatform(): 'ios' | 'android' {
   return Platform.OS === 'ios' ? 'ios' : 'android';
@@ -190,7 +196,7 @@ function scopedTransportFor(
                 ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
                 : {}),
             }
-          : { relayUrl: profile.endpoint }),
+          : { relayUrl: profile.endpoint, forceHubRelay: !!agentId && readForceHubRelay() }),
         hostId: profile.hostId,
         hostSignPublic: profile.hostSignPublic,
         deviceIdentity: credential,
@@ -291,6 +297,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [isOfflineBrowsing, setIsOfflineBrowsing] = useState(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState(true);
   const [foregroundCount, setForegroundCount] = useState(0);
+  const [forceHubRelay, setRelayPreference] = useState(readForceHubRelay);
 
   const abortRef = useRef<AbortController | null>(null);
   const attemptIdRef = useRef(0);
@@ -849,10 +856,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   );
 
   const selectAgent = useCallback(
-    async (agentId: string) => {
+    async (agentId: string, reconnect = false) => {
       const current = sessionRef.current;
-      if (!current || current.agentId === agentId) return;
+      if (!current || (!reconnect && current.agentId === agentId)) return;
       const attempt = ++attemptIdRef.current;
+      if (reconnect) current.transport.close?.();
       let nextTransport: MobileAuthenticatedTransport;
       try {
         const credential =
@@ -871,9 +879,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         if (attempt !== attemptIdRef.current) return;
         if (isAuthError(error)) await handleAuthInvalidated({ ...current, attempt }, error.message);
         else {
+          if (reconnect) setSession(null);
           setFailure(classifyError(error, current.profile.endpoint));
           setPhase('failed');
         }
+        return;
+      }
+      if (reconnect) {
+        // Keep the workspace, draft and pending attachments in their current scope.
+        setSession({ ...current, transport: nextTransport, attempt });
         return;
       }
       const nextEpoch = appState.switchAgent(agentId);
@@ -895,6 +909,22 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       });
     },
     [appState, reloadProfiles, handleAuthInvalidated],
+  );
+
+  const setForceHubRelay = useCallback(
+    async (enabled: boolean) => {
+      if (enabled === forceHubRelay) return true;
+      const value = enabled ? '1' : '0';
+      writePreference(forceHubRelayKey, value);
+      if (readPreference(forceHubRelayKey) !== value) return false;
+      setRelayPreference(enabled);
+      const current = sessionRef.current;
+      if (phase === 'connected' && current?.profile.transportKind === 'hub') {
+        await selectAgent(current.agentId, true);
+      }
+      return true;
+    },
+    [forceHubRelay, phase, selectAgent],
   );
 
   const refreshAgents = useCallback(async () => {
@@ -1056,6 +1086,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       connectingHostLabel,
       failure,
       appState,
+      forceHubRelay,
+      setForceHubRelay,
       pairWithUri,
       loginManually,
       switchProfile,
@@ -1080,6 +1112,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       connectingHostLabel,
       failure,
       appState,
+      forceHubRelay,
+      setForceHubRelay,
       pairWithUri,
       loginManually,
       switchProfile,

@@ -28,11 +28,15 @@ Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE a
 
 For a Hub login, the app uses the relay to load the agent list. If both the Hub and Runtime allow it, the active agent connection tries an encrypted WebRTC data channel and falls back to the relay on failure. The device grant stays the same. The peers can learn each other's network addresses. The app uses only the STUN server configured by the Runtime, if any. Set `gateway.hubAccess.forceRelay` to `true` on the Runtime to skip these probes. Rebuild the iOS and Android apps to include `react-native-webrtc`.
 
+Turn on **Force relay** on the sign-in screen before pairing, or in **Settings → General**. This device will skip peer-to-peer probes for all Hub sign-ins. Changing the switch reconnects the active Hub session with the same grant and assistant. Direct sign-ins are unaffected. The switch is off by default. Turning it off allows automatic negotiation when the Hub and Runtime permit it.
+
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
 
 通过 Hub 登录时，应用先经中继完成配对并加载助手列表。若 Hub 和 Runtime 均允许，选定助手后会尝试建立加密的 WebRTC 数据通道，失败时回退到中继，沿用同一份设备授权。协商时双方可以获知对方的网络地址。应用仅在 Runtime 配置了 STUN 服务时向该服务发送探测请求。在 Runtime 上把 `gateway.hubAccess.forceRelay` 设为 `true` 可跳过探测。需重新构建 iOS 和 Android 应用以包含 `react-native-webrtc`。
+
+配对前可在登录首页打开「强制使用中继」，登录后也可在「设置 → 通用」中调整。开启后，本机所有 Hub 登录都会跳过点对点探测。切换开关时，当前 Hub 连接会立即使用原授权和助手重新连接，独立的直连登录不受影响。开关默认关闭。关闭时，只有 Hub 和 Runtime 均允许才会自动尝试点对点直连。
 
 ### Sign-in and saved connections / 登录与已保存的连接
 

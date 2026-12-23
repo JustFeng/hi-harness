@@ -36,7 +36,14 @@ If your home computer only has a local address, the Hub can forward encrypted me
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
 
-After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths. Administrators can [require Hub relay and skip the check](../developers/source-dev.md#configure-hub-peer-connections).
+After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths.
+
+Turn on **Force relay** on either device to skip the peer-to-peer check.
+
+- **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
+- **Phone** — Use the switch on the sign-in screen or in **Settings → General**. This applies to all Hub sign-ins on this phone. Changing the switch reconnects the active Hub session without requiring you to pair again.
+
+If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.
 
 ## Web
 

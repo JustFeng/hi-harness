@@ -136,6 +136,8 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   const render = () =>
     act(async () => root.render(createElement(ConnectionProvider, null, createElement(Probe))));
   const back = () => act(async () => state.cancelConnecting());
+  const setForceRelay = (enabled) =>
+    act(async () => assert.equal(await state.setForceHubRelay(enabled), true));
   const reconnect = () =>
     act(async () => {
       network({ isConnected: false });
@@ -166,9 +168,16 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   }
   await back();
   await staysOnLogin();
+  assert.equal(state.forceHubRelay, false);
+  db.exec('PRAGMA query_only = ON');
+  await act(async () => assert.equal(await state.setForceHubRelay(true), false));
+  db.exec('PRAGMA query_only = OFF');
+  assert.equal(state.forceHubRelay, false);
+  await setForceRelay(true);
   await act(async () => root.render(null));
   await render();
   await staysOnLogin();
+  assert.equal(state.forceHubRelay, true);
 
   const manual = { baseUrl: saved.endpoint, username: saved.accountEmail, password: 'test-only' };
   await act(async () => state.loginManually(manual));
@@ -305,6 +314,9 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   assert.equal(state.phase, 'connected');
   // A standalone TLS login has no verified host signing key.
   assert.equal(state.iosPush, null);
+  const direct = state.session;
+  await setForceRelay(false);
+  assert.equal(state.session.transport, direct.transport);
   const connected = respond;
   assert.equal(await loadDeviceToken(saved.profileId), 'fixture');
   const count = calls.length;
@@ -448,8 +460,18 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       });
       await ready.promise;
       const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: relay.url }));
+      await setForceRelay(true);
       await act(async () => state.pairWithUri(uri));
       assert.equal(state.phase, 'connected');
+      assert.equal(attempts.length, 0);
+      const forced = state.session;
+      state.appState.setDraft('main', 'unsent');
+      await setForceRelay(false);
+      assert.equal(state.session.epoch, forced.epoch);
+      assert.equal(state.session.profile.deviceId, forced.profile.deviceId);
+      assert.equal(state.session.agentId, forced.agentId);
+      assert.equal(state.appState.getDraft('main'), 'unsent');
+      await assert.rejects(forced.transport.request('/v1/me'), /transport_closed/);
       assert.deepEqual(attempts, [{ iceServers: [{ urls: stunUrl }] }]);
       const profile = getActiveSavedProfile();
       assert.equal(profile.transportKind, 'hub');
@@ -460,6 +482,14 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       const restore = () => act(async () => state.switchProfile(loginId(profile)));
       await restore();
       await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
+      await restore();
+      assert.equal(state.phase, 'connected');
+      assert.equal(attempts.length, 3);
+      const automatic = state.session;
+      await setForceRelay(true);
+      await assert.rejects(automatic.transport.request('/v1/me'), /transport_closed/);
+      assert.equal(state.session.epoch, automatic.epoch);
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
       await restore();
       assert.equal(state.phase, 'connected');
       assert.equal(attempts.length, 3);
