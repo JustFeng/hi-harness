@@ -17,9 +17,13 @@ export const zhCN = {
   'desktop.speech.send': '完成转写并发送',
   'desktop.speech.deviceUnsupported': '此平台尚不支持离线语音，请使用 Mac 桌面应用。',
   'desktop.speech.macVersion': '系统离线听写需要 macOS 26 或更高版本。',
+  'desktop.speech.macLanguageUnavailable':
+    '{model} 无法使用 {language}。请检查 Mac 上的语音资源，或切换语言或模型。未切换到在线服务。',
   'desktop.speech.translationMissing': '中英离线翻译不可用。请检查系统语言包，或关闭翻译后重试。',
   'desktop.speech.engineMissing': '未找到所需的 sherpa-onnx 引擎，请检查模型设置中的安装路径。',
   'desktop.speech.modelInvalid': '本地模型文件缺失或不匹配，请按设置中的说明检查目录和文件名。',
+  'desktop.speech.vitsLexicon':
+    '当前引擎无法确认支持 eSpeak。请为 VITS 模型提供匹配的 lexicon.txt，或使用支持 eSpeak 的 sherpa-onnx 1.x。',
   'desktop.speech.deviceFailed':
     '离线语音不可用，请检查所选模型、本地文件、系统语言资源或音色。未切换到在线服务。',
   'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
@@ -4073,12 +4077,16 @@ export const en = {
   'desktop.speech.deviceUnsupported':
     'Offline speech is not yet available on this platform. Use the Mac desktop app.',
   'desktop.speech.macVersion': 'System offline dictation requires macOS 26 or later.',
+  'desktop.speech.macLanguageUnavailable':
+    '{model} could not start for {language}. Check speech resources on this Mac or choose another language or model. No online fallback was used.',
   'desktop.speech.translationMissing':
     'Offline Chinese–English translation is unavailable. Check installed language packs or turn translation off.',
   'desktop.speech.engineMissing':
     'The required sherpa-onnx engine was not found. Check its location in model settings.',
   'desktop.speech.modelInvalid':
     'Local model files are missing or incompatible. Check the directory and file names in settings.',
+  'desktop.speech.vitsLexicon':
+    'Could not verify eSpeak support. Provide a matching lexicon.txt for this VITS model or use a sherpa-onnx 1.x CLI with eSpeak support.',
   'desktop.speech.deviceFailed':
     'Offline speech failed. Check the local model files, installed language or voice. No online fallback was used.',
   'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',

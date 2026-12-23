@@ -66,6 +66,61 @@ test(
     });
     assert.match(checks.stdout, /offline synthesis and missing resources passed/);
     assert.match(checks.stdout, /streaming transport fixture passed/);
+    const sandbox = ['-p', '(version 1)(allow default)(deny network*)'];
+    const vits = process.env.HH_TEST_VITS_MODEL;
+    const senseVoice = process.env.HH_TEST_SENSEVOICE_MODEL;
+    if (vits || senseVoice) {
+      assert.ok(vits && senseVoice, 'Set both local model paths for the offline round trip');
+      const output = join(dir, 'vits.wav');
+      const input = join(dir, 'sense-voice.wav');
+      // Both commands are run in the network-denied sandbox by DeviceSpeech.
+      const synthesis = await exec(binary, ['--synthesize', vits, output], options);
+      assert.match(synthesis.stdout, /VITS returned non-silent audio/);
+      await exec(
+        '/usr/bin/afconvert',
+        ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', output, input],
+        options,
+      );
+      const recognition = await exec(binary, [input, 'zh-CN', 'sense-voice', senseVoice], options);
+      assert.match(recognition.stdout, /SenseVoice recognized the expected words/);
+      t.diagnostic('VITS to SenseVoice offline round trip passed');
+    } else {
+      t.diagnostic('VITS and SenseVoice model inference not run. No local model paths supplied.');
+    }
+    if (process.env.HH_TEST_DEVICE_TRANSLATION === '1') {
+      for (const [locale, voice, phrase] of [
+        ['zh-CN', 'Tingting', '我今天在商店买了五个苹果。'],
+        ['en-US', 'Samantha', 'I bought five apples at the store today.'],
+      ]) {
+        const input = join(dir, locale + '-translation.wav');
+        await exec(
+          '/usr/bin/sandbox-exec',
+          [
+            ...sandbox,
+            '/usr/bin/say',
+            '-v',
+            voice,
+            '--file-format=WAVE',
+            '--data-format=LEI16@16000',
+            '-o',
+            input,
+            phrase,
+          ],
+          options,
+        );
+        const result = await exec(
+          '/usr/bin/sandbox-exec',
+          [...sandbox, binary, input, locale, 'dictation', '--translate'],
+          options,
+        );
+        assert.match(result.stdout, /offline translation returned the expected target language/);
+        t.diagnostic(locale + ' audio translated on stop with process networking denied');
+      }
+    } else if (checks.stdout.includes('missing translation assets prevented capture')) {
+      t.diagnostic(
+        'Missing offline translation assets prevented capture. Translation success unverified.',
+      );
+    }
     if (process.env.HH_TEST_DEVICE_ASR === '1') {
       for (const [locale, voice, model, text] of [
         ['zh-CN', 'Tingting', 'dictation', '你好，今天天气很好。我们现在做一次离线语音识别测试。'],
@@ -83,7 +138,6 @@ test(
         ],
       ]) {
         const wav = join(dir, locale + '-' + model + '.wav');
-        const sandbox = ['-p', '(version 1)(allow default)(deny network*)'];
         await exec(
           '/usr/bin/sandbox-exec',
           [

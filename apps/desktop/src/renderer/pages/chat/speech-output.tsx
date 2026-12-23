@@ -53,18 +53,23 @@ export function SpeechOutput({ text, getText }: { text: string; getText?: () => 
       if ((event as CustomEvent).detail !== operation.current) stop();
     };
     const close = () => stop();
+    const settingsChanged = (event: Event) => {
+      if ((event as CustomEvent).detail === 'asr') return;
+      stop();
+      setError('');
+    };
     const hidden = () => {
       if (document.hidden) stop();
     };
     window.addEventListener('hh-speech-output-start', other);
-    window.addEventListener('hh-speech-settings-changed', close);
+    window.addEventListener('hh-speech-settings-changed', settingsChanged);
     window.addEventListener('hh-identity-changed', close);
     window.addEventListener('pagehide', close);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       stop();
       window.removeEventListener('hh-speech-output-start', other);
-      window.removeEventListener('hh-speech-settings-changed', close);
+      window.removeEventListener('hh-speech-settings-changed', settingsChanged);
       window.removeEventListener('hh-identity-changed', close);
       window.removeEventListener('pagehide', close);
       document.removeEventListener('visibilitychange', hidden);

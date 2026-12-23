@@ -24,7 +24,7 @@ export async function requestDeviceSpeech(
   return reply as JsonValue;
 }
 
-export function deviceSpeechError(error: unknown) {
+export function deviceSpeechError(error: unknown, device?: DeviceSpeech) {
   const code = error instanceof Error ? error.message : error;
   switch (code) {
     case 'speech_device_unsupported':
@@ -33,10 +33,19 @@ export function deviceSpeechError(error: unknown) {
       return t('desktop.speech.macVersion');
     case 'speech_translation_missing':
       return t('desktop.speech.translationMissing');
+    case 'speech_resources_missing':
+      if (device?.provider === 'macos' && 'language' in device)
+        return t('desktop.speech.macLanguageUnavailable', {
+          model: device.model === 'dictation' ? 'DictationTranscriber' : 'SpeechTranscriber',
+          language: device.language,
+        });
+      return t('desktop.speech.deviceFailed');
     case 'speech_engine_missing':
       return t('desktop.speech.engineMissing');
     case 'speech_model_invalid':
       return t('desktop.speech.modelInvalid');
+    case 'speech_vits_lexicon_required':
+      return t('desktop.speech.vitsLexicon');
     case 'microphone_permission_denied':
     case 'microphone_unavailable':
       return t('desktop.speech.permissionFailed');

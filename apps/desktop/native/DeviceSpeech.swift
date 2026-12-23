@@ -121,7 +121,7 @@ private func runSpeech(_ executable: String, _ arguments: [String], stdin: Data?
     let result = try await DesktopCommand.command("/usr/bin/sandbox-exec",
         ["-p", "(version 1)(allow default)(deny network*)", executable] + arguments,
         env: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": try DesktopTemporaryDirectory.resolve().path],
-        input: stdin, mergeError: false, cancellable: true, timeoutSeconds: 150)
+        input: stdin, mergeError: arguments == ["--help"], cancellable: true, timeoutSeconds: 150)
     guard result.code == 0, !result.timedOut else { throw missing }
     return result.output
 }
@@ -187,7 +187,11 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
                 "--data-format=LEI16@22050", "-f", "-"], stdin: Data(text.utf8))
         case "sherpa":
             let engine = try SherpaModel(device, tts: true)
-            _ = try await runSpeech(engine.executable(), engine.arguments + ["--output-filename=" + url.path, " " + text])
+            let executable = try engine.executable()
+            if engine.arguments.contains(where: { $0.hasPrefix("--vits-data-dir=") }) {
+                try engine.validateVitsFrontend(help: await runSpeech(executable, ["--help"]))
+            }
+            _ = try await runSpeech(executable, engine.arguments + ["--output-filename=" + url.path, "--", text])
         default: throw invalid
         }
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 44, size <= 24 * 1024 * 1024 else { throw missing }

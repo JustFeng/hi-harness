@@ -48,9 +48,11 @@ function requirements(model: LocalModel, en: boolean) {
       ? 'Requires tokens.txt beside the model. Select a file if several ONNX files exist. ' +
         (model === 'sense-voice'
           ? 'Transcribes on stop.'
-          : 'Also requires lexicon.txt or espeak-ng-data.')
+          : 'Include lexicon.txt. Only sherpa-onnx 1.x with eSpeak support can use espeak-ng-data instead.')
       : '需同目录的 tokens.txt。多个 ONNX 文件时请指定文件。' +
-        (model === 'sense-voice' ? '停止后转写。' : '还需 lexicon.txt 或 espeak-ng-data。'))
+        (model === 'sense-voice'
+          ? '停止后转写。'
+          : '还需 lexicon.txt。仅支持 eSpeak 的 sherpa-onnx 1.x 可改用 espeak-ng-data。'))
   );
 }
 

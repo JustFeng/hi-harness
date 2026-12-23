@@ -221,6 +221,21 @@ export function PluginSurface({
   }>();
   const feedbackSequence = useRef(0);
   const plugin = item.plugin!;
+  const speechPlugin = ['openai-asr', 'openai-tts'].includes(plugin.pluginId);
+  useEffect(() => {
+    const dialog = feedback?.host;
+    if (!speechPlugin || !(dialog instanceof HTMLDialogElement)) return;
+    // A validation error belongs to the submitted speech configuration.
+    const clear = () => setFeedback(undefined);
+    dialog.addEventListener('input', clear);
+    dialog.addEventListener('change', clear);
+    dialog.addEventListener('close', clear);
+    return () => {
+      dialog.removeEventListener('input', clear);
+      dialog.removeEventListener('change', clear);
+      dialog.removeEventListener('close', clear);
+    };
+  }, [speechPlugin, feedback?.host]);
   const openGoal = useRef(onOpenGoal);
   openGoal.current = onOpenGoal;
   const mountChange = useRef(onMountChange);
@@ -270,7 +285,7 @@ export function PluginSurface({
           mountSelect: mountPluginSelect,
           mountSwitch: mountPluginSwitch,
           ...(desktopBridge() &&
-            ['openai-asr', 'openai-tts'].includes(plugin.pluginId) && {
+            speechPlugin && {
               deviceSpeech: async (path, body) => {
                 assertActive();
                 if (!['/voices', '/speech/start', '/speech/cancel'].includes(path))
