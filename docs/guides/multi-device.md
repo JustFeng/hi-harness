@@ -36,6 +36,8 @@ If your home computer only has a local address, the Hub can forward encrypted me
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
 
+After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths. Administrators can [require Hub relay and skip the check](../developers/source-dev.md#configure-hub-peer-connections).
+
 ## Web
 
 Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `https://web.hi-harness.com/` before pairing.
