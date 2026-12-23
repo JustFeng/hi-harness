@@ -4,11 +4,13 @@ import { desktopLanguage, t } from '../../i18n/locale.js';
 import { Icon } from '../../ui/components.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { speechRequest, useSpeechCapabilities } from './speech-client.js';
+import { deviceSpeechError } from '../../host/device-speech.js';
+import { speechSession, useSpeechCapabilities } from './speech-client.js';
 import { audioBase64, startSpeechCapture, type SpeechCapture } from './speech-capture.js';
 import './speech.css';
 type CaptureOperation = {
   abort: AbortController;
+  request: ReturnType<typeof speechSession>;
   cancelled: boolean;
   finishing: boolean;
   id?: string;
@@ -62,7 +64,7 @@ export function SpeechInput({
     operation.current = undefined;
     clearTimeout(op.timer);
     op.capture?.close();
-    if (op.id) void speechRequest('openai-asr', '/capture/cancel', { id: op.id }).catch(() => {});
+    if (op.id) void op.request('/capture/cancel', { id: op.id }).catch(() => {});
     if (restore) callbacks.current.onText(op.original);
     callbacks.current.onActive(false);
     if (mounted.current) setState('idle');
@@ -102,6 +104,7 @@ export function SpeechInput({
     callbacks.current.onActive(true);
     const op: CaptureOperation = {
       abort: new AbortController(),
+      request: speechSession('openai-asr', capabilities.inputDevice),
       cancelled: false,
       finishing: false,
       original: callbacks.current.getDraft(),
@@ -111,14 +114,13 @@ export function SpeechInput({
     };
     operation.current = op;
     try {
-      const result = await speechRequest<{ id: string; sampleRate: number }>(
-        'openai-asr',
-        '/capture/start',
-        { mode: op.mode, locale: desktopLanguage() },
-      );
+      const result = await op.request<{ id: string; sampleRate: number }>('/capture/start', {
+        mode: op.mode,
+        locale: desktopLanguage(),
+      });
       op.id = result.id;
       if (op.cancelled) {
-        await speechRequest('openai-asr', '/capture/cancel', { id: result.id });
+        await op.request('/capture/cancel', { id: result.id });
         return;
       }
       op.capture = await startSpeechCapture(result.sampleRate, op.abort.signal);
@@ -144,17 +146,19 @@ export function SpeechInput({
           await op.chain;
           if (!op.cancelled && !op.finishing && operation.current === op)
             op.timer = setTimeout(pump, 80);
-        } catch {
+        } catch (error) {
           if (!op.cancelled) {
             release(false);
-            setError(t('desktop.speech.failed'));
+            setError(
+              capabilities.inputDevice ? deviceSpeechError(error) : t('desktop.speech.failed'),
+            );
           }
         }
       };
       async function push(bytes: Uint8Array) {
         for (let offset = 0; offset < bytes.length; offset += 48000) {
           if (op.cancelled) return;
-          const reply = await speechRequest<{ text: string }>('openai-asr', '/capture/push', {
+          const reply = await op.request<{ text: string }>('/capture/push', {
             id: op.id!,
             sequence: op.sequence++,
             audio: audioBase64(bytes.subarray(offset, offset + 48000)),
@@ -163,10 +167,14 @@ export function SpeechInput({
         }
       }
       op.timer = setTimeout(pump, 0);
-    } catch {
+    } catch (error) {
       if (!op.cancelled) {
         release(false);
-        setError(t('desktop.speech.permissionFailed'));
+        setError(
+          capabilities.inputDevice
+            ? deviceSpeechError(error)
+            : t('desktop.speech.permissionFailed'),
+        );
       }
     }
   }
@@ -184,13 +192,13 @@ export function SpeechInput({
       if (op.cancelled) return;
       for (let offset = 0; offset < bytes.length; offset += 48000) {
         if (op.cancelled) return;
-        await speechRequest('openai-asr', '/capture/push', {
+        await op.request('/capture/push', {
           id: op.id,
           sequence: op.sequence++,
           audio: audioBase64(bytes.subarray(offset, offset + 48000)),
         });
       }
-      const result = await speechRequest<{ text: string }>('openai-asr', '/capture/finish', {
+      const result = await op.request<{ text: string }>('/capture/finish', {
         id: op.id,
       });
       if (op.cancelled) return;
@@ -205,10 +213,10 @@ export function SpeechInput({
       });
       if (!result.text.trim()) setError(t('desktop.speech.noSpeech'));
       else if (send) callbacks.current.onSend(text);
-    } catch {
+    } catch (error) {
       if (!op.cancelled) {
         release(false);
-        setError(t('desktop.speech.failed'));
+        setError(capabilities.inputDevice ? deviceSpeechError(error) : t('desktop.speech.failed'));
       }
     }
   }

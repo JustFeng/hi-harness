@@ -54,6 +54,7 @@ export const audioPlugin: PluginDefinition = {
       api,
       /(?:^tts(?:-|$)|^gpt-.*-tts(?:-|$)|^gpt-realtime-2\.1-mini$|CosyVoice2)/i,
       'tts',
+      { deviceSpeech: true },
     );
     registerSpeechOutput(api, settings);
     api.tools.register(

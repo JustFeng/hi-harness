@@ -2,9 +2,24 @@ import { useSyncExternalStore } from 'react';
 import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import type { JsonValue } from '@hi-harness/contracts';
-export const speechRequest = <T>(id: 'openai-asr' | 'openai-tts', path: string, body?: JsonValue) =>
+import { requestDeviceSpeech } from '../../host/device-speech.js';
+import type { DeviceSpeech } from '@hi-harness/plugin-sdk/browser';
+const speechRequest = <T>(id: 'openai-asr' | 'openai-tts', path: string, body?: JsonValue) =>
   client.pluginRequest(id, body === undefined ? 'GET' : 'POST', path, body) as Promise<T>;
-type Capabilities = { dictation: boolean; realtime: boolean; tts: boolean };
+// Pin the transport for the entire operation, including cancellation and delayed chunks.
+export function speechSession(id: 'openai-asr' | 'openai-tts', device?: DeviceSpeech) {
+  return <T>(path: string, body: JsonValue): Promise<T> =>
+    device
+      ? (requestDeviceSpeech(path, body, device) as Promise<T>)
+      : speechRequest<T>(id, path, body);
+}
+type Capabilities = {
+  dictation: boolean;
+  realtime: boolean;
+  tts: boolean;
+  inputDevice?: DeviceSpeech;
+  outputDevice?: DeviceSpeech;
+};
 const empty: Capabilities = { dictation: false, realtime: false, tts: false };
 let current = empty,
   owner: string | null = null,
@@ -28,19 +43,28 @@ async function refresh() {
       items.some((item) => item.manifest.id === id && item.state === 'enabled');
     const [asr, tts] = await Promise.all([
       enabled('openai-asr')
-        ? speechRequest<{ dictation: boolean; realtime: boolean }>(
+        ? speechRequest<{ dictation: boolean; realtime: boolean; device?: DeviceSpeech }>(
             'openai-asr',
             '/capabilities',
           ).catch(() => empty)
         : empty,
       enabled('openai-tts')
-        ? speechRequest<{ available: boolean }>('openai-tts', '/capabilities').catch(() => ({
+        ? speechRequest<{ available: boolean; device?: DeviceSpeech }>(
+            'openai-tts',
+            '/capabilities',
+          ).catch(() => ({
             available: false,
           }))
         : { available: false },
     ]);
     if (revision === generation && identity === desktopIdentity())
-      publish({ dictation: asr.dictation, realtime: asr.realtime, tts: tts.available });
+      publish({
+        dictation: asr.dictation,
+        realtime: asr.realtime,
+        tts: tts.available,
+        ...('device' in asr && asr.device && { inputDevice: asr.device }),
+        ...('device' in tts && tts.device && { outputDevice: tts.device }),
+      });
   } catch {
     if (revision === generation) publish(empty);
   }
