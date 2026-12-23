@@ -1,3 +1,5 @@
+import { createPeerSession, type PeerSession } from './peer-session.js';
+import type { HubPeerOptions } from './hub-peer.js';
 import {
   computeIdentityId,
   createClientHello,
@@ -105,11 +107,19 @@ export async function createSecureTransport({
   rekeyEvery = 10000,
   agentId,
   syncMode,
-}: ClientOptions & { rekeyEvery?: number; agentId?: string; syncMode?: 'invalidate' }) {
+  hubPeer,
+}: ClientOptions & {
+  hubPeer?: HubPeerOptions;
+  rekeyEvery?: number;
+  agentId?: string;
+  syncMode?: 'invalidate';
+}) {
   type RpcSession = Session & { seq: number; replay: ReplayWindow };
   let session: RpcSession | undefined;
   let handshaking: Promise<RpcSession> | undefined;
   let closed = false;
+  let path: PeerSession | undefined;
+  let supportsPath = false;
   const activeStreams = new Set<SyncSocket>();
   const controller = new AbortController();
   async function handshake() {
@@ -126,6 +136,7 @@ export async function createSecureTransport({
         serverHello,
       });
       if (closed) throw new Error('transport_closed');
+      supportsPath = channel.kind === 'hub_relay' && serverHello.pathVersion === 1;
       return (session = { ...established, seq: 0, replay: new ReplayWindow() });
     })().finally(() => {
       handshaking = undefined;
@@ -152,12 +163,14 @@ export async function createSecureTransport({
       payload: input,
     });
     let response: Frame;
+    const peer = path?.channel;
     try {
-      response = await channel.exchange(envelope, signal);
+      response = await (peer ?? channel).exchange(envelope, signal);
     } catch (error) {
       const { status, code } = (error ?? {}) as { status?: number; code?: string };
       const expired = status === 401 && code === 'session_unknown';
-      const unavailable = channel.multiple && (!status || status === 408 || status >= 500);
+      const unavailable =
+        (peer || channel.multiple) && (!status || status === 408 || status >= 500);
       if (retry && !signal.aborted && input.method === 'GET' && (expired || unavailable)) {
         if (session === current) await handshake();
         return rpc(input, signal, false);
@@ -185,7 +198,7 @@ export async function createSecureTransport({
   }
   /** @hi-harness/client-sdk SyncTransport implementation over E2EE stream frames. */
   const connections = new Set<ReturnType<typeof createSyncConnection>>();
-  function forAgent(agentId?: string) {
+  function forAgent(agentId?: string, control?: PeerSession) {
     const sync: SyncTransport = (cursor, receiver) => {
       if (closed) throw new Error('transport_closed');
       let streamClosed = false;
@@ -240,6 +253,10 @@ export async function createSecureTransport({
             clientState = undefined;
             streamSessionId = established.sessionId;
             streamKeys = established.keys;
+            if (control) {
+              control.start(sendEncrypted);
+              return;
+            }
             await sendEncrypted({
               type: 'auth',
               ...(agentId ? { agentId } : {}),
@@ -273,13 +290,17 @@ export async function createSecureTransport({
           if (streamClosed) return;
           const message = event as SyncServerMessage;
           if (message.type === 'pong') waitingForPong = false;
-          receiver.message(message);
+          if (control) {
+            if (message.type !== 'pong')
+              control.receive(event as Parameters<PeerSession['receive']>[0]);
+          } else receiver.message(message);
         } catch (err) {
           fail(err);
         }
       };
 
-      const rawStream = channel.openStream({
+      const peer = control ? undefined : path?.channel;
+      const rawStream = (peer ?? channel).openStream({
         async onOpen() {
           try {
             const hello = await createClientHello({ deviceIdentity, hostId });
@@ -320,7 +341,10 @@ export async function createSecureTransport({
         },
       };
       heartbeat = setInterval(() => {
-        if (!streamKeys || waitingForPong) return fail(new Error('sync_timeout'));
+        if (!streamKeys || waitingForPong) {
+          if (peer && peer === path?.channel) path.fallback();
+          return fail(new Error('sync_timeout'));
+        }
         waitingForPong = true;
         handle.ping();
       }, 15000);
@@ -346,11 +370,26 @@ export async function createSecureTransport({
     };
     return { chat, sync };
   }
+  if (supportsPath && hubPeer && (hubPeer.createHubPeer || hubPeer.forceHubRelay)) {
+    const control = createPeerSession(hubPeer);
+    path = control;
+    try {
+      forAgent(undefined, control).sync(undefined, {
+        message() {},
+        close: control.close,
+        error: control.close,
+      });
+      await control.ready;
+    } catch {
+      // Optional Hub control stream could not open. The relay RPC session remains usable.
+      control.close();
+    }
+  }
   const { chat, sync } = forAgent(agentId);
   return {
     hostId,
     deviceId: deviceIdentity.id,
-    forAgent,
+    forAgent: (id?: string) => forAgent(id),
     async requestRaw(input: RawRequest, signal?: AbortSignal): Promise<RawResponse> {
       if (!signal) return rpc({ ...input, raw: true }) as Promise<RawResponse>;
       const request = new AbortController();
@@ -369,7 +408,7 @@ export async function createSecureTransport({
       return session?.sessionId ?? null;
     },
     get channelKind() {
-      return channel.kind;
+      return path?.channel?.kind ?? channel.kind;
     },
     chat,
     sync,
@@ -379,6 +418,7 @@ export async function createSecureTransport({
     close() {
       closed = true;
       session = undefined;
+      path?.close();
       controller.abort();
       for (const connection of connections) connection.close();
       connections.clear();
