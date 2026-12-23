@@ -256,9 +256,12 @@ export function registerMediaModelSettings(
         const row = await read();
         if ((row?.revision ?? null) !== expectedRevision)
           throw new ApplicationError('conflict', 'Model settings changed');
+        // The first device for each provider is its last selection, including legacy records.
         const devices = [
           device,
-          ...(row?.devices ?? []).filter((item) => item.provider !== device.provider),
+          ...(row?.devices ?? []).filter(
+            (item) => item.provider !== device.provider || item.model !== device.model,
+          ),
         ];
         const saved = await put(
           { active: device.provider, enabled, devices, online: row?.online ?? [] },

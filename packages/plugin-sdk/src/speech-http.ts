@@ -113,7 +113,7 @@ export function registerSpeechInput(
         return {
           body: {
             dictation: true,
-            realtime: device.provider === 'macos',
+            realtime: device.provider === 'macos' || device.model === 'zipformer',
             sampleRate: 16000,
             device,
           },

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const sherpa = z.strictObject({
   provider: z.literal('sherpa'),
-  model: z.enum(['sense-voice', 'vits']),
+  model: z.enum(['sense-voice', 'zipformer', 'whisper-base', 'whisper-small', 'vits', 'kokoro']),
   path: z
     .string()
     .trim()
@@ -25,5 +25,7 @@ export const deviceSpeech = z.union([sherpa, system, voice]);
 export type DeviceSpeech = z.infer<typeof deviceSpeech>;
 export type DeviceProvider = DeviceSpeech['provider'];
 export function deviceModelKind(config: DeviceSpeech) {
-  return config.model === 'say' || config.model === 'vits' ? 'tts' : 'asr';
+  return config.model === 'say' || config.model === 'vits' || config.model === 'kokoro'
+    ? 'tts'
+    : 'asr';
 }

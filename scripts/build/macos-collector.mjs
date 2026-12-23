@@ -36,6 +36,10 @@ if (!app.endsWith('.app')) throw new Error('Destination must be an application b
 const contents = join(app, 'Contents');
 if (!devServer) await access(join(web, 'index.html'));
 await mkdir(join(contents, 'Resources/companion'), { recursive: true });
+await cp(
+  join(root, 'apps/desktop/native/zipformer.cjs'),
+  join(contents, 'Resources/zipformer.cjs'),
+);
 const run = (command, args) => {
   const result = spawnSync(command, args, { stdio: 'pipe' });
   if (result.error) throw result.error;
@@ -104,6 +108,7 @@ const sources = [
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/DesktopWindow.swift',
   'apps/desktop/native/DeviceSpeech.swift',
+  'apps/desktop/native/SherpaSpeech.swift',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',

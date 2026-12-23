@@ -35,6 +35,8 @@ export function deviceSpeechError(error: unknown) {
       return t('desktop.speech.translationMissing');
     case 'speech_engine_missing':
       return t('desktop.speech.engineMissing');
+    case 'speech_model_invalid':
+      return t('desktop.speech.modelInvalid');
     case 'microphone_permission_denied':
     case 'microphone_unavailable':
       return t('desktop.speech.permissionFailed');

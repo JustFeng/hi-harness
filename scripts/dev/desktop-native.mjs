@@ -37,6 +37,8 @@ const nativeSources = [
   'apps/desktop/native/CollectorQueue.swift',
   'apps/desktop/native/DesktopWindow.swift',
   'apps/desktop/native/DeviceSpeech.swift',
+  'apps/desktop/native/SherpaSpeech.swift',
+  'apps/desktop/native/zipformer.cjs',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',
@@ -320,7 +322,7 @@ try {
     closeSourceWatch = watchSources(
       nativeDirectories,
       () => loop.request(),
-      (file) => file.endsWith('.swift'),
+      (file) => file.endsWith('.swift') || file.endsWith('/zipformer.cjs'),
     );
     const settings = await devSettings();
     closeConfigWatch = watchFiles(
