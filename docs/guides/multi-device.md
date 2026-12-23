@@ -36,6 +36,8 @@ If your home computer only has a local address, the Hub can forward encrypted me
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
 
+After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths. Administrators can [require Hub relay and skip the check](../developers/source-dev.md#configure-hub-peer-connections).
+
 ## iPhone notifications
 
 After [installing the beta](install.md#ios), pair your iPhone over an encrypted Direct or Relay Hub connection. Allow notifications in iOS. On your iPhone, open **Settings → Notifications** to choose which alerts to receive. On a Mac, check **Settings → Multi-device → Mobile notifications** and the bell next to your iPhone.

@@ -76,6 +76,19 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
 3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
 
+### 配置 Hub 点对点连接
+
+配对和设备认证仍经过 Hub。当 Hub、Runtime 和客户端都支持点对点连接时，配对双方通过 Hub 交换加密的连接信息，尝试建立 WebRTC 数据通道，并保留 Hub 控制流。如果网络阻止连接或通道中断，后续请求会回退到 Hub 中继。使用旧版本时继续走中继。写入请求的响应丢失时，客户端不会自动重发该请求。
+
+默认没有配置公共 STUN 服务器。双方仍可尝试彼此可达的地址。跨网络探测时，在 Runtime 设置 `HH_HUB_STUN_URL=stun:stun.example.com:3478`，或在 `hh.json` 中设置 `gateway.hubAccess.stunUrl`。请把示例地址换成双方都能访问且值得信任的 STUN 服务器。协商时双方会交换网络地址，STUN 服务也能看到请求的来源地址。
+
+如需跳过探测，让 Hub 连接始终使用中继，请按作用范围选择以下设置，重启对应服务后让客户端重新连接。
+
+- **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`，或将 `gateway.hubAccess.forceRelay` 设为 `true`。Runtime 环境变量优先于对应的文件配置。
+- **自建 Hub 的所有连接** — 在 Hub 设置 `HUB_FORCE_RELAY=1`，或用 `pnpm hub:start --force-relay` 启动。Hub 和 Runtime 中任一方要求强制中继，连接就会使用中继。
+
+登录 Hub 的 `/admin/analysis`，按 Host ID 或设备 ID 筛选。「当前连接路径」逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分 P2P（已知时显示 UDP 或 TCP）、探测中、强制中继、回退中继和不支持 P2P 的客户端。未上报的路径未知。Hub 的流量统计包含控制流量，不包含两端直接传输的数据。
+
 ### 配置 iPhone 通知
 
 iPhone 只通过已配对的 Direct 或 Hub 加密连接向 Mac 上报。Mac 分发版通过 HTTPS 访问 `https://push.hi-harness.com`。部署方在 TLS 代理后运行独立的 `hi-harness-push-service`。GoRush 只在内网监听并保管 Apple 推送私钥。可选的只读管理页 `/admin` 单独登录。安装包不携带共享发送凭据。

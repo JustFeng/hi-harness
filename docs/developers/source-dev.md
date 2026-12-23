@@ -76,6 +76,19 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
+### Configure Hub peer connections
+
+Pairing and device authentication still go through Hub. When the Hub, Runtime and client all support peer connections, the paired endpoints exchange encrypted connection details through Hub and try a WebRTC data channel. The endpoints keep a Hub control stream open. If the network blocks the attempt or the channel drops, subsequent requests use the relay. Older versions continue to use the relay. A write whose response was lost is never automatically repeated.
+
+No public STUN server is configured by default. Peers can still try addresses they can reach directly. To discover addresses across different networks, set `HH_HUB_STUN_URL=stun:stun.example.com:3478` on the Runtime or set `gateway.hubAccess.stunUrl` in `hh.json`. Replace the example with a trusted STUN server reachable from both devices. During negotiation, the peers exchange network addresses and the STUN service can see the source addresses.
+
+To skip probing and keep Hub traffic on the relay, use either setting below. Restart the affected service and reconnect the client.
+
+- **One Runtime** — Set `HH_HUB_FORCE_RELAY=1` or `gateway.hubAccess.forceRelay` to `true`. The Runtime environment variables override the matching file settings.
+- **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` on the Hub or start it with `pnpm hub:start --force-relay`. A relay requirement on either service takes precedence.
+
+Sign in to the Hub at `/admin/analysis` and filter by Host ID or device ID. **当前连接路径** lists each reported connection, including separate browser tabs. It distinguishes P2P (UDP or TCP when known), probing, forced relay, fallback and unsupported clients. An unreported path is unknown. Hub byte counts include control traffic and exclude data sent between peers.
+
 ### Set up iPhone notifications
 
 The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.

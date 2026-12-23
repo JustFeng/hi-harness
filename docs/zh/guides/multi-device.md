@@ -36,6 +36,8 @@ _Android 通常只需扫配对码。直连配置中「安装自签根证书」�
 
 _Host Token 只填在电脑上。请勿分享令牌、配对码或配对链接。_
 
+配对后，支持点对点连接（P2P）的设备可以自动尝试直连，探测时双方会交换网络地址。如果连接失败或中断，后续数据由 Hub 中继。两种路径下消息都保持端到端加密。管理员可以[强制使用 Hub 中继并跳过探测](../developers/source-dev.md#configure-hub-peer-connections)。
+
 ## iPhone 通知
 
 [安装测试版](install.md#ios)后，通过加密的 Direct 或 Relay Hub 连接配对 iPhone，并在 iOS 中允许通知。在手机上打开 **设置 → 通知管理**，选择要接收的提醒。如果用的是 Mac，还可以在 **设置 → 多端连接** 中查看 **移动端通知提醒** 总开关和这台 iPhone 旁的铃铛开关。
