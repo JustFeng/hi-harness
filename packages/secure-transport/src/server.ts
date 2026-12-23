@@ -1,3 +1,4 @@
+import type { PeerSession } from './peer-session.js';
 import {
   acceptClientHello,
   openEnvelope,
@@ -298,11 +299,14 @@ export async function createSecureHost({
     send,
     close,
     clientIp = '',
+    openPath,
   }: {
     send(frame: Frame): void;
     close(): void;
     clientIp?: string;
+    openPath?(deviceId: string): PeerSession | undefined;
   }) {
+    let path: PeerSession | undefined;
     let streamSession: HostSession | undefined;
     let upstream: { close(): void } | null = null;
     let closed = false;
@@ -311,6 +315,7 @@ export async function createSecureHost({
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      path?.close();
       try {
         upstream?.close();
       } catch {}
@@ -410,12 +415,21 @@ export async function createSecureHost({
           expectedDeviceId: streamSession.deviceId,
           expectedDirection: 'c2s',
           replayWindow: replay,
-        })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
+        })) as
+          | { type: 'auth' | 'ping'; cursor?: string; agentId?: string; mode?: 'invalidate' }
+          | Parameters<PeerSession['receive']>[0];
         const device = authority.getDevice(streamSession.deviceId);
         if (!device) return cleanup();
         await authority.authorize(device);
         if (closed) return;
-        if (msg.type === 'auth' && !upstream) {
+        if (msg.type === 'path' && openPath && !upstream) {
+          if (!path && msg.action === 'start') {
+            path = openPath(streamSession.deviceId);
+            path?.start(sendSealed);
+          }
+          if (!path) return cleanup();
+          path.receive(msg);
+        } else if (msg.type === 'auth' && !upstream && !path) {
           upstream = openUpstreamSync({
             ...(msg.cursor ? { cursor: msg.cursor } : {}),
             ...(typeof msg.agentId === 'string' ? { agentId: msg.agentId } : {}),
