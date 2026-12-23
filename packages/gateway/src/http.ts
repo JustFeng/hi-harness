@@ -1232,8 +1232,11 @@ function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
   if (
     !settingsObject(value) ||
     !Object.keys(value).length ||
-    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !['enabled', 'relayUrl', 'hostToken', 'forceRelay'].includes(key),
+    ) ||
     (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['forceRelay'] !== undefined && typeof value['forceRelay'] !== 'boolean') ||
     (value['relayUrl'] !== undefined &&
       (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
     (value['hostToken'] !== undefined &&

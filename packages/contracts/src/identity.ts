@@ -92,6 +92,10 @@ export interface HubAccessStatusView {
   enabled: boolean;
   relayUrl: string;
   tokenConfigured: boolean;
+  /** Older Runtimes omit this setting. The Hub may independently require relay. */
+  forceRelay?: boolean;
+  /** Runtime deployment policy requires relay regardless of the saved preference. */
+  forceRelayLocked?: boolean;
   state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   hostId?: string;
 }
@@ -99,6 +103,7 @@ export interface HubAccessStatusView {
 export interface HubAccessSettingsUpdate {
   enabled?: boolean;
   relayUrl?: string;
+  forceRelay?: boolean;
   /** Write-only. Omit to retain the token for the same origin. */
   hostToken?: string;
 }
