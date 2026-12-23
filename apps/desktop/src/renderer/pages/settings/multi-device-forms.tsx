@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@heroui/react/button';
 import type {
   DirectAccessSettingsUpdate,
@@ -8,6 +8,7 @@ import type {
 } from '@hi-harness/contracts';
 import { t, desktopLanguage } from '../../i18n/locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
+import { SettingsFormCopy } from './settings-form-row.js';
 import { SelfSignedRoot } from './self-signed-root.js';
 import { Icon } from '../../ui/components.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
@@ -93,6 +94,10 @@ export function HubSettingsForm({
   save: Save<HubAccessSettingsUpdate>;
 }) {
   const first = !hub.relayUrl;
+  const [relayDraft, setRelayDraft] = useState<boolean>();
+  const relayHintId = useId();
+  const locked = hub.forceRelayLocked === true;
+  const forceRelay = locked || (relayDraft ?? hub.forceRelay ?? false);
   async function submit(form: HTMLFormElement, enable: boolean) {
     const url = form.elements.namedItem('relayUrl') as HTMLInputElement;
     const token = form.elements.namedItem('hostToken') as HTMLInputElement;
@@ -108,6 +113,9 @@ export function HubSettingsForm({
       relayUrl,
       ...(hostToken ? { hostToken } : {}),
       ...(enable ? { enabled: true } : {}),
+      ...(typeof hub.forceRelay === 'boolean' && !locked && forceRelay !== hub.forceRelay
+        ? { forceRelay }
+        : {}),
     });
   }
   return (
@@ -166,6 +174,29 @@ export function HubSettingsForm({
         </label>
 
         <small>{t('settings.devices.tokenHint')}</small>
+        {typeof hub.forceRelay === 'boolean' && (
+          <div className="multi-device-inline">
+            <SettingsFormCopy
+              label={t('settings.devices.forceRelay')}
+              description={
+                <span id={relayHintId}>
+                  {t(
+                    locked
+                      ? 'settings.devices.forceRelayLocked'
+                      : 'settings.devices.forceRelayHint',
+                  )}
+                </span>
+              }
+            />
+            <UiSwitch
+              aria-label={t('settings.devices.forceRelay')}
+              aria-describedby={relayHintId}
+              checked={forceRelay}
+              disabled={busy || locked}
+              onClick={() => setRelayDraft(!forceRelay)}
+            />
+          </div>
+        )}
       </div>
       {feedback}
     </SettingsFormDialog>
