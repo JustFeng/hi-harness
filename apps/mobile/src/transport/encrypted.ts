@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import type { HubPeerFactory } from '@hi-harness/secure-transport/client';
 import {
   createMobileEncryptedTransport as createTransport,
   pairEncryptedMobileDevice as pair,
@@ -10,6 +11,12 @@ import { createDirectE2eeChannel } from './direct-tls-core';
 
 const directChannel: NonNullable<MobileEncryptedConnection['directChannel']> = (...args) =>
   createDirectE2eeChannel(getNativeDirectTlsModule(), ...args);
+
+const createHubPeer: HubPeerFactory = async (iceServers) => {
+  const { RTCPeerConnection } = await import('react-native-webrtc');
+  // The native adapter normalizes each server's URLs in place.
+  return new RTCPeerConnection({ iceServers: iceServers.map(({ urls }) => ({ urls })) });
+};
 
 export function pairEncryptedMobileDevice(uri: string, options?: Parameters<typeof pair>[1]) {
   ensureHubCryptoProvider();
@@ -24,6 +31,8 @@ export function createMobileEncryptedTransport(
   return createTransport(
     {
       ...config,
+      // The unscoped login transport closes as soon as the agent list arrives.
+      ...(config.relayUrl && config.agentId ? { createHubPeer } : {}),
       directChannel: (url, hostId, deviceId, pin) =>
         createDirectE2eeChannel(getNativeDirectTlsModule(), url, hostId, deviceId, pin, signal),
     },

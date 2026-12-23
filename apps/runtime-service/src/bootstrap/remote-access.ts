@@ -1,4 +1,5 @@
 import { isLocalRegularFile, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
   ApplicationError,
@@ -129,6 +130,14 @@ export async function createRemoteAccessManager(
       relayUrl,
       secureHost: remote.host,
       ...(token ? { relayAuthToken: token } : {}),
+      forceHubRelay: defaults.forceRelay === true,
+      ...(defaults.stunUrl ? { stunUrl: defaults.stunUrl } : {}),
+      async createHubPeer(iceServers) {
+        // Load native bindings only after both peers agree to try ICE. A rejected
+        // factory leaves the encrypted Hub session on its existing relay.
+        const { RTCPeerConnection } = createRequire(import.meta.url)('@roamhq/wrtc');
+        return new RTCPeerConnection({ iceServers });
+      },
       allowInsecureLoopbackHttp: defaults.allowInsecureLoopbackHttp === true,
       onState(value) {
         if (current === generation) state = value;

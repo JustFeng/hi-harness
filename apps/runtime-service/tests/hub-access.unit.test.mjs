@@ -33,6 +33,41 @@ test('Hub config requires a secure relay by default and honors explicit disable'
     false,
   );
 });
+test('Hub transport policy applies to saved settings without enabling or disabling access', () => {
+  const file = {
+    version: 1,
+    gateway: { hubAccess: { forceRelay: true, stunUrl: 'stun:stun.example.com:3478' } },
+  };
+  assert.deepEqual(readConfig({}, file).gateway.hubAccess, file.gateway.hubAccess);
+  assert.deepEqual(
+    readConfig({ HH_HUB_FORCE_RELAY: '0', HH_HUB_STUN_URL: 'stun:[::1]:3478' }, file).gateway
+      .hubAccess,
+    { forceRelay: false, stunUrl: 'stun:[::1]:3478' },
+  );
+  assert.deepEqual(readConfig({ HH_HUB_FORCE_RELAY: 'true' }).gateway.hubAccess, {
+    forceRelay: true,
+  });
+  assert.deepEqual(
+    readConfig({ HH_HUB_ACCESS_ENABLED: 'false', HH_HUB_STUN_URL: 'stun:192.0.2.1' }).gateway
+      .hubAccess,
+    { enabled: false, stunUrl: 'stun:192.0.2.1' },
+  );
+  assert.throws(() => readConfig({ HH_HUB_FORCE_RELAY: 'maybe' }), /HH_HUB_FORCE_RELAY/);
+  assert.throws(
+    () => readConfig({}, { version: 1, gateway: { hubAccess: { forceRelay: 'false' } } }),
+    /gateway\.hubAccess\.forceRelay/,
+  );
+  for (const stunUrl of ['turn:example.com', 'stun:example.com:65536', 'stun:secret@example.com']) {
+    assert.throws(
+      () => readConfig({ HH_HUB_STUN_URL: stunUrl }),
+      (error) => error.message.includes('HH_HUB_STUN_URL') && !error.message.includes(stunUrl),
+    );
+    assert.throws(
+      () => readConfig({}, { version: 1, gateway: { hubAccess: { stunUrl } } }),
+      /gateway\.hubAccess\.stunUrl/,
+    );
+  }
+});
 test(
   'Runtime restricted Gateway, device persistence, attachment bytes, sync and revocation',
   { timeout: 30000 },
