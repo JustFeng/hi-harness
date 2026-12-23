@@ -191,6 +191,32 @@ test(
     assert.equal(b.connection.transportKind, 'hub');
     assert.ok(a.host.encryptedRoutes.some((route) => route.transport === 'hub'));
     assert.ok(b.host.encryptedRoutes.some((route) => route.transport === 'direct-e2ee'));
+    await t.test(
+      'a Hub reconnect skips ICE in relay-only mode and falls back when the browser blocks it',
+      async (t) => {
+        const original = globalThis.RTCPeerConnection;
+        const attempts = [];
+        globalThis.RTCPeerConnection = class {
+          constructor(config) {
+            attempts.push(config);
+            throw new Error('WebRTC blocked by browser policy');
+          }
+        };
+        t.after(() => {
+          if (original === undefined) delete globalThis.RTCPeerConnection;
+          else globalThis.RTCPeerConnection = original;
+        });
+        for (const forceHubRelay of [true, false]) {
+          const { connection, host } = await openConnection(b.host, saved, undefined, {
+            forceHubRelay,
+          });
+          t.after(() => connection.close());
+          assert.equal(host.deviceId, b.host.deviceId);
+          assert.equal(connection.transportKind, 'hub');
+          assert.deepEqual(attempts, forceHubRelay ? [] : [{ iceServers: [] }]);
+        }
+      },
+    );
     const chat = runtime(a.connection, main.agentId);
     const { conversationId } = await api(first.token, 'chat/conversations/main', {
       profileId: 'claude-code',

@@ -1,5 +1,17 @@
 import { build } from 'esbuild';
-import { cp, lstat, readdir, realpath, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import {
+  cp,
+  lstat,
+  readdir,
+  realpath,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+  mkdir,
+} from 'node:fs/promises';
 import { dirname, join, basename, resolve, relative } from 'node:path';
 
 const requireBanner =
@@ -26,6 +38,34 @@ export async function compactPluginAssets(dist, plugin) {
     const target = resolve(dist, plugin.assets, file.path);
     await mkdir(dirname(target), { recursive: true });
     await cp(join(source, file.path), target);
+  }
+}
+
+// The Hub loads this optional native binding on demand. esbuild cannot inline
+// the architecture-specific require() calls in the WebRTC loader.
+export async function copyHubWebRTC(installed, dist) {
+  const source = join(installed, '@roamhq');
+  const target = join(dist, 'node_modules/@roamhq');
+  const universal = process.platform === 'darwin' && process.env.HH_MACOS_ARCH === 'universal';
+  const packages = (universal ? ['arm64', 'x64'] : [process.arch]).map(
+    (arch) => 'wrtc-' + process.platform + '-' + arch,
+  );
+  const binaries = packages.map((name) => join(source, name, 'wrtc.node'));
+  if (!existsSync(join(source, 'wrtc')) || !binaries.every((file) => existsSync(file))) {
+    console.warn('Optional WebRTC binding unavailable. Hub connections will use the relay.');
+    return;
+  }
+  for (const name of ['wrtc', packages[0]])
+    await cp(await realpath(join(source, name)), join(target, name), { recursive: true });
+  if (universal) {
+    // Ship one signed Mach-O file, resolvable under either platform package name.
+    execFileSync('/usr/bin/lipo', [
+      '-create',
+      ...binaries,
+      '-output',
+      join(target, packages[0], 'wrtc.node'),
+    ]);
+    await symlink(packages[0], join(target, packages[1]));
   }
 }
 
@@ -218,6 +258,7 @@ export async function compactRuntime(resources, stage) {
     ],
   });
   await cp(output, dist, { recursive: true });
+  await copyHubWebRTC(installed, dist);
   await writeFile(catalogPath, JSON.stringify(catalog));
   if (process.platform === 'win32')
     await writeDependencyNotices(modules, join(app, 'THIRD-PARTY-NOTICES.txt'));

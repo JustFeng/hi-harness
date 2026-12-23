@@ -6,7 +6,9 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatHubPairingUri } from '@hi-harness/secure-transport/client';
 import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
-import { installTestStorage } from './connection-fixtures.mjs';
+import { connectHostToHub } from '../../../packages/secure-transport/dist/index.js';
+import { startHubRelayServer } from '../../hub/dist/index.js';
+import { installTestStorage, localTls } from './connection-fixtures.mjs';
 import { cameraZoom, dragZoom, reticleSize } from '../dist/features/connection/scan-controls.js';
 
 test('Portrait framing uses available space and clamps camera zoom', () => {
@@ -394,8 +396,17 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM scoped_drafts').get().n, 0);
 
   await t.test(
-    'iOS reports its model at pairing and upgrades a generic saved login once',
+    'iOS keeps the Hub login and model after a native peer failure and upgrades generic names once',
     async (t) => {
+      const attempts = [];
+      globalThis.mobileTestNative.RTCPeerConnection = class {
+        constructor(config) {
+          attempts.push(config);
+          throw new Error('Native peer unavailable');
+        }
+      };
+      mocks['react-native-webrtc'] =
+        'export const RTCPeerConnection = globalThis.mobileTestNative.RTCPeerConnection';
       const updates = [];
       const host = await createTestHost({
         async dispatchRpc({ raw, path, body }) {
@@ -412,15 +423,36 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
           return { runtimeId: 'local', account: { accountId: 'a' }, device: { deviceId: 'grant' } };
         },
       });
-      t.after(() => host.closeAll());
-      t.mock.method(globalThis, 'fetch', async (_, init) => {
-        const { status, body } = await host.handleRpcEnvelope(JSON.parse(init.body).envelope);
-        return Response.json({ envelope: body }, { status });
+      const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, tls: localTls(t) });
+      const ready = Promise.withResolvers();
+      const stunUrl = 'stun:stun.example:3478';
+      const agent = connectHostToHub({
+        secureHost: host,
+        relayUrl: relay.url,
+        relayAuthToken: relay.hostToken,
+        stunUrl,
+        createHubPeer: async () => {
+          throw new Error('Native peer unavailable');
+        },
+        onState(state) {
+          if (state === 'connected') ready.resolve();
+        },
+        onError(error) {
+          if (error) ready.reject(error);
+        },
       });
-      const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: 'https://relay.example' }));
+      t.after(async () => {
+        agent.close();
+        host.closeAll();
+        await relay.close();
+      });
+      await ready.promise;
+      const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: relay.url }));
       await act(async () => state.pairWithUri(uri));
       assert.equal(state.phase, 'connected');
+      assert.deepEqual(attempts, [{ iceServers: [{ urls: stunUrl }] }]);
       const profile = getActiveSavedProfile();
+      assert.equal(profile.transportKind, 'hub');
       assert.equal(host.registered(profile.keyId).deviceModel, 'iPhone 16 Pro');
       assert.equal(updates.length, 0);
 
@@ -430,6 +462,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
       await restore();
       assert.equal(state.phase, 'connected');
+      assert.equal(attempts.length, 3);
       assert.deepEqual(updates, [{ deviceName: 'iPhone 16 Pro', deviceModel: 'iPhone 16 Pro' }]);
     },
   );

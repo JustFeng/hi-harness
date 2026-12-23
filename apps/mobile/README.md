@@ -24,17 +24,21 @@ pnpm --filter @hi-harness/mobile android
 
 Runtime issues one-use invitations from Settings → Multi-device. Hub and Direct E2EE share the same encrypted connection and device grant. The mobile adapter supplies native TLS, cryptography and file access.
 
-Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE also support HTTPS links with a `#/pair?d=…` fragment. Hub requires a relay, Direct uses HTTPS and verifies the pin when supplied. Original native Direct TLS tickets retain their separate CA or pin checks. Rebuild the native client to update OS link registration.
+Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE also support HTTPS links with a `#/pair?d=…` fragment. Hub requires a relay for pairing. Direct uses HTTPS and verifies the pin when supplied. Original native Direct TLS tickets retain their separate CA or pin checks. Rebuild the native client to update OS link registration.
+
+For a Hub login, the app uses the relay to load the agent list. If both the Hub and Runtime allow it, the active agent connection tries an encrypted WebRTC data channel and falls back to the relay on failure. The device grant stays the same. The peers can learn each other's network addresses. The app uses only the STUN server configured by the Runtime, if any. Set `gateway.hubAccess.forceRelay` to `true` on the Runtime to skip these probes. Rebuild the iOS and Android apps to include `react-native-webrtc`.
 
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
 
+通过 Hub 登录时，应用先经中继完成配对并加载助手列表。若 Hub 和 Runtime 均允许，选定助手后会尝试建立加密的 WebRTC 数据通道，失败时回退到中继，沿用同一份设备授权。协商时双方可以获知对方的网络地址。应用仅在 Runtime 配置了 STUN 服务时向该服务发送探测请求。在 Runtime 上把 `gateway.hubAccess.forceRelay` 设为 `true` 可跳过探测。需重新构建 iOS 和 Android 应用以包含 `react-native-webrtc`。
+
 ### Sign-in and saved connections / 登录与已保存的连接
 
 Scan a Direct or Hub invitation to sign in without a password. In the portrait viewfinder, swipe up to zoom in, swipe down to zoom out, and double-tap to reset. On iOS the scanner prefers the rear standard wide camera when available. Photos and Paste link use the same invitation. Manual Direct sign-in requires a Runtime that supports an HTTPS address, account and password. A failed connection or expired session offers a new scan. Back or Cancel returns to sign-in and stops retries while retaining saved entries.
 
-The service name comes from the invitation. Only the authenticated Runtime and account IDs determine the account. Pairing Direct and Hub independently keeps two selectable grants with one agent selection, chat history and cache. The selected sign-in uses only its saved address, including on retry and reconnect. If the connection fails, tap **Switch to Hub** or **Switch to Direct** to use another saved sign-in for the same Runtime and account. Advertised routes never create a sign-in or switch methods automatically.
+The service name comes from the invitation. Only the authenticated Runtime and account IDs determine the account. Pairing Direct and Hub independently keeps two selectable grants with one agent selection, chat history and cache. Retries and reconnects start at the selected sign-in's saved address. If the connection fails, tap **Switch to Hub** or **Switch to Direct** to use another saved sign-in for the same Runtime and account. Advertised routes never create a sign-in or switch methods automatically.
 
 The chat title and current saved sign-in show the Runtime sync connection. Green means online, amber means connecting or reconnecting, and solid gray means disconnected. A hollow circle marks an inactive sign-in whose connection is not being checked.
 
@@ -56,7 +60,7 @@ Tap the account in the drawer footer or go to Settings → Accounts & connection
 
 直连和 Hub 均可扫码免密登录。竖屏取景时上滑放大，下滑缩小，双击重置。iOS 优先使用可用的后置标准主摄。也可以从相册识别二维码或粘贴配对链接。手动直连适用于支持 HTTPS 地址、账号和密码登录的 Runtime。连接失败或授权过期后可以直接重扫。返回或取消会停止重试并回到登录首页，保留已保存的登录。
 
-服务名来自配对邀请，仅用于展示。手机按服务端验证的 Runtime ID 和账号 ID 识别账号。分别配对的直连和 Hub 各自保留授权，可随时切换，共用助手选择、聊天历史和缓存。重试和重连都只使用所选登录方式的已保存地址。连接失败时，如果同一 Runtime 的同一账号还保存了另一种登录凭据，可点「切换到 Hub」或「切换到直连」。自动发现的地址不会新增登录选项，也不会触发自动切换。
+服务名来自配对邀请，仅用于展示。手机按服务端验证的 Runtime ID 和账号 ID 识别账号。分别配对的直连和 Hub 各自保留授权，可随时切换，共用助手选择、聊天历史和缓存。重试和重连都从所选登录方式的已保存地址开始。连接失败时，如果同一 Runtime 的同一账号还保存了另一种登录凭据，可点「切换到 Hub」或「切换到直连」。自动发现的地址不会新增登录选项，也不会触发自动切换。
 
 聊天标题和已保存登录列表中的当前方式会显示 Runtime 同步连接状态。绿色表示在线，黄色表示连接中或重连中，灰色实心表示已断开。空心圆表示未使用该登录方式，未检测连接。
 
