@@ -36,6 +36,8 @@ _Android 通常只需扫配对码。直连配置中「安装自签根证书」�
 
 _Host Token 只填在电脑上。请勿分享令牌、配对码或配对链接。_
 
+配对后，支持点对点连接（P2P）的设备可以自动尝试直连，探测时双方会交换网络地址。如果连接失败或中断，后续数据由 Hub 中继。两种路径下消息都保持端到端加密。管理员可以[强制使用 Hub 中继并跳过探测](../developers/source-dev.md#configure-hub-peer-connections)。
+
 ## Web
 
 在浏览器中打开[小嗨网页版](https://web.hi-harness.com/)。配对前请确认地址是 `https://web.hi-harness.com/`。
