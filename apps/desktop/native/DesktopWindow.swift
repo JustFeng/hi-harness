@@ -106,6 +106,7 @@ private final class DesktopTitlebarDragView: NSView {
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
+    private let deviceSpeech = DeviceSpeech()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
         guard let self, let web = self.webView, self.location.allows(web.url) else { return }
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-device-access-locked'))", completionHandler: nil)
@@ -625,9 +626,9 @@ private final class DesktopTitlebarDragView: NSView {
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); deviceSpeech.stop(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { deviceAccess.lock(); cancelSpeechCapture(); deviceSpeech.stop(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -639,7 +640,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return .terminateNow
     }
-    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); pets.close(); companion.close(); collector.cancel(); sync.close() }
+    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); deviceSpeech.stop(); closeDeveloperTools(); pets.close(); companion.close(); collector.cancel(); sync.close() }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         resetPage()
@@ -648,6 +649,7 @@ private final class DesktopTitlebarDragView: NSView {
         companionNavigation.pageEnded()
         unreadPublisher.reset()
         cancelSpeechCapture()
+        deviceSpeech.stop()
         clearChatPetFrames()
         visibleTaskId = nil
         sync.close()
@@ -1144,6 +1146,11 @@ private final class DesktopTitlebarDragView: NSView {
                 "验证身份以添加设备或管理连接通道。", "Authenticate to add a device or manage connection settings."))
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return authorized
+        case "deviceSpeech":
+            let revision = identity.revision
+            let reply = try await deviceSpeech.request(input)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+            return reply
         case "speechCaptureStart":
             cancelSpeechCapture()
             let revision = identity.revision, generation = speechCaptureGeneration
@@ -1724,6 +1731,7 @@ private final class DesktopTitlebarDragView: NSView {
             companion.hideForIdentityChange()
             companion.resetIdentity()
             cancelSpeechCapture()
+            deviceSpeech.stop()
             pets.identityChanged()
         }
         if collectNotifications, input["action"] as? String == "session" {

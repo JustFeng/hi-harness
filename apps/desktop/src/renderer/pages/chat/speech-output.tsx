@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n/locale.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { speechRequest, useSpeechCapabilities } from './speech-client.js';
+import { deviceSpeechError } from '../../host/device-speech.js';
+import { speechSession, useSpeechCapabilities } from './speech-client.js';
 import { audioBytes } from './speech-capture.js';
 import { Icon } from '../../ui/components.js';
 export function speechSegments(text: string) {
@@ -24,6 +25,7 @@ export function speechSegments(text: string) {
   return segments;
 }
 type Playback = {
+  request: ReturnType<typeof speechSession>;
   cancelled: boolean;
   id?: string | undefined;
   audio?: HTMLAudioElement | undefined;
@@ -31,7 +33,7 @@ type Playback = {
   release?: (() => void) | undefined;
 };
 export function SpeechOutput({ text, getText }: { text: string; getText?: () => string }) {
-  const { tts } = useSpeechCapabilities();
+  const { tts, outputDevice } = useSpeechCapabilities();
   const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [error, setError] = useState('');
   const operation = useRef<Playback | undefined>(undefined);
@@ -43,7 +45,7 @@ export function SpeechOutput({ text, getText }: { text: string; getText?: () => 
     op.audio?.pause();
     op.release?.();
     if (op.url) URL.revokeObjectURL(op.url);
-    if (op.id) void speechRequest('openai-tts', '/speech/cancel', { id: op.id }).catch(() => {});
+    if (op.id) void op.request('/speech/cancel', { id: op.id }).catch(() => {});
     setState('idle');
   }
   useEffect(() => {
@@ -77,7 +79,7 @@ export function SpeechOutput({ text, getText }: { text: string; getText?: () => 
       return;
     }
     setError('');
-    const op: Playback = { cancelled: false };
+    const op: Playback = { request: speechSession('openai-tts', outputDevice), cancelled: false };
     operation.current = op;
     window.dispatchEvent(new CustomEvent('hh-speech-output-start', { detail: op }));
     try {
@@ -85,24 +87,30 @@ export function SpeechOutput({ text, getText }: { text: string; getText?: () => 
         if (op.cancelled) return;
         setState('loading');
         op.id = crypto.randomUUID();
-        await speechRequest('openai-tts', '/speech/start', { id: op.id, text: part });
+        const start = await op.request<{ audio?: string }>('/speech/start', {
+          id: op.id,
+          text: part,
+        });
         if (op.cancelled) {
-          await speechRequest('openai-tts', '/speech/cancel', { id: op.id });
+          await op.request('/speech/cancel', { id: op.id });
           return;
         }
         const chunks: Uint8Array<ArrayBuffer>[] = [];
         let offset = 0;
-        while (true) {
-          const result = await speechRequest<{ audio: string; next: number; done: boolean }>(
-            'openai-tts',
-            '/speech/read',
-            { id: op.id, offset },
-          );
-          if (op.cancelled) return;
-          chunks.push(new Uint8Array(audioBytes(result.audio)));
-          offset = result.next;
-          if (result.done) break;
-        }
+        if (outputDevice) {
+          if (!start.audio) throw new Error('speech_no_audio');
+          chunks.push(new Uint8Array(audioBytes(start.audio)));
+        } else
+          while (true) {
+            const result = await op.request<{ audio: string; next: number; done: boolean }>(
+              '/speech/read',
+              { id: op.id, offset },
+            );
+            if (op.cancelled) return;
+            chunks.push(new Uint8Array(audioBytes(result.audio)));
+            offset = result.next;
+            if (result.done) break;
+          }
         op.id = undefined;
         op.url = URL.createObjectURL(new Blob(chunks, { type: 'audio/wav' }));
         op.audio = new Audio(op.url);
@@ -121,10 +129,10 @@ export function SpeechOutput({ text, getText }: { text: string; getText?: () => 
         operation.current = undefined;
         setState('idle');
       }
-    } catch {
+    } catch (error) {
       if (!op.cancelled) {
         stop();
-        setError(t('desktop.speech.readFailed'));
+        setError(outputDevice ? deviceSpeechError(error) : t('desktop.speech.readFailed'));
       }
     }
   }

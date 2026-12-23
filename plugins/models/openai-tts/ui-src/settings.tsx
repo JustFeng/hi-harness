@@ -1,6 +1,7 @@
 import { mediaModelForm } from '@hi-harness/plugin-sdk/browser';
 export const mount = mediaModelForm({
   kind: 'tts',
+  deviceSpeech: true,
   zh: ['朗读模型', '配置语音供应商和音色，点击回答旁的朗读按钮播放。'],
   en: [
     'Text-to-speech model',

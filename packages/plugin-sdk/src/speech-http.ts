@@ -87,6 +87,9 @@ export function registerSpeechInput(
     },
     { once: true },
   );
+  settings.onDeviceSelected((owner) => {
+    for (const [id, item] of captures) if (item.owner === owner) close(id);
+  });
   const touch = (capture: Capture) => {
     clearTimeout(capture.timer);
     capture.timer = setTimeout(() => {
@@ -105,6 +108,16 @@ export function registerSpeechInput(
     method: 'GET',
     path: '/capabilities',
     async handle() {
+      const device = await settings.device();
+      if (device)
+        return {
+          body: {
+            dictation: true,
+            realtime: device.provider === 'macos',
+            sampleRate: 16000,
+            device,
+          },
+        };
       if (!(await settings.available())) return { body: { dictation: false, realtime: false } };
       const config = await settings.connection();
       return {
@@ -296,6 +309,9 @@ export function registerSpeechOutput(
       files.delete(id);
     }
   };
+  settings.onDeviceSelected((owner) => {
+    for (const [id, item] of files) if (item.owner === owner) close(id);
+  });
   api.signal.addEventListener(
     'abort',
     () => {
@@ -308,6 +324,8 @@ export function registerSpeechOutput(
     method: 'GET',
     path: '/capabilities',
     async handle() {
+      const device = await settings.device();
+      if (device) return { body: { available: true, device } };
       return { body: { available: await settings.available() } };
     },
   });

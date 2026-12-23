@@ -1,3 +1,4 @@
+import { deviceModelKind, deviceSpeech } from './device-speech.js';
 import { speechLanguages, speechModels } from './speech-protocol.js';
 import { mediaServices, type MediaKind } from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
@@ -28,6 +29,15 @@ const stored = settings.extend({
   secretRef: z.uuid().optional(),
   verified: z.boolean().optional(),
 });
+const speechRecord = z.strictObject({
+  enabled: z.boolean(),
+  active: z.enum(['online', 'sherpa', 'macos']),
+  online: z.array(stored),
+  devices: z.array(deviceSpeech),
+});
+type Profile = z.infer<typeof stored>;
+type RecordValue = z.infer<typeof speechRecord>;
+const endpoint = (url: string) => url.replace(/\/+$/, '');
 const update = settings.extend({
   expectedRevision: z.number().int().positive().nullable(),
   apiKey: z
@@ -38,7 +48,14 @@ const update = settings.extend({
     .nullable()
     .optional(),
 });
+const deviceUpdate = z.strictObject({
+  expectedRevision: update.shape.expectedRevision,
+  enabled: z.boolean(),
+  device: deviceSpeech,
+});
 export interface MediaModelSettingsOptions {
+  /** Offer device execution only when the desktop supplies an offline adapter. */
+  deviceSpeech?: boolean;
   /** Return undefined to use the standard discovery implementation for this endpoint. */
   discoverModels?(input: {
     baseUrl: string;
@@ -54,11 +71,28 @@ export function registerMediaModelSettings(
   options: MediaModelSettingsOptions = {},
 ) {
   const recordId = () => api.request.principalId;
-  async function read() {
+  const speech = kind !== 'image' && options.deviceSpeech === true;
+  let cancelOnline: ((owner: string) => void) | undefined;
+  type Row = RecordValue & { revision: number };
+  async function read(): Promise<Row | null> {
     const row = await api.storage.get(recordId());
-    return row && { ...stored.parse(row.value), revision: row.revision };
+    if (!row) return null;
+    if (speech && typeof row.value === 'object' && row.value && 'active' in row.value)
+      return { ...speechRecord.parse(row.value), revision: row.revision };
+    // Legacy speech and image records contain one online connection.
+    const profile = stored.parse(row.value);
+    return {
+      enabled: profile.enabled,
+      active: 'online',
+      online: [profile],
+      devices: [],
+      revision: row.revision,
+    };
   }
-  async function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
+  function profileFor(row: Row | null, baseUrl: string) {
+    return row?.online.find((item) => endpoint(item.baseUrl) === endpoint(baseUrl));
+  }
+  async function profileView(row: Profile) {
     const { secretRef, models, ...config } = row;
     const hasApiKey = Boolean(secretRef && (await api.secrets.read(secretRef)));
     return {
@@ -68,6 +102,24 @@ export function registerMediaModelSettings(
       hasApiKey,
     };
   }
+  async function view(row: Row) {
+    const profiles = await Promise.all(row.online.map(profileView));
+    const online = profiles[0] ?? { baseUrl: '', model: '', hasApiKey: false, verified: false };
+    return {
+      ...online,
+      enabled: row.enabled,
+      revision: row.revision,
+      ...(speech && { profiles, devices: row.devices, active: row.active }),
+    };
+  }
+  async function put(value: RecordValue, expectedRevision: number | null) {
+    const row = await api.storage.put({
+      id: recordId(),
+      expectedRevision,
+      value: z.json().parse(speech ? value : value.online[0]!),
+    });
+    return { ...value, revision: row.revision };
+  }
   const discovery = z.strictObject({
     baseUrl: settings.shape.baseUrl,
     apiKey: update.shape.apiKey.unwrap().unwrap().optional(),
@@ -75,7 +127,7 @@ export function registerMediaModelSettings(
   async function discover(
     baseUrl: string,
     apiKey: string | undefined,
-    previous: Awaited<ReturnType<typeof read>>,
+    previous: Profile | undefined,
   ) {
     let key = apiKey;
     if (
@@ -158,7 +210,13 @@ export function registerMediaModelSettings(
       const parsed = discovery.safeParse(body);
       if (!parsed.success)
         throw new ApplicationError('invalid_request', 'Invalid model discovery request');
-      return { body: await discover(parsed.data.baseUrl, parsed.data.apiKey, await read()) };
+      return {
+        body: await discover(
+          parsed.data.baseUrl,
+          parsed.data.apiKey,
+          profileFor(await read(), parsed.data.baseUrl),
+        ),
+      };
     },
   });
   api.http.register({
@@ -170,16 +228,12 @@ export function registerMediaModelSettings(
       const previous = await read();
       if (!previous || previous.revision !== input.data.expectedRevision)
         throw new ApplicationError('conflict', 'Model settings changed');
-      const { revision, secretRef, verified, ...config } = previous;
-      const models = await discover(config.baseUrl, undefined, previous);
-      const value = {
-        ...config,
-        models,
-        ...(secretRef && { secretRef }),
-        verified: verified === true,
-      };
-      const row = await api.storage.put({ id: recordId(), expectedRevision: revision, value });
-      return { body: await view({ ...value, revision: row.revision }) };
+      const { revision, ...value } = previous;
+      const profile = value.online[0];
+      if (!profile || value.active !== 'online')
+        throw new ApplicationError('invalid_request', 'Select an online provider first');
+      profile.models = await discover(profile.baseUrl, undefined, profile);
+      return { body: await view(await put(value, revision)) };
     },
   });
   api.http.register({
@@ -194,11 +248,31 @@ export function registerMediaModelSettings(
     method: 'POST',
     path: '/settings',
     async handle({ body }) {
+      if (speech && body && typeof body === 'object' && 'device' in body) {
+        const input = deviceUpdate.safeParse(body);
+        if (!input.success || deviceModelKind(input.data.device) !== kind)
+          throw new ApplicationError('invalid_request', 'Invalid device speech model');
+        const { device, enabled, expectedRevision } = input.data;
+        const row = await read();
+        if ((row?.revision ?? null) !== expectedRevision)
+          throw new ApplicationError('conflict', 'Model settings changed');
+        const devices = [
+          device,
+          ...(row?.devices ?? []).filter((item) => item.provider !== device.provider),
+        ];
+        const saved = await put(
+          { active: device.provider, enabled, devices, online: row?.online ?? [] },
+          expectedRevision,
+        );
+        cancelOnline?.(recordId());
+        return { body: await view(saved) };
+      }
       const parsed = update.safeParse(body);
       if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid model settings');
       const { apiKey, expectedRevision, ...config } = parsed.data;
-      const previous = await read();
-      if ((previous?.revision ?? null) !== expectedRevision)
+      const saved = await read();
+      const previous = speech ? profileFor(saved, config.baseUrl) : saved?.online[0];
+      if ((saved?.revision ?? null) !== expectedRevision)
         throw new ApplicationError('conflict', 'Model settings changed');
       if (
         previous?.secretRef &&
@@ -241,14 +315,25 @@ export function registerMediaModelSettings(
       if (fresh && apiKey) await api.secrets.write(fresh, apiKey);
       let row;
       try {
-        row = await api.storage.put({ id: recordId(), expectedRevision, value });
+        const others = speech ? (saved?.online ?? []).filter((item) => item !== previous) : [];
+        if (others.length >= 32)
+          throw new ApplicationError('invalid_request', 'Too many speech providers');
+        row = await put(
+          {
+            enabled: config.enabled,
+            active: 'online',
+            online: [value, ...others],
+            devices: saved?.devices ?? [],
+          },
+          expectedRevision,
+        );
       } catch (error) {
         if (fresh) await api.secrets.delete(fresh);
         throw error;
       }
       if (previous?.secretRef && previous.secretRef !== secretRef)
         await api.secrets.delete(previous.secretRef);
-      return { body: await view({ ...value, revision: row.revision }) };
+      return { body: await view(row) };
     },
   });
   return {
@@ -257,7 +342,7 @@ export function registerMediaModelSettings(
         .pick({ baseUrl: true, model: true, voice: true })
         .extend({ apiKey: discovery.shape.apiKey })
         .parse(input);
-      const previous = await read();
+      const previous = profileFor(await read(), config.baseUrl);
       let key = config.apiKey;
       if (
         !key &&
@@ -274,15 +359,34 @@ export function registerMediaModelSettings(
         headers: { authorization: 'Bearer ' + key },
       };
     },
+    onDeviceSelected(cancel: (owner: string) => void) {
+      cancelOnline = cancel;
+    },
+    async device() {
+      if (!speech) return undefined;
+      const saved = await read();
+      return saved?.enabled && saved.active !== 'online'
+        ? saved.devices.find((item) => item.provider === saved.active)
+        : undefined;
+    },
     available: async () => {
-      const row = await read();
-      return Boolean(row?.enabled && row.secretRef && (await api.secrets.read(row.secretRef)));
+      const saved = await read();
+      const row = saved?.online[0];
+      return Boolean(
+        saved?.enabled &&
+          saved.active === 'online' &&
+          row?.secretRef &&
+          (await api.secrets.read(row.secretRef)),
+      );
     },
     async connection() {
-      const row = await read();
-      if (!row?.enabled) throw new ApplicationError('unavailable', 'Enable this model in Settings');
+      const saved = await read();
+      const row = saved?.online[0];
+      if (!saved?.enabled || saved.active !== 'online' || !row)
+        throw new ApplicationError('unavailable', 'Online model is not active');
       const key = row.secretRef ? await api.secrets.read(row.secretRef) : null;
-      if (row.secretRef && !key) throw new ApplicationError('unavailable', 'Model key unavailable');
+      if ((speech || row.secretRef) && !key)
+        throw new ApplicationError('unavailable', 'Model key unavailable');
       const headers: Record<string, string> = {};
       if (key) headers.authorization = 'Bearer ' + key;
       return {

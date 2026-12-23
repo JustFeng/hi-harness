@@ -1,3 +1,4 @@
+import { deviceSpeechForm, selectedDevice, type SpeechSelection } from './device-speech-form.js';
 import { mediaServices, type MediaKind, type MediaService } from './media-providers.js';
 import type { PluginUiModule } from './browser.js';
 import type { JsonValue } from '@hi-harness/contracts';
@@ -58,8 +59,10 @@ export type MediaModelFormDefinition = {
   zh: [string, string];
   en: [string, string];
   services?: readonly MediaService[];
+  deviceSpeech?: boolean;
 };
-type Saved = {
+type Saved = SpeechSelection & {
+  profiles?: Saved[];
   enabled: boolean;
   realtimeModel?: string;
   language?: string;
@@ -137,7 +140,15 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       dialog: HTMLDialogElement | undefined;
     function render(value: JsonValue) {
       current = value as Saved | null;
-      if (image && !current?.enabled) {
+      const device = selectedDevice(current);
+      if (device && current) {
+        const source = device.provider === 'macos' ? 'Mac' : 'sherpa-onnx';
+        summary.textContent = [
+          locale === 'en' ? 'Offline' : '离线',
+          source,
+          current.enabled ? ('voice' in device ? device.voice : device.model) : t.disabled,
+        ].join(' · ');
+      } else if (image && !current?.enabled) {
         summary.textContent = nativeAvailable ? native : t.unset;
       } else {
         const source = current ? (serviceFor(current.baseUrl)?.name ?? custom) : t.unset;
@@ -163,7 +174,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       modelToggle.onchange = async () => {
         if (toggling) return;
         const next = modelToggle.checked;
-        if (!current?.hasApiKey) {
+        const device = selectedDevice(current);
+        if (!current || (!current.hasApiKey && !device)) {
           modelToggle.checked = false;
           outsideSwitch?.update();
           if (loaded && !dialog) open();
@@ -176,11 +188,15 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           const value = await ctx.client.request('POST', '/settings', {
             expectedRevision: current.revision,
             enabled: next,
-            baseUrl: current.baseUrl,
-            model: current.model,
-            realtimeModel: current.realtimeModel || '',
-            voice: current.voice || '',
-            language: current.language || 'default',
+            ...(device
+              ? { device }
+              : {
+                  baseUrl: current.baseUrl,
+                  model: current.model,
+                  realtimeModel: current.realtimeModel || '',
+                  voice: current.voice || '',
+                  language: current.language || 'default',
+                }),
           });
           render(value);
           window.dispatchEvent(new Event('hh-speech-settings-changed'));
@@ -240,8 +256,20 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         };
       }
       for (const service of services) provider.add(new Option(service.name, service.url));
+      for (const profile of current?.profiles ?? []) {
+        if (!serviceFor(profile.baseUrl))
+          provider.add(new Option(profile.baseUrl, profile.baseUrl));
+      }
       provider.add(new Option(custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
+      const profile = () =>
+        current?.profiles
+          ? current.profiles.find(
+              (item) => item.baseUrl.replace(/\/+$/, '') === url.value.trim().replace(/\/+$/, ''),
+            )
+          : current?.baseUrl === url.value.trim()
+            ? current
+            : undefined;
       const enabled = form.elements.namedItem('enabled') as HTMLInputElement;
       const model = form.elements.namedItem('model') as HTMLSelectElement;
       const realtimeModel = form.elements.namedItem('realtimeModel') as HTMLInputElement | null;
@@ -302,24 +330,24 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         language.value = current?.language || 'default';
       }
       const speechDefaults = () => {
+        const saved = profile();
+        if (language) language.value = saved?.language || 'default';
         if (realtimeModel)
-          realtimeModel.value =
-            url.value === current?.baseUrl
-              ? current.realtimeModel || ''
-              : url.value.includes('api.openai.com')
-                ? 'gpt-live-transcribe'
-                : '';
+          realtimeModel.value = saved
+            ? saved.realtimeModel || ''
+            : url.value.includes('api.openai.com')
+              ? 'gpt-live-transcribe'
+              : '';
         if (voice)
-          voice.value =
-            url.value === current?.baseUrl
-              ? current.voice || ''
-              : url.value.includes('voice.cn-beijing')
-                ? 'multi_female_tuanzi_v3_uranus_bigtts'
-                : url.value.includes('dashscope')
-                  ? 'Cherry'
-                  : url.value.includes('api.openai.com')
-                    ? 'marin'
-                    : '';
+          voice.value = saved
+            ? saved.voice || ''
+            : url.value.includes('voice.cn-beijing')
+              ? 'multi_female_tuanzi_v3_uranus_bigtts'
+              : url.value.includes('dashscope')
+                ? 'Cherry'
+                : url.value.includes('api.openai.com')
+                  ? 'marin'
+                  : '';
       };
       const choice = modal.querySelector<HTMLElement>('[data-choice]')!;
       const enableRow = modal.querySelector<HTMLElement>('[data-enabled]')!;
@@ -331,10 +359,16 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       const end = () => modal.close();
       let verified = false,
         busy = false;
-      url.value = current?.baseUrl ?? 'https://api.openai.com/v1';
-      provider.value = serviceFor(url.value)?.url ?? 'custom';
+      const local =
+        definition.deviceSpeech && !image
+          ? deviceSpeechForm(ctx, form, definition.kind === 'asr', current, refresh)
+          : undefined;
+      url.value = current?.baseUrl || 'https://api.openai.com/v1';
+      provider.value =
+        serviceFor(url.value)?.url ?? (current?.profiles && profile() ? url.value : 'custom');
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
-      enabled.checked = current?.hasApiKey ? current.enabled : true;
+      enabled.checked =
+        current && (current.hasApiKey || selectedDevice(current)) ? current.enabled : true;
       speechDefaults();
       modal.querySelector('h2')!.textContent = title;
       if (image) {
@@ -342,8 +376,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         help.textContent = description;
         form.querySelector('.settings-form-body')!.prepend(help);
       }
-      const reusableKey = () =>
-        Boolean(current?.hasApiKey && url.value.trim() === current.baseUrl && !key.value.trim());
+      const reusableKey = () => Boolean(profile()?.hasApiKey && !key.value.trim());
       function fillModels(ids: readonly string[], selected: string, restoreSavedRealtime = false) {
         const splitTranscription = definition.kind === 'asr' && officialOpenAi();
         const mainIds = splitTranscription
@@ -354,7 +387,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         model.value = mainIds.includes(selected) ? selected : mainIds[0] || '';
         if (realtimeChoice && splitTranscription) {
           const realtimeIds = ids.filter((id) => /^gpt-live-transcribe(?:-|$)/.test(id));
-          const selectedRealtime = realtimeModel?.value || current?.realtimeModel || '';
+          const selectedRealtime = realtimeModel?.value || profile()?.realtimeModel || '';
           // Cached discovery may predate realtime model support. Only fresh discovery
           // should replace an existing selection that is absent from that cache.
           if (restoreSavedRealtime && selectedRealtime && !realtimeIds.includes(selectedRealtime))
@@ -370,13 +403,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         }
       }
       function restoreModels() {
-        if (!current || !reusableKey()) return;
-        fillModels(
-          current.models ?? (current.verified ? [current.model] : []),
-          current.model,
-          true,
-        );
-        verified = Boolean(current.verified || current.models?.length);
+        const saved = profile();
+        if (!saved || !reusableKey()) return;
+        fillModels(saved.models ?? (saved.verified ? [saved.model] : []), saved.model, true);
+        verified = Boolean(saved.verified || saved.models?.length);
       }
       reload.onclick = async () => {
         if (!current || busy || !reusableKey()) return;
@@ -407,6 +437,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       const previewStatus = form.querySelector<HTMLElement>('[data-preview-status]');
       type Preview = {
         id: string;
+        offline: boolean;
         cancelled: boolean;
         audio?: HTMLAudioElement;
         url?: string;
@@ -422,7 +453,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           op.audio?.pause();
           op.release?.();
           if (op.url) URL.revokeObjectURL(op.url);
-          void ctx.client.request('POST', '/speech/cancel', { id: op.id }).catch(() => {});
+          if (op.offline) void ctx.deviceSpeech?.('/speech/cancel', { id: op.id }).catch(() => {});
+          else void ctx.client.request('POST', '/speech/cancel', { id: op.id }).catch(() => {});
         }
         if (previewButton)
           previewButton.textContent = locale === 'en' ? 'Preview voice' : '试听音色';
@@ -438,7 +470,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             return;
           }
           previewPhase = 'request';
-          const op: Preview = { id: crypto.randomUUID(), cancelled: false };
+          const device = local?.offline() ? local.value() : undefined;
+          const op: Preview = { id: crypto.randomUUID(), offline: !!device, cancelled: false };
           preview = op;
           previewButton.textContent = locale === 'en' ? 'Stop preview' : '停止试听';
           const sample =
@@ -446,6 +479,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               ? 'Hello, this is a preview of the selected voice.'
               : '你好，这是当前音色的试听。Hello, this is a preview of the selected voice.';
           const cacheKey = JSON.stringify([
+            device,
             url.value.trim(),
             model.value,
             voice?.value.trim() || '',
@@ -460,7 +494,19 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               : '正在生成试听…';
           previewButton.setAttribute('aria-busy', String(!audio));
           try {
-            if (!audio) {
+            if (device) {
+              const result = (await ctx.deviceSpeech?.('/speech/start', {
+                id: op.id,
+                device,
+                text: sample,
+              })) as { audio: string } | undefined;
+              if (op.cancelled) return;
+              if (!result?.audio) throw new Error('speech_resources_missing');
+              audio = new Blob(
+                [Uint8Array.from(atob(result.audio), (char) => char.charCodeAt(0))],
+                { type: 'audio/wav' },
+              );
+            } else if (!audio) {
               await ctx.client.request('POST', '/speech/start', {
                 id: op.id,
                 text: sample,
@@ -505,13 +551,17 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               stopPreview();
               notify(
                 previewStatus!,
-                locale === 'en'
-                  ? previewPhase === 'playback'
-                    ? 'Audio was generated, but playback failed.'
-                    : 'Could not generate preview audio.'
-                  : previewPhase === 'playback'
-                    ? '音频已生成，但播放失败。'
-                    : '试听音频生成失败。',
+                device && previewPhase === 'request'
+                  ? locale === 'en'
+                    ? 'Offline preview unavailable. Check the Mac app, local engine, model files or installed voice.'
+                    : '离线试听不可用，请检查 Mac 桌面应用、本地引擎、模型文件或已安装的音色。'
+                  : locale === 'en'
+                    ? previewPhase === 'playback'
+                      ? 'Audio was generated, but playback failed.'
+                      : 'Could not generate preview audio.'
+                    : previewPhase === 'playback'
+                      ? '音频已生成，但播放失败。'
+                      : '试听音频生成失败。',
                 'danger',
                 true,
               );
@@ -584,11 +634,14 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         provider.parentElement!.style.display = builtin ? 'none' : '';
         key.parentElement!.style.display = builtin ? 'none' : '';
         url.parentElement!.style.display = !builtin && provider.value === 'custom' ? '' : 'none';
-        reload.hidden = !reusableKey();
+        reload.hidden =
+          !reusableKey() ||
+          selectedDevice(current) !== undefined ||
+          profile()?.baseUrl !== current?.baseUrl;
         reload.disabled = busy;
         choice.style.display = !builtin && (verified || reusableKey()) ? '' : 'none';
         enableRow.style.display = !image && verified ? '' : 'none';
-        clear.hidden = builtin || !current?.hasApiKey || current.baseUrl !== url.value;
+        clear.hidden = builtin || !profile()?.hasApiKey;
         provider.disabled =
           key.disabled =
           url.disabled =
@@ -597,10 +650,34 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           clear.disabled =
             busy;
         url.disabled = builtin || busy || provider.value !== 'custom';
+        local?.refresh(busy);
+        const offline = local?.offline();
+        if (offline) {
+          for (const control of [
+            provider,
+            key,
+            url,
+            language,
+            realtimeModel,
+            realtimeChoice,
+            voice,
+            voiceChoice,
+          ]) {
+            if (control) {
+              control.disabled = true;
+              control.parentElement!.style.display = 'none';
+            }
+          }
+          choice.style.display = 'none';
+          clear.hidden = true;
+          enableRow.style.display = '';
+          if (voiceRow) voiceRow.style.display = '';
+          if (previewButton) previewButton.disabled = busy;
+        }
         enabledSwitch?.update();
         selects.forEach((select) => select?.update());
         submit.textContent =
-          builtin || verified
+          builtin || verified || offline
             ? t.save
             : busy
               ? t.checking
@@ -613,10 +690,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
                   : locale === 'en'
                     ? 'Load available models'
                     : '加载可选模型';
-        const reuse = current?.hasApiKey && url.value.trim() === current.baseUrl;
+        const reuse = profile()?.hasApiKey;
         submit.disabled =
           busy ||
           (!builtin &&
+            !offline &&
             (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse)));
       }
       function invalidate() {
@@ -631,14 +709,13 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         key.value = '';
         url.value =
           provider.value === 'custom'
-            ? current && !serviceFor(current.baseUrl)
+            ? current && !current.profiles && !serviceFor(current.baseUrl)
               ? current.baseUrl
               : ''
             : provider.value;
         speechDefaults();
         url.required = provider.value === 'custom';
-        key.placeholder =
-          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
+        key.placeholder = profile()?.hasApiKey ? t.savedKey : 'API Key';
         invalidate();
       };
       key.addEventListener('input', () => {
@@ -659,6 +736,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       modal.onclose = () => {
         stopPreview();
         key.value = '';
+        local?.unmount();
         enabledSwitch?.unmount();
         selects.forEach((select) => select?.unmount());
         modal.remove();
@@ -676,18 +754,19 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       clear.onclick = async () => {
         previewCache.clear();
         credentialGeneration++;
-        if (!current || busy) return;
+        const saved = profile();
+        if (!current || !saved || busy) return;
         busy = true;
         refresh();
         cancel.disabled = true;
         try {
           await apply({
             expectedRevision: current.revision,
-            baseUrl: current.baseUrl,
-            model: current.model,
-            ...(current.realtimeModel ? { realtimeModel: current.realtimeModel } : {}),
-            ...(current.voice ? { voice: current.voice } : {}),
-            language: current.language || 'default',
+            baseUrl: saved.baseUrl,
+            model: saved.model,
+            ...(saved.realtimeModel ? { realtimeModel: saved.realtimeModel } : {}),
+            ...(saved.voice ? { voice: saved.voice } : {}),
+            language: saved.language || 'default',
             apiKey: null,
             enabled: false,
           });
@@ -703,17 +782,35 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         e.preventDefault();
         e.stopPropagation();
         if (submit.disabled) return;
-        const saving = builtinChoice?.checked || verified;
+        const device = local?.offline() ? local.value() : undefined;
+        if (device?.provider === 'sherpa' && !/^(?:\/|[a-z]:[\\/])[^\0\r\n]+$/i.test(device.path)) {
+          notify(
+            status,
+            locale === 'en'
+              ? 'Enter the absolute path to a local model directory or ONNX file.'
+              : '请填写已有模型目录或 ONNX 文件的绝对路径。',
+            'danger',
+            true,
+          );
+          return;
+        }
+        const saving = device || builtinChoice?.checked || verified;
         const credentials = {
           baseUrl: url.value.trim(),
           ...(key.value.trim() ? { apiKey: key.value.trim() } : {}),
         };
         busy = true;
         refresh();
-        cancel.disabled = saving;
+        cancel.disabled = Boolean(saving);
         status.textContent = '';
         try {
-          if (builtinChoice?.checked) {
+          if (device) {
+            await apply({
+              device,
+              enabled: enabled.checked,
+              expectedRevision: current?.revision ?? null,
+            });
+          } else if (builtinChoice?.checked) {
             if (current?.enabled)
               await apply({
                 enabled: false,
@@ -744,7 +841,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             }
             fillModels(
               ids.filter((id): id is string => typeof id === 'string'),
-              current?.model || '',
+              profile()?.model || '',
             );
             if (
               current?.verified &&
@@ -767,7 +864,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       restoreModels();
       refresh();
       modal.showModal();
-      (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider)).focus();
+      (
+        form.querySelector<HTMLSelectElement>('[name=speechSource]') ??
+        (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider))
+      ).focus();
     }
     action.textContent = t.configure;
     edit.onclick = async () => {

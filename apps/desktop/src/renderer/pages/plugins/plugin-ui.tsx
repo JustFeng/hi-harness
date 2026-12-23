@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
+import { requestDeviceSpeech } from '../../host/device-speech.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { Tabs } from '@heroui/react/tabs';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -268,6 +269,15 @@ export function PluginSurface({
         const instance = await module.mount(element, {
           mountSelect: mountPluginSelect,
           mountSwitch: mountPluginSwitch,
+          ...(desktopBridge() &&
+            ['openai-asr', 'openai-tts'].includes(plugin.pluginId) && {
+              deviceSpeech: async (path, body) => {
+                assertActive();
+                if (!['/voices', '/speech/start', '/speech/cancel'].includes(path))
+                  throw new Error('unsupported');
+                return requestDeviceSpeech(path, body);
+              },
+            }),
           showFeedback(source, message, tone, persistent = false) {
             if (stop.signal.aborted || !message || desktopIdentity() !== identity) return;
             const host = source.closest('dialog') ?? surface;

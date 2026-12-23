@@ -15,6 +15,12 @@ export const zhCN = {
   'desktop.speech.finishing': '正在完成转写…',
   'desktop.speech.stop': '停止录音并保留文字',
   'desktop.speech.send': '完成转写并发送',
+  'desktop.speech.deviceUnsupported': '此平台尚不支持离线语音，请使用 Mac 桌面应用。',
+  'desktop.speech.macVersion': '系统离线听写需要 macOS 26 或更高版本。',
+  'desktop.speech.translationMissing': '中英离线翻译不可用。请检查系统语言包，或关闭翻译后重试。',
+  'desktop.speech.engineMissing': '未找到本机 sherpa-onnx 命令行程序，请检查模型设置中的安装路径。',
+  'desktop.speech.deviceFailed':
+    '离线语音不可用，请检查所选模型、本地文件、系统语言资源或音色。未切换到在线服务。',
   'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
   'desktop.speech.permissionFailed': '无法开始录音，请检查麦克风权限和语音模型配置。',
   'desktop.speech.noSpeech': '没有识别到语音，请重新录音。',
@@ -4063,6 +4069,15 @@ export const en = {
   'desktop.speech.finishing': 'Finishing transcription…',
   'desktop.speech.stop': 'Stop and keep text',
   'desktop.speech.send': 'Finish transcription and send',
+  'desktop.speech.deviceUnsupported':
+    'Offline speech is not yet available on this platform. Use the Mac desktop app.',
+  'desktop.speech.macVersion': 'System offline dictation requires macOS 26 or later.',
+  'desktop.speech.translationMissing':
+    'Offline Chinese–English translation is unavailable. Check installed language packs or turn translation off.',
+  'desktop.speech.engineMissing':
+    'The sherpa-onnx command was not found. Check the install location in model settings.',
+  'desktop.speech.deviceFailed':
+    'Offline speech failed. Check the local model files, installed language or voice. No online fallback was used.',
   'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',
   'desktop.speech.permissionFailed':
     'Could not start recording. Check microphone permission and the speech configuration.',

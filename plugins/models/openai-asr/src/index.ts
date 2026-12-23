@@ -30,14 +30,14 @@ export const audioPlugin: PluginDefinition = {
     contractVersion: 1,
     implementation: 'implemented',
     name: '语音转写',
-    description: '听写或实时转写到输入框，支持 OpenAI、豆包和阿里云。',
+    description: '使用在线服务或设备上的离线模型听写或实时转写到输入框。',
     localization: {
       defaultLocale: 'zh-CN',
       translations: {
         en: {
           name: 'Speech transcription',
           description:
-            'Dictate or transcribe live into the composer with OpenAI, Doubao or Bailian.',
+            'Dictate or transcribe live into the composer with online or on-device models.',
         },
       },
     },
@@ -54,6 +54,7 @@ export const audioPlugin: PluginDefinition = {
       api,
       /(?:whisper|^gpt(?:-.*)?-transcribe(?:-|$)|SenseVoice|TeleSpeechASR)/i,
       'asr',
+      { deviceSpeech: true },
     );
     registerSpeechInput(api, settings);
     api.tools.register(

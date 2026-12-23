@@ -1,3 +1,4 @@
+export type { DeviceSpeech } from './device-speech.js';
 export { mediaModelForm } from './media-model-form.js';
 import type {
   ChannelConnectionView,
@@ -36,6 +37,8 @@ export interface PluginUiContext {
     persistent?: boolean,
   ): void;
   canUseNativeGptImages?(): Promise<boolean>;
+  /** Runs on the viewing desktop. Never route offline media through the plugin HTTP client. */
+  deviceSpeech?(path: string, body: JsonValue): Promise<JsonValue>;
   mountSelect?(select: HTMLSelectElement, label: string): { update(): void; unmount(): void };
   mountSwitch?(input: HTMLInputElement, label: string): { update(): void; unmount(): void };
   chat?: PluginChatState & PluginChatActions;
