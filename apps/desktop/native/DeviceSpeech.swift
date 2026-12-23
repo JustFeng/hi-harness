@@ -8,8 +8,8 @@ import Translation
 private let missing = HarnessSetupError(code: "speech_resources_missing")
 private let invalid = HarnessSetupError(code: "speech_session_invalid")
 
-@MainActor private protocol DeviceTranscription {
-    func push(_ pcm: Data) throws -> String
+@MainActor protocol DeviceTranscription {
+    func push(_ pcm: Data) async throws -> String
     func finish() async throws -> String
     func cancel()
 }
@@ -133,67 +133,37 @@ private func withWave<T>(_ operation: (URL) async throws -> T) async throws -> T
     return try await operation(directory.appendingPathComponent("speech.wav"))
 }
 
-private struct Sherpa {
-    let executable: String
-    let arguments: [String]
-    init(_ device: [String: Any], tts: Bool) throws {
-        let name = tts ? "sherpa-onnx-offline-tts" : "sherpa-onnx-offline"
-        let files = FileManager.default
-        guard let binary = ["/opt/homebrew/bin/", "/usr/local/bin/"].map({ $0 + name }).first(where: files.isExecutableFile) else {
-            throw HarnessSetupError(code: "speech_engine_missing")
-        }
-        executable = binary
-        guard let supplied = device["path"] as? String, supplied.hasPrefix("/"), !supplied.contains("\0") else { throw missing }
-        let target = URL(fileURLWithPath: supplied).resolvingSymlinksInPath()
-        guard let properties = try? target.resourceValues(forKeys: [.isDirectoryKey, .volumeIsLocalKey]),
-              properties.volumeIsLocal == true else { throw missing }
-        let model: URL
-        if properties.isDirectory == true {
-            let entries = try files.contentsOfDirectory(at: target, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            let models = entries.filter { $0.pathExtension.lowercased() == "onnx" }
-            guard models.count == 1, let selected = models.first else { throw missing }
-            model = selected
-        } else { model = target }
-        let path = model.path
-        guard model.pathExtension.lowercased() == "onnx", files.isReadableFile(atPath: path) else { throw missing }
-        let root = model.deletingLastPathComponent()
-        let tokens = root.appendingPathComponent("tokens.txt").path
-        guard files.isReadableFile(atPath: tokens) else { throw missing }
-        if tts {
-            let lexicon = root.appendingPathComponent("lexicon.txt").path
-            let data = root.appendingPathComponent("espeak-ng-data").path
-            guard device["model"] as? String == "vits",
-                  files.isReadableFile(atPath: lexicon) || files.isReadableFile(atPath: data) else { throw missing }
-            arguments = ["--vits-model=" + path, "--vits-tokens=" + tokens,
-                         files.isReadableFile(atPath: lexicon) ? "--vits-lexicon=" + lexicon : "--vits-data-dir=" + data]
-        } else {
-            guard device["model"] as? String == "sense-voice" else { throw invalid }
-            arguments = ["--tokens=" + tokens, "--sense-voice-model=" + path]
-        }
-    }
-}
-
 @MainActor private final class SherpaTranscription: DeviceTranscription {
-    let engine: Sherpa
+    let engine: SherpaModel
+    let executable: String
     var pcm = Data()
-    init(_ config: [String: Any]) throws { engine = try Sherpa(config, tts: false) }
+    init(_ model: SherpaModel) throws { engine = model; executable = try model.executable() }
     func push(_ data: Data) throws -> String { pcm.append(data); return "" }
     func cancel() { pcm.removeAll() }
     func finish() async throws -> String {
         try await withWave { url in
             let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-            let count = AVAudioFrameCount(pcm.count / 2)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
-                  let samples = buffer.int16ChannelData?[0] else { throw invalid }
-            buffer.frameLength = count
-            pcm.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: pcm.count))
-            try autoreleasepool {
-                let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
-                try file.write(from: buffer)
+            var paths: [String] = []
+            for range in engine.waveRanges(bytes: pcm.count) {
+                try Task.checkCancellation()
+                let target = url.deletingLastPathComponent().appendingPathComponent("\(paths.count).wav")
+                let count = AVAudioFrameCount(range.count / 2)
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
+                      let samples = buffer.int16ChannelData?[0] else { throw invalid }
+                buffer.frameLength = count
+                pcm.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: range.count), from: range)
+                try autoreleasepool {
+                    let file = try AVAudioFile(forWriting: target, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+                    try file.write(from: buffer)
+                }
+                paths.append(target.path)
             }
-            let json = try await runSpeech(engine.executable, engine.arguments + [url.path])
+            let json = try await runSpeech(executable, engine.arguments + paths)
             struct Result: Decodable { let text: String }
-            return try JSONDecoder().decode(Result.self, from: Data(json.utf8)).text
+            let lines = json.split(separator: "\n")
+            guard lines.count == paths.count else { throw missing }
+            return try lines.map { try JSONDecoder().decode(Result.self, from: Data($0.utf8)).text }
+                .filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
 }
@@ -216,8 +186,8 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
             _ = try await runSpeech("/usr/bin/say", ["-v", voice, "-o", url.path, "--file-format=WAVE",
                 "--data-format=LEI16@22050", "-f", "-"], stdin: Data(text.utf8))
         case "sherpa":
-            let engine = try Sherpa(device, tts: true)
-            _ = try await runSpeech(engine.executable, engine.arguments + ["--output-filename=" + url.path, " " + text])
+            let engine = try SherpaModel(device, tts: true)
+            _ = try await runSpeech(engine.executable(), engine.arguments + ["--output-filename=" + url.path, " " + text])
         default: throw invalid
         }
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 44, size <= 24 * 1024 * 1024 else { throw missing }
@@ -273,7 +243,10 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
                 #else
                 throw HarnessSetupError(code: "speech_requires_macos26")
                 #endif
-            case "sherpa": stream = try SherpaTranscription(device)
+            case "sherpa":
+                let model = try SherpaModel(device, tts: false)
+                if model.name == "zipformer" { stream = try ZipformerTranscription(model) }
+                else { stream = try SherpaTranscription(model) }
             default: throw invalid
             }
             guard ticket == generation else { stream.cancel(); throw invalid }
@@ -289,7 +262,9 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
             capture?.bytes += pcm.count
             capture?.sequence += 1
             expireCapture(after: 45)
-            return ["text": try current.stream.push(pcm)]
+            let text = try await current.stream.push(pcm)
+            guard capture?.id == id else { throw invalid }
+            return ["text": text]
         case "/capture/finish":
             guard let id, let current = capture, current.id == id, finishing == nil else { throw invalid }
             defer { if capture?.id == id { cancelCapture() } }

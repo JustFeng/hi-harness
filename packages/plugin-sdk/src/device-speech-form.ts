@@ -1,6 +1,59 @@
 import type { PluginUiContext } from './browser.js';
 import type { DeviceProvider, DeviceSpeech } from './device-speech.js';
 
+type LocalModel = Extract<DeviceSpeech, { provider: 'sherpa' }>['model'];
+type Transcriber = Extract<DeviceSpeech, { language: string }>;
+const modelNames: Record<LocalModel, string> = {
+  'sense-voice': 'SenseVoiceSmall',
+  zipformer: 'Zipformer Small',
+  'whisper-base': 'Whisper base',
+  'whisper-small': 'Whisper small',
+  vits: 'VITS',
+  kokoro: 'Kokoro 82M v1.1',
+};
+
+export function deviceLabel(device: DeviceSpeech) {
+  if (device.provider === 'sherpa') return modelNames[device.model];
+  return device.model === 'say' ? device.voice : device.model;
+}
+
+function requirements(model: LocalModel, en: boolean) {
+  const bin = '/opt/homebrew/bin ' + (en ? 'or' : '或') + ' /usr/local/bin';
+  if (model === 'zipformer')
+    return en
+      ? 'Streaming Chinese + English. Install Node and sherpa-onnx-node globally under /opt/homebrew or /usr/local. Select a folder with encoder, decoder and joiner ONNX files and tokens.txt.'
+      : '中英流式识别。在 /opt/homebrew 或 /usr/local 全局安装 Node 和 sherpa-onnx-node。请选择含 encoder、decoder、joiner 三个 ONNX 文件及 tokens.txt 的目录。';
+  const cli =
+    model === 'vits' || model === 'kokoro' ? 'sherpa-onnx-offline-tts' : 'sherpa-onnx-offline';
+  const install = en ? `Requires ${cli} in ${bin}. ` : `需在 ${bin} 安装 ${cli}。`;
+  if (model === 'whisper-base' || model === 'whisper-small') {
+    const name = model.slice('whisper-'.length);
+    return (
+      install +
+      (en
+        ? `Multilingual, on stop. Select a folder with ${name}-encoder[.int8].onnx, ${name}-decoder[.int8].onnx and ${name}-tokens.txt.`
+        : `多语言，停止后转写。请选择含 ${name}-encoder[.int8].onnx、${name}-decoder[.int8].onnx 和 ${name}-tokens.txt 的目录。`)
+    );
+  }
+  if (model === 'kokoro')
+    return (
+      install +
+      (en
+        ? 'Select the Kokoro v1.1 folder with model.int8.onnx or model.onnx, voices.bin, tokens.txt, lexicon-zh.txt, lexicon-us-en.txt and espeak-ng-data.'
+        : '请选择 Kokoro v1.1 目录，含 model.int8.onnx 或 model.onnx，另需 voices.bin、tokens.txt、lexicon-zh.txt、lexicon-us-en.txt 和 espeak-ng-data。')
+    );
+  return (
+    install +
+    (en
+      ? 'Requires tokens.txt beside the model. Select a file if several ONNX files exist. ' +
+        (model === 'sense-voice'
+          ? 'Transcribes on stop.'
+          : 'Also requires lexicon.txt or espeak-ng-data.')
+      : '需同目录的 tokens.txt。多个 ONNX 文件时请指定文件。' +
+        (model === 'sense-voice' ? '停止后转写。' : '还需 lexicon.txt 或 espeak-ng-data。'))
+  );
+}
+
 export type SpeechSelection = {
   active?: DeviceProvider | 'online';
   devices?: DeviceSpeech[];
@@ -43,6 +96,12 @@ export function deviceSpeechForm(
   }
   const mac = saved?.devices?.find((item) => item.provider === 'macos');
   const sherpa = saved?.devices?.find((item) => item.provider === 'sherpa');
+  const paths = new Map<string, string>();
+  const systemOptions = new Map<string, Pick<Transcriber, 'language' | 'translate'>>();
+  for (const item of saved?.devices ?? []) {
+    if (item.provider === 'sherpa') paths.set(item.model, item.path);
+    else if ('language' in item) systemOptions.set(item.model, item);
+  }
   const source = select(
     'speechSource',
     en ? 'Speech provider' : '语音来源',
@@ -59,12 +118,22 @@ export function deviceSpeechForm(
   const engine = select(
     'localModel',
     en ? 'Local model' : '本地模型',
-    asr ? [['sense-voice', 'SenseVoice']] : [['vits', 'VITS']],
+    asr
+      ? [
+          ['sense-voice', modelNames['sense-voice']],
+          ['zipformer', modelNames.zipformer + (en ? ' · Streaming (ZH + EN)' : ' · 中英流式')],
+          ['whisper-base', modelNames['whisper-base'] + (en ? ' · Multilingual' : ' · 多语言')],
+          ['whisper-small', modelNames['whisper-small'] + (en ? ' · Multilingual' : ' · 多语言')],
+        ]
+      : [
+          ['vits', modelNames.vits],
+          ['kokoro', modelNames.kokoro + (en ? ' · ZH + EN' : ' · 中英')],
+        ],
     sherpa?.model,
   );
   const path = field(
     'modelPath',
-    en ? 'Local model directory or ONNX file' : '本地模型目录或 ONNX 文件',
+    en ? 'Local model path' : '本地模型路径',
     document.createElement('input'),
   );
   path.placeholder = '/…/sherpa-onnx-model/';
@@ -132,13 +201,34 @@ export function deviceSpeechForm(
       });
   }
   source.onchange = path.oninput = refresh;
+  let currentModel = engine.value;
+  engine.onchange = () => {
+    paths.set(currentModel, path.value);
+    currentModel = engine.value;
+    path.value = paths.get(currentModel) ?? '';
+    refresh();
+  };
+  if (model && language && translate) {
+    let currentSystem = model.value;
+    model.onchange = () => {
+      systemOptions.set(currentSystem, {
+        language: language.value as Transcriber['language'],
+        translate: translate.value === 'on',
+      });
+      currentSystem = model.value;
+      const options = systemOptions.get(currentSystem);
+      language.value = options?.language ?? (en ? 'en-US' : 'zh-CN');
+      translate.value = options?.translate ? 'on' : 'off';
+      refresh();
+    };
+  }
   return {
     offline: () => source.value !== 'online',
     value(): DeviceSpeech {
       if (source.value === 'sherpa')
         return {
           provider: 'sherpa',
-          model: engine.value as 'sense-voice' | 'vits',
+          model: engine.value as LocalModel,
           path: path.value.trim(),
         };
       if (voice) return { provider: 'macos', model: 'say', voice: voice.value };
@@ -165,18 +255,8 @@ export function deviceSpeechForm(
         hint.textContent = en
           ? 'Offline execution currently requires the Mac desktop app. Windows is not supported yet.'
           : '离线执行目前需要 Mac 桌面应用，Windows 暂未实现。';
-      else if (common) {
-        const cli = asr ? 'sherpa-onnx-offline' : 'sherpa-onnx-offline-tts';
-        hint.textContent = en
-          ? 'Requires ' +
-            cli +
-            ' in /opt/homebrew/bin or /usr/local/bin and tokens.txt beside the model. Select a file if several ONNX files exist. ' +
-            (asr ? 'Transcribes after stopping.' : 'Also requires lexicon.txt or espeak-ng-data.')
-          : '需要在 /opt/homebrew/bin 或 /usr/local/bin 安装 ' +
-            cli +
-            '，模型同目录需有 tokens.txt。多个 ONNX 文件时请指定文件。' +
-            (asr ? '停止录音后转写。' : '还需 lexicon.txt 或 espeak-ng-data。');
-      } else if (asr)
+      else if (common) hint.textContent = requirements(engine.value as LocalModel, en);
+      else if (asr)
         hint.textContent = en
           ? 'macOS 26+ with installed speech resources. Live text stays in the spoken language. Translation requires both offline language packs.'
           : '需 macOS 26 及已安装的识别资源。实时显示原文，结束后翻译需已安装中英离线语言包。';

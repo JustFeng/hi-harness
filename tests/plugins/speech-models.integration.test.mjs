@@ -122,6 +122,34 @@ test('speech providers preserve isolated credentials and device settings across 
         status: 404,
       });
     await save({ enabled: false, device: sherpa });
+    const candidates = asr
+      ? [
+          { ...mac, model: 'transcription', language: 'en-US', translate: false },
+          { ...sherpa, model: 'whisper-base', path: '/models/base' },
+          { ...sherpa, model: 'whisper-small', path: '/models/small' },
+          { ...sherpa, model: 'zipformer', path: 'C:\\models\\zipformer' },
+        ]
+      : [{ ...sherpa, model: 'kokoro', path: '/models/kokoro' }];
+    for (const device of candidates) {
+      await save({ enabled: true, device });
+      const active = await call('/capabilities');
+      assert.deepEqual(active.device, device);
+      if (asr) assert.equal(active.realtime, ['transcription', 'zipformer'].includes(device.model));
+      await assert.rejects(
+        asr
+          ? call('/capture/start', { mode: 'dictation' })
+          : call('/speech/start', { id: randomUUID(), text: 'offline only' }),
+      );
+    }
+    await service.restart();
+    assert.deepEqual((await call('/capabilities')).device, candidates.at(-1));
+    await assert.rejects(
+      save({ enabled: true, device: { ...sherpa, model: asr ? 'kokoro' : 'zipformer' } }),
+      { status: 400 },
+    );
+    await assert.rejects(save({ enabled: true, device: { ...sherpa, path: '../wrong' } }), {
+      status: 400,
+    });
     await save({ enabled: true, device: mac });
     await assert.rejects(save({ enabled: true, device: mac, apiKey: null }), { status: 400 });
     await assert.rejects(
@@ -131,7 +159,7 @@ test('speech providers preserve isolated credentials and device settings across 
     await service.restart();
     const restored = await call('/settings');
     assert.equal(restored.active, 'macos');
-    assert.deepEqual(restored.devices, [mac, sherpa]);
+    assert.deepEqual(restored.devices, [mac, ...candidates.toReversed(), sherpa]);
     assert.equal(restored.profiles.length, 2);
     assert.ok(restored.profiles.every((item) => item.hasApiKey && item.verified));
     for (const key of keys.values()) assert.ok(!JSON.stringify(restored).includes(key));

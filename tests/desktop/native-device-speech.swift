@@ -5,6 +5,71 @@ import Translation
 #endif
 
 @main struct TestDeviceSpeech {
+    // File-layout fixtures exercise argument construction only, never inference.
+    @MainActor static func checkModelDirectories() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func files(_ names: String...) throws {
+            for name in names {
+                let target = dir.appendingPathComponent(name)
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data([42]).write(to: target)
+            }
+        }
+        func model(_ name: String, file: String? = nil) throws -> SherpaModel {
+            let path = file.map { dir.appendingPathComponent($0).path } ?? dir.path
+            return try SherpaModel(["model": name, "path": path], tts: ["vits", "kokoro"].contains(name))
+        }
+        try files("model.onnx", "tokens.txt")
+        let original = try model("sense-voice")
+        precondition(original.arguments.contains("--sense-voice-model=" + dir.resolvingSymlinksInPath().path + "/model.onnx"))
+        precondition((try? model("vits")) == nil && (try? model("kokoro")) == nil)
+        try files("lexicon.txt")
+        let vits = try model("vits")
+        precondition(vits.arguments.contains { $0.hasPrefix("--vits-lexicon=") })
+        try files("base-encoder.int8.onnx", "base-decoder.int8.onnx", "small-tokens.txt")
+        precondition((try? model("whisper-base")) == nil && (try? model("whisper-small")) == nil)
+        precondition((try? model("sense-voice")) == nil)
+        let explicit = try model("sense-voice", file: "model.onnx")
+        precondition(explicit.arguments == original.arguments)
+        try files("base-tokens.txt", "small-encoder.onnx", "small-decoder.onnx")
+        for size in ["base", "small"] {
+            let whisper = try model("whisper-" + size)
+            precondition(whisper.arguments.contains { $0.hasPrefix("--whisper-decoder=") && $0.contains(size + "-decoder") })
+            precondition(whisper.arguments.contains("--whisper-task=transcribe"))
+            let bytes = 65 * 32000 + 2
+            let parts = whisper.waveRanges(bytes: bytes)
+            precondition(parts.count == 3 && parts.first?.lowerBound == 0 && parts.last?.upperBound == bytes)
+            precondition(parts.allSatisfy { $0.count.isMultiple(of: 2) && $0.count <= 29 * 32000 })
+            precondition(zip(parts, parts.dropFirst()).allSatisfy { $0.upperBound == $1.lowerBound })
+        }
+        try files("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx")
+        precondition((try? model("zipformer")) == nil)
+        try files("joiner-epoch-99-avg-1.int8.onnx")
+        let zipformer = try model("zipformer")
+        precondition(zipformer.arguments.map { URL(fileURLWithPath: $0).lastPathComponent } ==
+            ["encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"])
+        if let node = ProcessInfo.processInfo.environment["HH_TEST_NODE"],
+           let module = ProcessInfo.processInfo.environment["HH_TEST_STREAM_FIXTURE"] {
+            let stream = try ZipformerTranscription(zipformer, node: node, module: module)
+            defer { stream.cancel() }
+            let first = try await stream.push(Data([0, 128, 0, 64]))
+            let second = try await stream.push(Data(count: 48000))
+            let final = try await stream.finish()
+            precondition(first == "partial 2" && second == "partial 24002" && final == "final 28802")
+            print("streaming transport fixture passed")
+        }
+        try files("voices.bin", "lexicon-us-en.txt", "lexicon-zh.txt", "espeak-ng-data/phontab",
+                  "espeak-ng-data/phonindex", "espeak-ng-data/phondata")
+        precondition((try? model("kokoro")) == nil && (try? model("vits", file: "model.onnx")) == nil)
+        try files("espeak-ng-data/intonations", "number-zh.fst", "model.int8.onnx")
+        let kokoro = try model("kokoro")
+        precondition(kokoro.arguments.contains { $0.hasPrefix("--kokoro-model=") && $0.hasSuffix("/model.int8.onnx") })
+        precondition(kokoro.arguments.contains { $0.hasPrefix("--tts-rule-fsts=") && $0.hasSuffix("/number-zh.fst") })
+        precondition(kokoro.arguments.contains("--sid=3"))
+    }
+
     @MainActor static func main() async throws {
         let speech = DeviceSpeech()
         defer { speech.stop() }
@@ -17,10 +82,11 @@ import Translation
         }
         let output: [String: Any] = ["id": UUID().uuidString, "text": "Testing offline speech."]
         if CommandLine.arguments.count == 1 {
-            for model in ["sense-voice", "vits"] {
+            try await checkModelDirectories()
+            for model in ["sense-voice", "zipformer", "whisper-base", "whisper-small", "vits", "kokoro"] {
                 let missing = ["provider": "sherpa", "model": model, "path": "/missing-\(UUID().uuidString).onnx"]
-                try await expectFailure(["speech_engine_missing", "speech_resources_missing"]) {
-                    try await request(model == "vits" ? "/speech/start" : "/capture/start", device: missing, body: output)
+                try await expectFailure(["speech_model_invalid"]) {
+                    try await request(["vits", "kokoro"].contains(model) ? "/speech/start" : "/capture/start", device: missing, body: output)
                 }
             }
             let voices = try await request("/voices") as! [String]

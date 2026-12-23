@@ -1,4 +1,9 @@
-import { deviceSpeechForm, selectedDevice, type SpeechSelection } from './device-speech-form.js';
+import {
+  deviceLabel,
+  deviceSpeechForm,
+  selectedDevice,
+  type SpeechSelection,
+} from './device-speech-form.js';
 import { mediaServices, type MediaKind, type MediaService } from './media-providers.js';
 import type { PluginUiModule } from './browser.js';
 import type { JsonValue } from '@hi-harness/contracts';
@@ -146,7 +151,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         summary.textContent = [
           locale === 'en' ? 'Offline' : '离线',
           source,
-          current.enabled ? ('voice' in device ? device.voice : device.model) : t.disabled,
+          current.enabled ? deviceLabel(device) : t.disabled,
         ].join(' · ');
       } else if (image && !current?.enabled) {
         summary.textContent = nativeAvailable ? native : t.unset;
