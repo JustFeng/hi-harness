@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { accountRequest, rememberIdentity } from '../src/renderer/host/account-client.ts';
 import { deviceClient } from '../src/renderer/host/chat-client.ts';
 import { MultiDeviceAccessSettings } from '../src/renderer/pages/settings/multi-device-access.tsx';
+import { HubSettingsForm } from '../src/renderer/pages/settings/multi-device-forms.tsx';
 import { saveDesktopLanguage, t } from '../src/renderer/i18n/locale.ts';
 const root = createRoot(document.querySelector('#root'));
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,6 +54,17 @@ const toggle = (section) => section().querySelector('[role=switch]');
 const config = (section) => section().querySelector('.multi-device-configure');
 const qr = () => find('.multi-device-qr-frame img');
 const panel = () => find('dialog[open]');
+function checkRelaySwitch(expected, locked = false) {
+  const control = toggle(panel);
+  const hint = t(locked ? 'settings.devices.forceRelayLocked' : 'settings.devices.forceRelayHint');
+  if (
+    control?.getAttribute('aria-checked') !== String(expected) ||
+    control.disabled !== locked ||
+    control.getAttribute('aria-label') !== t('settings.devices.forceRelay') ||
+    document.getElementById(control.getAttribute('aria-describedby'))?.textContent !== hint
+  )
+    throw Error('Incorrect Hub relay preference or guidance');
+}
 const visibleCode = (transport) => {
   const title = t('settings.devices.qrTitle.' + transport);
   const image = qr();
@@ -136,6 +148,8 @@ for (const lang of ['zh-CN', 'en']) {
     );
     field('relayUrl', __TEST_RELAY__.url);
     field('hostToken', __TEST_RELAY__.token);
+    checkRelaySwitch(false);
+    await switchTo(panel, true);
     button('saveAndEnable').click();
     await wait(
       'Hub saved and paired in one step',
@@ -146,6 +160,8 @@ for (const lang of ['zh-CN', 'en']) {
     const input = await wait('saved Hub setup', () => find('input[name=hostToken]'));
     if (input.value || input.placeholder !== t('settings.devices.tokenSaved'))
       throw Error('Host Token was echoed');
+    checkRelaySwitch(true);
+    await switchTo(panel, false);
     await closeDialog();
   }
   if (!find('.multi-device-name').textContent.includes('家里 Mac'))
@@ -158,6 +174,16 @@ for (const lang of ['zh-CN', 'en']) {
   await closeDialog();
   await switchTo(direct, true);
   await switchTo(hub, true);
+  config(hub).click();
+  await wait('Hub relay preference', () => find('input[name=hostToken]'));
+  const forceRelay = lang === 'en';
+  checkRelaySwitch(!forceRelay);
+  await switchTo(panel, forceRelay);
+  button('saveHub').click();
+  await wait('Hub preference saved', () => !panel());
+  const saved = (await deviceClient.directAccessStatus()).hub;
+  if (saved.forceRelay !== forceRelay || !saved.enabled || !saved.tokenConfigured)
+    throw Error('Hub preference was not saved independently of its credentials and enablement');
   await wait('hub connected', () =>
     hub().textContent.includes(t('settings.devices.hub.connected')),
   );
@@ -204,6 +230,10 @@ for (const lang of ['zh-CN', 'en']) {
   await closeDialog();
   await switchTo(hub, false);
   if (!button('add').disabled) throw Error('Disabling the last channel left pairing enabled');
+  config(hub).click();
+  await wait('disabled Hub configuration', () => find('input[name=hostToken]'));
+  checkRelaySwitch(forceRelay);
+  await closeDialog();
 }
 // This QR opens the public certificate on the selected listener, independently of any invitation.
 const rootSection = () => find('.multi-device-root');
@@ -587,5 +617,34 @@ try {
   deviceClient.revokeDevice = revokeDevice;
   deviceClient.listDevices = listDevices;
   deviceClient.pushSettings = pushSettings;
+}
+// Old Runtimes reject unknown fields. Deployment policy must not become a local preference.
+for (const lang of ['zh-CN', 'en']) {
+  await saveDesktopLanguage(lang);
+  for (const locked of [false, true]) {
+    let update;
+    root.render(
+      <HubSettingsForm
+        key={lang + locked}
+        hub={{
+          relayUrl: 'https://hub.example.com',
+          tokenConfigured: true,
+          ...(locked ? { forceRelay: true, forceRelayLocked: true } : {}),
+        }}
+        save={async (input) => {
+          update = input;
+          return true;
+        }}
+        onClose={() => root.render(null)}
+      />,
+    );
+    await wait('Hub compatibility form', () => button('saveHub'));
+    if (locked) checkRelaySwitch(true, true);
+    else if (toggle(panel)) throw Error('Legacy Runtime offered an unsupported Hub preference');
+    button('saveHub').click();
+    await wait('Hub compatibility save', () => update);
+    if ('forceRelay' in update) throw Error('Saved an unavailable Hub preference');
+    await closeDialog();
+  }
 }
 await fetch('/done');

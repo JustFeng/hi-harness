@@ -8,7 +8,9 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 当 Hub、Runtime 和配对客户端都支持时，Runtime 才按需加载可选的 `@roamhq/wrtc` 原生模块，通过加密会话协商 WebRTC 数据通道。旧版、模块不可用或无法建立点对点连接时继续使用 Hub 中继。
 
-在 `hh.json` 的 `gateway.hubAccess` 下设置 `forceRelay: true`，或在启动 Runtime 前设置环境变量 `HH_HUB_FORCE_RELAY=1`，可以跳过打洞并强制中继。Hub 运营方也可以强制中继。仅设置传输策略不会开启 Hub 访问。
+桌面端在 Hub 配置中开启「强制使用中继」后，Runtime 保存该选择并重新连接已启用的 Hub。旧版客户端保存其他设置时保留此选择。仅设置传输策略不会开启 Hub 访问。
+
+在 `hh.json` 的 `gateway.hubAccess` 下设置 `forceRelay: true`，或在启动 Runtime 前设置环境变量 `HH_HUB_FORCE_RELAY=1`，可以锁定强制中继。部署限制解除后，Runtime 恢复此前保存的选择。Hub 运营方也可以独立强制中继。
 
 默认仅尝试本机地址，不会向第三方 STUN 服务发起请求。需要在 NAT 后发现公网映射时，在同一配置下设置 `stunUrl`，或使用进程环境变量 `HH_HUB_STUN_URL=stun:stun.example.com:3478`，把示例地址换成你信任的 STUN 服务。双方会向该服务发送探测请求，协商时双方可获知对方的候选地址。以上环境变量优先于配置文件。
 

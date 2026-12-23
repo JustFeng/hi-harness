@@ -487,6 +487,7 @@ test(
       assert.equal((await get()).hub.state, state);
     };
     assert.equal((await get()).hub.relayUrl, '');
+    assert.equal((await get()).hub.forceRelay, false);
     for (const body of [{ hub }, { tls: { source: 'self_signed' } }, { serviceName: 'New' }]) {
       await api(host, settings, body, 403);
       await save(body, 403, false);
@@ -496,6 +497,9 @@ test(
     await save({ serviceName: 'bad\nname' }, 400);
     assert.equal((await save({ serviceName: ' 家里 Mac ' })).hostName, '家里 Mac');
     await save({ hub, enabled: true }, 400);
+    await save({ hub: { ...hub, forceRelay: 'false' } }, 400);
+    await save({ hub: { ...hub, forceRelayLocked: true } }, 400);
+    await save({ hub: { ...hub, stunUrl: 'stun:example.com' } }, 400);
     await save({ hub: { ...hub, relayUrl: 'http://invalid.example' } }, 400);
     await save({ hub: { ...hub, hostToken: host } }, 400);
     await save({ hub: { ...hub, hostToken: owner.token } }, 400);
@@ -507,6 +511,8 @@ test(
     await waitFor('reconnecting');
     await api(owner.token, 'devices/pairing', { transport: 'hub' }, 503);
     await save({ hub: { hostToken: relay.hostToken } });
+    await waitFor('connected');
+    assert.equal((await save({ hub: { forceRelay: true } })).hub.forceRelay, true);
     await waitFor('connected');
     const first = await save({
       enabled: true,
@@ -586,6 +592,10 @@ test(
     await start();
     await waitFor('connected');
     const restored = await get();
+    // Older clients update URL, credentials and enabled state without sending a relay preference.
+    assert.equal(restored.hub.forceRelay, true);
+    assert.equal((await save({ hub: { forceRelay: false } })).hub.forceRelay, false);
+    await waitFor('connected');
     assert.equal(restored.hostName, '家里 Mac');
     assert.equal(restored.tlsSource, 'imported');
     assert.equal(restored.listening, true);
@@ -663,7 +673,17 @@ test(
     assert.deepEqual((await get()).selfSignedRoot, first.selfSignedRoot);
     await assert.rejects(stat(importedKey), { code: 'ENOENT' });
     await service.stop();
+    config.gateway.hubAccess = { ...defaults, forceRelay: true };
     await start();
+    const locked = (await get()).hub;
+    assert.equal(locked.forceRelay, true);
+    assert.equal(locked.forceRelayLocked, true);
+    await save({ hub: { forceRelay: false } }, 403);
+    await save({ hub: { enabled: false, forceRelay: true } });
+    await service.stop();
+    config.gateway.hubAccess = defaults;
+    await start();
+    assert.equal((await get()).hub.forceRelay, false);
     assert.equal((await get()).hub.enabled, false);
     assert.equal((await get()).listening, true);
     assert.deepEqual((await get()).selfSignedRoot, first.selfSignedRoot);

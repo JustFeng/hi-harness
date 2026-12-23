@@ -40,6 +40,8 @@ export async function createRemoteAccessManager(
   const disabledByHost = defaults.enabled === false;
   let enabled = !disabledByHost && (overrides.enabled ?? Boolean(relayUrl));
   let hostToken = overrides.hostToken;
+  const forceRelayLocked = defaults.forceRelay === true;
+  let preferRelay = overrides.forceRelay === true;
   function tokenFor(url: string, token: string | undefined) {
     const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
     if (value && options.isAccountToken(value))
@@ -130,7 +132,7 @@ export async function createRemoteAccessManager(
       relayUrl,
       secureHost: remote.host,
       ...(token ? { relayAuthToken: token } : {}),
-      forceHubRelay: defaults.forceRelay === true,
+      forceHubRelay: forceRelayLocked || preferRelay,
       ...(defaults.stunUrl ? { stunUrl: defaults.stunUrl } : {}),
       async createHubPeer(iceServers) {
         // Load native bindings only after both peers agree to try ICE. A rejected
@@ -163,6 +165,8 @@ export async function createRemoteAccessManager(
     if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
     if (disabledByHost && update.enabled)
       throw new ApplicationError('forbidden', 'Hub access is disabled by the host');
+    if (forceRelayLocked && update.forceRelay === false)
+      throw new ApplicationError('forbidden', 'The host requires Hub relay');
     let url: string;
     try {
       url = relayOrigin(update.relayUrl ?? relayUrl, defaults);
@@ -175,20 +179,31 @@ export async function createRemoteAccessManager(
     const token = update.hostToken ?? hostToken;
     tokenFor(url, token);
     const nextEnabled = update.enabled ?? enabled;
+    // Preserve the user's preference when a deployment temporarily mandates relay.
+    const nextPreferRelay = forceRelayLocked ? preferRelay : (update.forceRelay ?? preferRelay);
     const remote = nextEnabled ? await ensureHost() : undefined;
     await writePrivateTextFile(
       settingsFile,
       JSON.stringify({
         enabled: nextEnabled,
+        ...(nextPreferRelay ? { forceRelay: true } : {}),
         ...(token !== undefined || url !== defaultUrl ? { relayUrl: url } : {}),
         ...(token !== undefined ? { hostToken: token } : {}),
       }) + '\n',
     );
-    if (agent && nextEnabled && url === relayUrl && token === hostToken) return;
+    if (
+      agent &&
+      nextEnabled &&
+      url === relayUrl &&
+      token === hostToken &&
+      nextPreferRelay === preferRelay
+    )
+      return;
     stopHub();
     enabled = nextEnabled;
     relayUrl = url;
     hostToken = token;
+    preferRelay = nextPreferRelay;
     if (remote && !stopped) connect(remote);
   }
   function active() {
@@ -209,6 +224,8 @@ export async function createRemoteAccessManager(
       enabled,
       relayUrl,
       tokenConfigured: Boolean(hostToken || (relayUrl === defaultUrl && defaults.relayToken)),
+      forceRelay: forceRelayLocked || preferRelay,
+      ...(forceRelayLocked ? { forceRelayLocked } : {}),
       state,
       ...(builtin ? { hostId: builtin.host.hostId } : {}),
     }),
