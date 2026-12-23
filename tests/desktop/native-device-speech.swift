@@ -28,6 +28,25 @@ import Translation
         try files("lexicon.txt")
         let vits = try model("vits")
         precondition(vits.arguments.contains { $0.hasPrefix("--vits-lexicon=") })
+        let legacyHelp = "  --vits-data-dir             : Path to the directory containing dict for espeak-ng. If it is given, --vits-lexicon is ignored."
+        let currentHelp = "  --vits-data-dir             : Deprecated. Ignored since v2.0.0: espeak-ng is no longer used."
+        try vits.validateVitsFrontend(help: currentHelp)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("lexicon.txt"))
+        try files("espeak-ng-data/phontab", "espeak-ng-data/phonindex", "espeak-ng-data/phondata")
+        precondition((try? model("vits")) == nil)
+        try files("espeak-ng-data/intonations")
+        let piper = try model("vits")
+        try piper.validateVitsFrontend(help: legacyHelp)
+        for help in [currentHelp, "", "  --kokoro-data-dir : Path for espeak-ng."] {
+            do {
+                try piper.validateVitsFrontend(help: help)
+                fatalError("Unsupported eSpeak-only VITS directory was accepted")
+            } catch let error as HarnessSetupError {
+                precondition(error.code == "speech_vits_lexicon_required")
+            }
+        }
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("espeak-ng-data"))
+        try files("lexicon.txt")
         try files("base-encoder.int8.onnx", "base-decoder.int8.onnx", "small-tokens.txt")
         precondition((try? model("whisper-base")) == nil && (try? model("whisper-small")) == nil)
         precondition((try? model("sense-voice")) == nil)
@@ -81,6 +100,22 @@ import Translation
             catch let error as HarnessSetupError { precondition(codes.contains(error.code)) }
         }
         let output: [String: Any] = ["id": UUID().uuidString, "text": "Testing offline speech."]
+        if CommandLine.arguments.dropFirst().first == "--synthesize" {
+            let config: [String: Any] = ["provider": "sherpa", "model": "vits", "path": CommandLine.arguments[2]]
+            let body: [String: Any] = ["id": UUID().uuidString, "text": "你好，今天天气很好。我们现在测试语音合成。"]
+            let reply = try await request("/speech/start", device: config, body: body) as! [String: String]
+            let bytes = Data(base64Encoded: reply["audio"]!)!
+            let outputURL = URL(fileURLWithPath: CommandLine.arguments[3])
+            try bytes.write(to: outputURL)
+            let file = try AVAudioFile(forReading: outputURL)
+            precondition(Double(file.length) > file.processingFormat.sampleRate * 0.5)
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+            try file.read(into: buffer)
+            let samples = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            precondition(samples.contains { abs($0) > 0.01 })
+            print("VITS returned non-silent audio")
+            return
+        }
         if CommandLine.arguments.count == 1 {
             try await checkModelDirectories()
             for model in ["sense-voice", "zipformer", "whisper-base", "whisper-small", "vits", "kokoro"] {
@@ -114,8 +149,11 @@ import Translation
         // Optional local acceptance uses preinstalled assets, never a model download.
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: CommandLine.arguments[1]), commonFormat: .pcmFormatInt16, interleaved: true)
         precondition(file.processingFormat.sampleRate == 16000 && file.processingFormat.channelCount == 1)
-        let config: [String: Any] = ["provider": "macos", "language": CommandLine.arguments[2],
-                                     "model": CommandLine.arguments[3], "translate": false]
+        let kind = CommandLine.arguments[3]
+        let translate = CommandLine.arguments.last == "--translate"
+        let config: [String: Any] = kind == "sense-voice"
+            ? ["provider": "sherpa", "model": kind, "path": CommandLine.arguments[4]]
+            : ["provider": "macos", "language": CommandLine.arguments[2], "model": kind, "translate": translate]
         let first = try await request("/capture/start", device: config) as! [String: Any]
         _ = try await request("/capture/cancel", body: first)
         try await expectFailure(["speech_session_invalid"]) { try await request("/capture/finish", body: first) }
@@ -133,7 +171,17 @@ import Translation
             try await Task.sleep(nanoseconds: 100_000_000)
         }
         let reply = try await request("/capture/finish", body: ["id": id]) as! [String: String]
-        precondition(partial && !reply["text"]!.isEmpty)
+        let text = reply["text"]!.lowercased()
+        if kind == "sense-voice" {
+            precondition(!partial && text.contains("天气"))
+            print("SenseVoice recognized the expected words")
+            return
+        }
+        precondition(partial && !text.isEmpty)
+        if translate {
+            precondition(text.contains(CommandLine.arguments[2] == "zh-CN" ? "apple" : "苹果"))
+            print("offline translation returned the expected target language")
+        }
         print("progressive and final recognition passed")
     }
 }

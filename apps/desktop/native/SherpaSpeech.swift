@@ -94,6 +94,19 @@ struct SherpaModel {
         return binary
     }
 
+    // The 2.x CLI still accepts --vits-data-dir but ignores it. Only allow an
+    // eSpeak-only directory when the installed command advertises active support.
+    func validateVitsFrontend(help: String) throws {
+        guard arguments.contains(where: { $0.hasPrefix("--vits-data-dir=") }) else { return }
+        let option = help.split(separator: "\n").first {
+            $0.split(whereSeparator: \.isWhitespace).first == "--vits-data-dir"
+        }?.lowercased()
+        guard let option, option.contains("espeak-ng"), !option.contains("deprecated"),
+              !option.contains("ignored since") else {
+            throw HarnessSetupError(code: "speech_vits_lexicon_required")
+        }
+    }
+
     // sherpa's Whisper recognizer discards frames past 29.5 s per WAV. Balance the
     // segments to avoid a tiny final fragment, then decode them all in one CLI call.
     func waveRanges(bytes: Int) -> [Range<Int>] {

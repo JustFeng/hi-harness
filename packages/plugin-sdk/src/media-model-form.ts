@@ -86,6 +86,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       [title, description] = definition[locale];
     const services = mediaServices(definition.kind, definition.services);
     const image = definition.kind === 'image';
+    const speechChanged = () =>
+      window.dispatchEvent(
+        new CustomEvent('hh-speech-settings-changed', { detail: definition.kind }),
+      );
     const native = locale === 'en' ? 'Use GPT built-in image generation' : '使用 GPT 内置生图';
     const sourceLabel = locale === 'en' ? 'Image source' : '生图来源';
     const external = locale === 'en' ? 'Use external provider' : '使用外部供应商';
@@ -204,7 +208,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
                 }),
           });
           render(value);
-          window.dispatchEvent(new Event('hh-speech-settings-changed'));
+          speechChanged();
         } catch {
           modelToggle.checked = Boolean(current?.enabled);
           notify(summary, t.saveFailed, 'danger', true);
@@ -249,6 +253,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         <p role="status" aria-live="polite"></p></div>
         <footer class="settings-form-actions"><button type="button" class="media-model-clear" data-clear>${t.clear}</button><button type="button" data-cancel>${t.cancel}</button><button type="submit"></button></footer></form>`;
       const form = modal.querySelector('form')!;
+      if (definition.deviceSpeech && !image) {
+        modal.classList.add('speech-model-dialog');
+        form.classList.add('settings-form-layout');
+      }
       const key = form.elements.namedItem('key') as HTMLInputElement;
       const provider = form.elements.namedItem('provider') as HTMLSelectElement;
       const builtinChoice = form.querySelector<HTMLInputElement>('[value="native"]');
@@ -356,7 +364,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       };
       const choice = modal.querySelector<HTMLElement>('[data-choice]')!;
       const enableRow = modal.querySelector<HTMLElement>('[data-enabled]')!;
-      const status = modal.querySelector('[role=status]')!;
+      const status = form.querySelector('p[role=status]')!;
       const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
       const reload = form.querySelector<HTMLButtonElement>('[data-reload]')!;
       const clear = form.querySelector<HTMLButtonElement>('[data-clear]')!;
@@ -466,8 +474,12 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         if (previewStatus) previewStatus.textContent = '';
         previewButton?.removeAttribute('aria-busy');
       }
-      form.addEventListener('change', stopPreview);
-      form.addEventListener('input', stopPreview);
+      function fieldChanged() {
+        stopPreview();
+        if (local) status.textContent = '';
+      }
+      form.addEventListener('change', fieldChanged);
+      form.addEventListener('input', fieldChanged);
       if (previewButton)
         previewButton.onclick = async () => {
           if (preview) {
@@ -550,10 +562,22 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               void op.audio!.play().catch(reject);
             });
             if (!op.cancelled) stopPreview();
-          } catch {
+          } catch (error) {
             if (!op.cancelled) {
               previewCache.delete(cacheKey);
               stopPreview();
+              const code = error instanceof Error ? error.message : error;
+              if (device && code === 'speech_vits_lexicon_required') {
+                notify(
+                  previewStatus!,
+                  locale === 'en'
+                    ? 'VITS needs a matching lexicon.txt with this CLI. sherpa-onnx 2.x ignores espeak-ng-data.'
+                    : '当前引擎需要匹配的 VITS 词典 lexicon.txt。sherpa-onnx 2.x 会忽略 espeak-ng-data。',
+                  'danger',
+                  true,
+                );
+                return;
+              }
               notify(
                 previewStatus!,
                 device && previewPhase === 'request'
@@ -609,6 +633,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           realtimeModel.parentElement!.style.display =
             !officialOpenAi() &&
             (provider.value === 'custom' ||
+              !serviceFor(url.value.trim()) ||
               definition.services?.some(
                 (service) => service.url.replace(/\/+$/, '') === url.value.replace(/\/+$/, ''),
               ))
@@ -727,7 +752,12 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         previewCache.clear();
         credentialGeneration++;
       });
-      key.oninput = url.oninput = () => {
+      key.oninput = invalidate;
+      url.oninput = () => {
+        if (local) {
+          speechDefaults();
+          key.placeholder = profile()?.hasApiKey ? t.savedKey : 'API Key';
+        }
         invalidate();
       };
       model.onchange = refresh;
@@ -750,7 +780,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       };
       async function apply(body: Record<string, JsonValue>) {
         const result = await ctx.client.request('POST', '/settings', body);
-        if (!image) window.dispatchEvent(new Event('hh-speech-settings-changed'));
+        if (!image) speechChanged();
         if (modal.open) {
           render(result);
           end();
@@ -788,12 +818,15 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         e.stopPropagation();
         if (submit.disabled) return;
         const device = local?.offline() ? local.value() : undefined;
-        if (device?.provider === 'sherpa' && !/^(?:\/|[a-z]:[\\/])[^\0\r\n]+$/i.test(device.path)) {
+        if (
+          device?.provider === 'sherpa' &&
+          (device.path.length > 4096 || !/^(?:\/|[a-z]:[\\/])[^\0\r\n]+$/i.test(device.path))
+        ) {
           notify(
             status,
             locale === 'en'
-              ? 'Enter the absolute path to a local model directory or ONNX file.'
-              : '请填写已有模型目录或 ONNX 文件的绝对路径。',
+              ? 'Enter an absolute path to a local model directory or ONNX file (up to 4096 characters).'
+              : '请填写本地模型目录或 ONNX 文件的绝对路径，最多 4096 个字符。',
             'danger',
             true,
           );

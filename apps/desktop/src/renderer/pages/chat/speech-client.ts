@@ -70,11 +70,23 @@ async function refresh() {
   }
 }
 const snapshot = () => current;
+function settingsChanged(event: Event) {
+  // Do not start a session with the previous model while the new settings load.
+  const kind = (event as CustomEvent).detail;
+  if (kind === 'asr') {
+    const { inputDevice: _, ...rest } = current;
+    publish({ ...rest, dictation: false, realtime: false });
+  } else if (kind === 'tts') {
+    const { outputDevice: _, ...rest } = current;
+    publish({ ...rest, tts: false });
+  } else publish(empty);
+  void refresh();
+}
 function subscribe(observer: () => void) {
   observers.add(observer);
   if (observers.size === 1) {
     window.addEventListener('focus', refresh);
-    window.addEventListener('hh-speech-settings-changed', refresh);
+    window.addEventListener('hh-speech-settings-changed', settingsChanged);
     window.addEventListener('hh-identity-changed', refresh);
   }
   if (!loaded || owner !== desktopIdentity()) {
@@ -85,7 +97,7 @@ function subscribe(observer: () => void) {
     observers.delete(observer);
     if (!observers.size) {
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('hh-speech-settings-changed', refresh);
+      window.removeEventListener('hh-speech-settings-changed', settingsChanged);
       window.removeEventListener('hh-identity-changed', refresh);
       loaded = false;
       generation++;

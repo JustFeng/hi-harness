@@ -264,6 +264,25 @@ dialog.settings-form-dialog.connector-market {
   gap: 10px;
   min-width: 0;
 }
+.speech-model-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.speech-model-dialog > .settings-form-layout {
+  min-height: 0;
+}
+/* Keep persistent speech validation messages clear of the form actions. */
+dialog.speech-model-dialog > [data-slot='toast-region'] {
+  position: relative;
+  inset: auto;
+  translate: none;
+  flex: none;
+  margin: 0 auto 16px;
+}
+dialog.speech-model-dialog > [data-slot='toast-region'] [data-slot='toast'] {
+  position: relative;
+  inset: auto;
+}
 .media-model-title [data-model-icon] {
   display: inline-flex;
   flex: none;

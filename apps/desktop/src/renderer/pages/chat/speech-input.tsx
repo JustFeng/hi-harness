@@ -78,11 +78,17 @@ export function SpeechInput({
   }, []);
   useEffect(() => {
     const cancel = () => release(false);
-    window.addEventListener('hh-speech-settings-changed', cancel);
+    const settingsChanged = (event: Event) => {
+      const kind = (event as CustomEvent).detail;
+      if (kind === 'tts') return;
+      release(kind === 'asr');
+      setError('');
+    };
+    window.addEventListener('hh-speech-settings-changed', settingsChanged);
     window.addEventListener('pagehide', cancel);
     window.addEventListener('hh-identity-changed', cancel);
     return () => {
-      window.removeEventListener('hh-speech-settings-changed', cancel);
+      window.removeEventListener('hh-speech-settings-changed', settingsChanged);
       window.removeEventListener('pagehide', cancel);
       window.removeEventListener('hh-identity-changed', cancel);
     };
@@ -172,7 +178,7 @@ export function SpeechInput({
         release(false);
         setError(
           capabilities.inputDevice
-            ? deviceSpeechError(error)
+            ? deviceSpeechError(error, capabilities.inputDevice)
             : t('desktop.speech.permissionFailed'),
         );
       }
