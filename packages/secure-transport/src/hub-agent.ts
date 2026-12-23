@@ -1,9 +1,13 @@
+import { randomBytes } from 'node:crypto';
+import { createPeerSession } from './peer-session.js';
+import type { HubPeerOptions } from './hub-peer.js';
 import { isIP } from 'node:net';
 import { WebSocket as Socket } from 'ws';
 import type { SecureHost } from './server.js';
 import { relayOrigin, type RelayPolicy } from './pairing.js';
 export type HubState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-interface HubOptions extends RelayPolicy {
+interface HubOptions extends RelayPolicy, HubPeerOptions {
+  stunUrl?: string;
   relayUrl: string;
   secureHost: SecureHost;
   relayAuthToken?: string;
@@ -31,6 +35,9 @@ export function connectHostToHub({
   relayUrl,
   secureHost,
   relayAuthToken,
+  createHubPeer,
+  forceHubRelay,
+  stunUrl,
   WebSocketImpl = Socket,
   reconnectDelayMs = 1500,
   maxReconnectDelayMs = 10_000,
@@ -43,6 +50,7 @@ export function connectHostToHub({
 }: HubOptions) {
   const wsBase = relayOrigin(relayUrl, policy).replace(/^http/, 'ws');
   const qs = new URLSearchParams({ role: 'host', hostId: secureHost.hostId });
+  if (createHubPeer || forceHubRelay) qs.set('pathVersion', '1');
   const targetUrl = `${wsBase}/v1/relay/host?${qs.toString()}`;
 
   let socket: Socket | null = null;
@@ -127,6 +135,8 @@ export function connectHostToHub({
     socket = ws;
     alive = false;
     let closedThisSocket = false;
+    let hubForce: boolean | undefined;
+    let pathCount = 0;
 
     const cleanupAndReconnect = () => {
       if (closedThisSocket) return;
@@ -208,6 +218,15 @@ export function connectHostToHub({
       }
 
       if (!packet) return;
+      if (
+        packet.kind === 'path_policy' &&
+        typeof packet.forceRelay === 'boolean' &&
+        hubForce === undefined &&
+        (createHubPeer || forceHubRelay)
+      ) {
+        hubForce = packet.forceRelay;
+        return;
+      }
       if (packet.kind === 'pong') {
         onPong();
         return;
@@ -228,7 +247,12 @@ export function connectHostToHub({
           kind: 'rpc_res',
           reqId: packet.reqId,
           status: result.status,
-          envelope: result.body,
+          envelope:
+            hubForce !== undefined &&
+            packet.envelope?.type === 'client_hello' &&
+            result.status === 200
+              ? { ...result.body, pathVersion: 1 }
+              : result.body,
         });
         return;
       }
@@ -238,6 +262,27 @@ export function connectHostToHub({
         if (streams.has(streamId)) return;
         const attached = secureHost.attachSyncStream({
           clientIp,
+          openPath(deviceId) {
+            if (socket !== ws || hubForce === undefined || pathCount >= 64) return;
+            const connectionId = randomBytes(12).toString('hex');
+            pathCount++;
+            return createPeerSession(
+              {
+                ...(createHubPeer ? { createHubPeer } : {}),
+                forceHubRelay: hubForce || !!forceHubRelay,
+              },
+              {
+                deviceId,
+                secureHost,
+                ...(stunUrl ? { stunUrl } : {}),
+                report(state) {
+                  if (state === 'closed') pathCount--;
+                  if (!stopped && socket === ws)
+                    sendJson({ kind: 'path_state', connectionId, deviceId, state });
+                },
+              },
+            );
+          },
           send(envelope) {
             sendJson({ kind: 'stream_frame', streamId, envelope });
           },
