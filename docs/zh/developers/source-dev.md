@@ -82,7 +82,9 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 
 默认没有配置公共 STUN 服务器。双方仍可尝试彼此可达的地址。跨网络探测时，在 Runtime 设置 `HH_HUB_STUN_URL=stun:stun.example.com:3478`，或在 `hh.json` 中设置 `gateway.hubAccess.stunUrl`。请把示例地址换成双方都能访问且值得信任的 STUN 服务器。协商时双方会交换网络地址，STUN 服务也能看到请求的来源地址。
 
-如需跳过探测，让 Hub 连接始终使用中继，请按作用范围选择以下设置，重启对应服务后让客户端重新连接。
+用户可以在电脑的 Hub 配置或手机上打开 **强制使用中继**。任一端开启后，该连接都会跳过点对点探测，包括 STUN 请求。Runtime 强制中继时，桌面开关会锁定。解除限制后，桌面会恢复用户原先的选择。
+
+如需在部署时强制中继，请按作用范围选择以下设置，重启对应服务后让客户端重新连接。
 
 - **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`，或将 `gateway.hubAccess.forceRelay` 设为 `true`。Runtime 环境变量优先于对应的文件配置。
 - **自建 Hub 的所有连接** — 在 Hub 设置 `HUB_FORCE_RELAY=1`，或用 `pnpm hub:start --force-relay` 启动。Hub 和 Runtime 中任一方要求强制中继，连接就会使用中继。

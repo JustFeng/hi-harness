@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PairingScanner } from './PairingScanner';
+import { HubRelaySwitch } from './HubRelaySwitch';
 import { SavedLogins, methodLabel } from './SavedLogins';
 import { SwitchLoginButton } from './SwitchLoginButton';
 import * as Clipboard from 'expo-clipboard';
@@ -583,6 +584,7 @@ export function ConnectionFlowScreen({
           <PrivacyPolicy />
         </View>
 
+        <HubRelaySwitch />
         {!onCancelAdding && <SavedLogins />}
       </ScrollView>
       <View style={styles.bottomFooter}>
