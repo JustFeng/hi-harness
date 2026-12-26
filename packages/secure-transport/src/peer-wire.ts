@@ -15,14 +15,14 @@ export function peerWire(
   dc: RTCDataChannel,
   fail: () => void,
   host?: { secureHost: SecureHost; deviceId: string },
-): WireChannel & { close(): void } {
+): WireChannel & { readonly open: boolean; close(): void } {
   let closed = false;
   let serial = 0;
   let serving = 0;
   const pending = new Map<number, (result?: Extract<Packet, { type: 'result' }>) => void>();
   const receivers = new Map<number, StreamHandlers>();
   const streams = new Map<number, ReturnType<SecureHost['attachSyncStream']>>();
-  const queue: string[] = [];
+  const queue: { text: string; rpcId?: number }[] = [];
   let queued = 0;
   let offset = 0;
   let drain: ReturnType<typeof setTimeout> | undefined;
@@ -31,8 +31,9 @@ export function peerWire(
     try {
       // Native bridges update bufferedAmount asynchronously. Yield after each burst.
       for (let n = 0; !closed && queue.length && n < 32; n++) {
+        if (dc.readyState !== 'open') return fail();
         if (dc.bufferedAmount > 512 * 1024) break;
-        const text = queue[0]!;
+        const { text } = queue[0]!;
         const part = text.slice(offset, offset + chunkSize);
         offset += part.length;
         const last = offset === text.length;
@@ -54,7 +55,7 @@ export function peerWire(
     const text = JSON.stringify(packet);
     queued += text.length;
     if (queued > maxBytes || queue.length >= 1024) return fail();
-    queue.push(text);
+    queue.push(packet.type === 'rpc' ? { text, rpcId: packet.id } : { text });
     if (!drain) flush();
   }
   async function receive(packet: Packet) {
@@ -126,12 +127,24 @@ export function peerWire(
   };
   return {
     kind: 'hub_peer',
+    get open() {
+      return !closed && dc.readyState === 'open';
+    },
     exchange(frame, signal) {
       return new Promise<Frame>((resolve, reject) => {
         if (closed || signal?.aborted || pending.size >= 64)
           return reject(new Error('peer_unavailable'));
         const id = ++serial;
-        const abort = () => pending.get(id)?.();
+        const abort = () => {
+          pending.get(id)?.();
+          const index = queue.findIndex((item) => item.rpcId === id);
+          if (index < 0) return;
+          // A partial packet cannot be skipped on an ordered stream. Discard that path
+          // before another packet can complete the cancelled request.
+          if (index === 0 && offset > 0) return fail();
+          queued -= queue[index]!.text.length;
+          queue.splice(index, 1);
+        };
         const timer = setTimeout(fail, 60_000);
         pending.set(id, (result) => {
           signal?.removeEventListener('abort', abort);
