@@ -41,32 +41,33 @@ export async function compactPluginAssets(dist, plugin) {
   }
 }
 
-// The Hub loads this optional native binding on demand. esbuild cannot inline
-// the architecture-specific require() calls in the WebRTC loader.
-export async function copyHubWebRTC(installed, dist) {
+const bundledWebRTC = './hub-webrtc';
+
+// The loader checks build-<platform>-<arch> before searching node_modules.
+// Keep the compact desktop package self-contained even after it is moved.
+export async function copyHubWebRTC(installed, dist, universal = false) {
   const source = join(installed, '@roamhq');
-  const target = join(dist, 'node_modules/@roamhq');
-  const universal = process.platform === 'darwin' && process.env.HH_MACOS_ARCH === 'universal';
-  const packages = (universal ? ['arm64', 'x64'] : [process.arch]).map(
-    (arch) => 'wrtc-' + process.platform + '-' + arch,
+  const target = join(dist, bundledWebRTC);
+  const platforms = (universal ? ['arm64', 'x64'] : [process.arch]).map(
+    (arch) => process.platform + '-' + arch,
   );
-  const binaries = packages.map((name) => join(source, name, 'wrtc.node'));
+  const binaries = platforms.map((platform) => join(source, 'wrtc-' + platform, 'wrtc.node'));
   if (!existsSync(join(source, 'wrtc')) || !binaries.every((file) => existsSync(file))) {
     console.warn('Optional WebRTC binding unavailable. Hub connections will use the relay.');
     return;
   }
-  for (const name of ['wrtc', packages[0]])
-    await cp(await realpath(join(source, name)), join(target, name), { recursive: true });
+  await cp(await realpath(join(source, 'wrtc')), target, {
+    recursive: true,
+    filter: (file) => basename(file) !== 'node_modules',
+  });
+  const folder = 'build-' + platforms[0];
+  const binding = join(target, folder, 'wrtc.node');
+  await mkdir(dirname(binding), { recursive: true });
   if (universal) {
-    // Ship one signed Mach-O file, resolvable under either platform package name.
-    execFileSync('/usr/bin/lipo', [
-      '-create',
-      ...binaries,
-      '-output',
-      join(target, packages[0], 'wrtc.node'),
-    ]);
-    await symlink(packages[0], join(target, packages[1]));
-  }
+    // Both loader paths point to one Mach-O binary for signing.
+    execFileSync('/usr/bin/lipo', ['-create', ...binaries, '-output', binding]);
+    await symlink(folder, join(target, 'build-' + platforms[1]));
+  } else await cp(binaries[0], binding);
 }
 
 export async function compactRuntime(resources, stage) {
@@ -192,6 +193,7 @@ export async function compactRuntime(resources, stage) {
     format: 'esm',
     splitting: true,
     target: 'node22',
+    define: { HH_BUNDLED_WEBRTC: JSON.stringify(bundledWebRTC) },
     banner: { js: "import './reflect.cjs';\n" + requireBanner },
     plugins: [
       {
@@ -258,7 +260,8 @@ export async function compactRuntime(resources, stage) {
     ],
   });
   await cp(output, dist, { recursive: true });
-  await copyHubWebRTC(installed, dist);
+  const universal = process.platform === 'darwin' && process.env.HH_MACOS_ARCH === 'universal';
+  await copyHubWebRTC(installed, dist, universal);
   await writeFile(catalogPath, JSON.stringify(catalog));
   if (process.platform === 'win32')
     await writeDependencyNotices(modules, join(app, 'THIRD-PARTY-NOTICES.txt'));

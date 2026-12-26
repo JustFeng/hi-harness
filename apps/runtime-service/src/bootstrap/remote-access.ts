@@ -18,6 +18,9 @@ import type { HubAccessFileConfig } from '../api.js';
 import type { DirectAccessManager } from './direct-access.js';
 import type { GatewayDependencies } from '@hi-harness/gateway';
 
+// The compact desktop build puts the optional loader next to the Runtime bundle.
+declare const HH_BUNDLED_WEBRTC: string;
+
 export type RemoteAccessManager = Awaited<ReturnType<typeof createRemoteAccessManager>>;
 export async function createRemoteAccessManager(
   options: RemoteHostOptions & {
@@ -137,7 +140,8 @@ export async function createRemoteAccessManager(
       async createHubPeer(iceServers) {
         // Load native bindings only after both peers agree to try ICE. A rejected
         // factory leaves the encrypted Hub session on its existing relay.
-        const { RTCPeerConnection } = createRequire(import.meta.url)('@roamhq/wrtc');
+        const loader = typeof HH_BUNDLED_WEBRTC === 'string' ? HH_BUNDLED_WEBRTC : '@roamhq/wrtc';
+        const { RTCPeerConnection } = createRequire(import.meta.url)(loader);
         return new RTCPeerConnection({ iceServers });
       },
       allowInsecureLoopbackHttp: defaults.allowInsecureLoopbackHttp === true,

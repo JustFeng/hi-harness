@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,19 +12,25 @@ test('compact Runtime keeps the lazy WebRTC loader and its native binding togeth
   const source = join(dir, 'installed');
   const dist = join(dir, 'dist');
   const require = createRequire(join(dist, 'runtime.js'));
-  const name = '@roamhq/wrtc-' + process.platform + '-' + process.arch;
-  await mkdir(join(source, '@roamhq/wrtc'), { recursive: true });
+  const triple = process.platform + '-' + process.arch;
+  const name = '@roamhq/wrtc-' + triple;
+  await mkdir(join(source, '@roamhq/wrtc/node_modules'), { recursive: true });
   await writeFile(
     join(source, '@roamhq/wrtc/index.js'),
-    `module.exports = require.resolve('${name}/wrtc.node');`,
+    `module.exports = require.resolve('./build-${triple}/wrtc.node');`,
   );
 
   await copyHubWebRTC(source, dist);
-  assert.throws(() => require('@roamhq/wrtc'), { code: 'MODULE_NOT_FOUND' });
+  assert.throws(() => require('./hub-webrtc'), { code: 'MODULE_NOT_FOUND' });
 
   await mkdir(join(source, name), { recursive: true });
   await writeFile(join(source, name, 'wrtc.node'), 'native binding fixture');
   await copyHubWebRTC(source, dist);
   await rm(source, { recursive: true });
-  assert.equal(require('@roamhq/wrtc'), require.resolve(name + '/wrtc.node'));
+  const files = await readdir(dist, { recursive: true });
+  assert.ok(!files.some((file) => file.split(/[\\/]/).includes('node_modules')));
+  assert.equal(
+    require('./hub-webrtc'),
+    require.resolve('./hub-webrtc/build-' + triple + '/wrtc.node'),
+  );
 });
