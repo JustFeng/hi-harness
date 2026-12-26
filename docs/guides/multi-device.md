@@ -27,6 +27,8 @@ _On Android, the pairing code is usually all you need. The QR code under Install
 
 If your home computer only has a local address, the Hub can forward encrypted messages while you’re away. You can leave your router settings as they are.
 
+After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths.
+
 1. [Request official Hub access](https://apply.hi-harness.com/) with your email address. An administrator will send you a **Host Token** if approved. Skip this step if you already have one.
 2. Click **Configure** beside **Remote relay (Hub)**. Enter `https://hub.hi-harness.com` for the official Hub and paste the full token. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the URL and token from its operator.
 3. For the first setup, click **Save and enable**. Wait for **Connected**, click **Add new device** and choose **Remote (Hub)**. If you opened settings from the pairing dialog, it reopens automatically.
@@ -35,15 +37,6 @@ If your home computer only has a local address, the Hub can forward encrypted me
 ![Hub settings show the URL, Host Token and Save and enable button.](../assets/multi-device/hub-en.png)
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
-
-After pairing, compatible devices can try a peer-to-peer (P2P) connection automatically. The devices exchange network addresses during this check. If the connection fails or drops, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths.
-
-Turn on **Force relay** on either device to skip the peer-to-peer check.
-
-- **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
-- **Phone** — Use the switch on the sign-in screen or in **Settings → General**. This applies to all Hub sign-ins on this phone. Changing the switch reconnects the active Hub session without requiring you to pair again.
-
-If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.
 
 ## Web
 
@@ -66,3 +59,10 @@ Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `h
 ## Advanced settings
 
 For [public Direct access](../developers/source-dev.md#pair-a-device-with-direct-or-hub), expose only the Direct port. Never forward the management port. If an iPhone reports an untrusted certificate, [check the fingerprint](../developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone). Stop if it differs or you cannot verify it.
+
+If your Hub connection stalls or you want to skip peer discovery, turn on **Force relay** on either device.
+
+- **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
+- **Phone** — Use the switch on the sign-in screen or in **Settings → General**. This applies to all Hub sign-ins on this phone. Changing the switch reconnects the active Hub session without requiring you to pair again.
+
+If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.

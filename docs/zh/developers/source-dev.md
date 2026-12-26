@@ -89,6 +89,8 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 - **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`，或将 `gateway.hubAccess.forceRelay` 设为 `true`。Runtime 环境变量优先于对应的文件配置。
 - **自建 Hub 的所有连接** — 在 Hub 设置 `HUB_FORCE_RELAY=1`，或用 `pnpm hub:start --force-relay` 启动。Hub 和 Runtime 中任一方要求强制中继，连接就会使用中继。
 
+如果需要回退到旧版 Runtime，试用时建议使用环境变量。旧版会忽略这两个新环境变量，但会拒绝包含新字段的配置文件。如已修改 `hh.json`，回退前请从 `gateway.hubAccess` 中移除 `forceRelay` 和 `stunUrl`。
+
 登录 Hub 的 `/admin/analysis`，按 Host ID 或设备 ID 筛选。「当前连接路径」逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分 P2P（已知时显示 UDP 或 TCP）、探测中、强制中继、回退中继和不支持 P2P 的客户端。未上报的路径未知。Hub 的流量统计包含控制流量，不包含两端直接传输的数据。
 
 ### 配置 iPhone 通知
