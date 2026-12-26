@@ -89,6 +89,8 @@ To enforce relay across a deployment, use either setting below. Restart the affe
 - **One Runtime** — Set `HH_HUB_FORCE_RELAY=1` or `gateway.hubAccess.forceRelay` to `true`. The Runtime environment variables override the matching file settings.
 - **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` on the Hub or start it with `pnpm hub:start --force-relay`. A relay requirement on either service takes precedence.
 
+For a trial with a possible rollback, use the Runtime environment variables. Older Runtimes ignore these variables but reject unknown fields in `hh.json`. If you edited the file, remove `forceRelay` and `stunUrl` from `gateway.hubAccess` before reverting to an older Runtime.
+
 Sign in to the Hub at `/admin/analysis` and filter by Host ID or device ID. **当前连接路径** lists each reported connection, including separate browser tabs. It distinguishes P2P (UDP or TCP when known), probing, forced relay, fallback and unsupported clients. An unreported path is unknown. Hub byte counts include control traffic and exclude data sent between peers.
 
 ### Set up iPhone notifications
