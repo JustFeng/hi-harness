@@ -131,6 +131,7 @@ export async function validatePluginFiles(
   const uiFiles = new Set((ui?.files ?? []).map((f) => 'ui/' + f.path));
   const entries = [entry, ...[...uiFiles].filter((path) => path.endsWith('.js'))];
   let pluginId: string | undefined;
+  let capabilities: readonly string[] = [];
   const modules = pluginModules(entries, async (path) => (path === entry ? bytes : load(path)), {
     dependencies: deps,
     uiFiles,
@@ -160,6 +161,7 @@ export async function validatePluginFiles(
           if (capability !== 'storage:intercept' && !permissions.includes(capability))
             permissions.push(capability);
       pluginId = manifest.id;
+      capabilities = manifest.capabilities ?? [];
     }
   }
   if (options.directory) {
@@ -172,6 +174,7 @@ export async function validatePluginFiles(
     kind,
     entry,
     pluginId,
+    capabilities,
     permissions,
     runtimeApi,
     runtimeApiVersion: pluginRuntimeApiVersion,

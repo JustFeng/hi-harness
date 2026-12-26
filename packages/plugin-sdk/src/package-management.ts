@@ -4,6 +4,7 @@ import type { PluginRegistration } from './api.js';
 
 export type PackageState = {
   source?: ExtensionSource;
+  marketReceipt?: import('@hi-harness/contracts').MarketReceipt;
   history?: string[];
   revoked?: string[];
   previousPermissions?: string[];

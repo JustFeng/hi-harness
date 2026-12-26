@@ -1,6 +1,35 @@
 import AppKit
 import Foundation
 
+enum MarketAppLink {
+    static let scheme = "hiharness"
+    static var enabled: Bool { Bundle.main.bundleIdentifier == "dev.hh.market.bridge" }
+    static func parse(_ value: String) -> [String: Any]? {
+        let prefix = scheme + "://market/open?"
+        guard value.utf8.count <= 2048, value.hasPrefix(prefix) else { return nil }
+        let fields = value.dropFirst(prefix.count).split(separator: "&", omittingEmptySubsequences: false)
+        guard fields.count == 6 else { return nil }
+        var result: [String: String] = [:]
+        for field in fields {
+            let pair = field.split(separator: "=", omittingEmptySubsequences: false)
+            guard pair.count == 2, let key = String(pair[0]).removingPercentEncoding,
+                  let item = String(pair[1]).removingPercentEncoding, result[key] == nil else { return nil }
+            result[key] = item
+        }
+        guard result["v"] == "1", let kind = result["kind"],
+              ["idea", "pet", "theme", "plugin"].contains(kind),
+              ["registry","source","slug"].allSatisfy({ result[$0]?.range(of: #"\A[a-z][a-z0-9-]{0,63}\z"#, options: .regularExpression) != nil }),
+              let version = result["version"], version.utf8.count <= 80 else { return nil }
+        let pattern = kind == "pet" ? #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z"# :
+            kind == "plugin" ? #"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z"# :
+            #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#
+        guard version.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        var ref: [String: Any] = result
+        ref["v"] = 1
+        return ref
+    }
+}
+
 enum PetAppLinkSource {
     case directory(String)
     case release(String, String)

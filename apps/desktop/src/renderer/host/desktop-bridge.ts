@@ -167,6 +167,8 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('hh-storage-restart', { detail: { status: 'recovered' } }),
       );
+    if (message?.market)
+      window.dispatchEvent(new CustomEvent('hh-market-open', { detail: message.market }));
     if (message?.petOpen === true)
       window.dispatchEvent(
         new CustomEvent('hh-open-pets', { detail: { deliveryId: message.deliveryId } }),

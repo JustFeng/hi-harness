@@ -54,7 +54,7 @@ internal static class PrivateStorage
 
     internal static string Root(bool installed)
     {
-        var name = WindowsEdition.Workspace == "public" ? "hiharness" : "HH";
+        var name = WindowsEdition.Workspace == "market-dev" ? "HH Market Dev" : WindowsEdition.Workspace == "public" ? "hiharness" : "HH";
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             installed ? name : name + "-Development");
     }

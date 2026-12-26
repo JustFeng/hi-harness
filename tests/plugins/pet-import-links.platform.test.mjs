@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, writeFile, rm, mkdir, symlink } from 'node:fs/promises';
+import { copyFile, mkdtemp, writeFile, rm, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 const exec = promisify(execFile);
 test(
   'native Pet links reject ambiguous input; local archive preserves directory and rejects links',
@@ -20,6 +20,15 @@ import Foundation
 struct BridgeError: Error { let code: String }
 @main struct Probe {
  static func main() throws {
+  let market = "hiharness://market/open?v=1&registry=demo&kind=pet&source=pets&slug=demo-pet&version=1.0.0"
+  guard let ref = MarketAppLink.parse(market), ref["slug"] as? String == "demo-pet", ref["v"] as? Int == 1,
+        MarketAppLink.parse(market.replacingOccurrences(of: "demo-pet", with: "demo%2Dpet")) != nil else { fatalError("valid market link") }
+  for bad in [market + "&token=sample", market + "&%73ource=pets", market + "#fragment", market + "%00",
+     market.replacingOccurrences(of:"demo-pet",with:"bad%FF"), market.replacingOccurrences(of:"demo-pet",with:"%252F"),
+     market.replacingOccurrences(of:"demo-pet",with:"../../file"),market.replacingOccurrences(of:"/open?",with:"/a/../open?"),
+     market.replacingOccurrences(of:"market/open",with:"market:80/open"),market + String(repeating:"x",count:2048)] {
+    guard MarketAppLink.parse(bad) == nil else { fatalError("invalid market link") }
+  }
   let valid = "hiharness://pets/import?path=%2Ftmp%2F%E7%89%9B%E6%9D%A5%20local"
   guard case .directory(let path) = try PetAppLinkSource.parse(URL(string: valid)!, scheme: "hiharness"), path == "/tmp/牛来 local" else { fatalError("path") }
   let chatURL = PetAppLinkSource.chatImportURL(URL(string: valid)!, registered: "hiharness-dev")
@@ -65,5 +74,54 @@ struct BridgeError: Error { let code: String }
     await rm(join(folder, 'assets', 'pet.png'));
     await symlink(join(folder, 'pet.json'), join(folder, 'assets', 'pet.png'));
     await assert.rejects(exec(app, [folder]));
+  },
+);
+
+test(
+  'Windows accepts both market schemes and keeps existing pet and chat routes',
+  {
+    skip:
+      process.platform !== 'win32' &&
+      !/^10\./m.test(spawnSync('dotnet', ['--list-sdks'], { encoding: 'utf8' }).stdout ?? ''),
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-market-links-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    for (const file of ['WindowsLinks.cs', 'WindowsEdition.cs'])
+      await copyFile(join('apps/desktop/native-windows/HH.Desktop.Windows', file), join(dir, file));
+    await writeFile(
+      join(dir, 'Check.csproj'),
+      `<Project Sdk="Microsoft.NET.Sdk">
+   <PropertyGroup>
+     <TargetFramework>net10.0</TargetFramework>
+     <OutputType>Exe</OutputType>
+     <Nullable>enable</Nullable>
+   </PropertyGroup>
+ </Project>`,
+    );
+    await writeFile(
+      join(dir, 'Program.cs'),
+      `
+using System;
+using System.Text.Json;
+using HH.Desktop.Windows;
+
+foreach (var scheme in new[]{"hiharness", "hiharness-public"}) {
+    var url = scheme + "://market/open?v=1&registry=demo&kind=idea&source=ideas&slug=read%2Dmore&version=1.0.0";
+    if (WindowsLink.Parse(url)?.Market is not object reference ||
+        JsonSerializer.SerializeToElement(reference).GetProperty("slug").GetString() != "read-more")
+        throw new Exception("valid market link");
+    foreach (var invalid in new[]{url + "&v=1", url + "#fragment", url + "&script=run", url + "&token=extra",
+        url.Replace("read%2Dmore","path%2Ffile"),url.Replace("slug","%73ource"),url.Replace("read%2Dmore","%252f"),
+        url.Replace("read%2Dmore","%C0%80"),url.Replace("market/open","market:443/open"),
+        url.Replace("/open?","/a/../open?"),url + new string('a',2048)})
+        if (WindowsLink.Parse(invalid) != null) throw new Exception("invalid market link");
+}
+if (WindowsLink.Parse(WindowsLink.Scheme + "://chat") == null ||
+    WindowsLink.Parse(WindowsLink.Scheme + "://pets/import?path=C%3A%5Cdemo")?.LocalPath != @"C:\\demo")
+    throw new Exception("existing app link");
+`,
+    );
+    await exec('dotnet', ['run', '--project', join(dir, 'Check.csproj')], { timeout: 90000 });
   },
 );

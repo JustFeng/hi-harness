@@ -24,9 +24,11 @@ export function buildBridge(name, resources) {
     define: { 'process.env.WS_NO_BUFFER_UTIL': '"1"', 'process.env.WS_NO_UTF_8_VALIDATE': '"1"' },
   });
 }
-export async function buildWindowsDesktop(destination, web) {
+export async function buildWindowsDesktop(destination, web, market = false) {
   if (process.arch !== 'x64') throw new Error('Build the Windows Desktop on Windows x64.');
-  const edition = join(distributionRoot, 'windows/WindowsEdition.cs');
+  const edition = market
+    ? join(root, 'apps/desktop/market/WindowsEdition.cs')
+    : join(distributionRoot, 'windows/WindowsEdition.cs');
   const analytics = desktopAnalytics(
     JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8')),
   );
@@ -35,8 +37,13 @@ export async function buildWindowsDesktop(destination, web) {
     [
       'publish',
       join(source, 'HH.Desktop.Windows'),
+      ...(market
+        ? ['-p:PathMap=' + root + '=.', '-p:DebugType=None', '-p:DebugSymbols=false']
+        : []),
       ...(existsSync(edition) ? ['-p:HHWindowsEditionFile=' + edition] : []),
-      ...(analytics?.endpoint ? ['-p:HHDesktopAnalyticsEndpoint=' + analytics.endpoint] : []),
+      ...(!market && analytics?.endpoint
+        ? ['-p:HHDesktopAnalyticsEndpoint=' + analytics.endpoint]
+        : []),
       '-c',
       'Release',
       '-r',
@@ -57,12 +64,21 @@ export async function buildWindowsDesktop(destination, web) {
     join(root, 'apps/desktop/dev/windows-worker-gate.mjs'),
     join(resources, 'worker-gate.mjs'),
   );
-  await cp(join(desktopConfigRoot, 'desktop-release.json'), join(resources, 'release-config.json'));
+  if (market)
+    await writeFile(
+      join(resources, 'release-config.json'),
+      JSON.stringify({ version: '0.0.1', build: 1, manualUpdates: true }),
+    );
+  else
+    await cp(
+      join(desktopConfigRoot, 'desktop-release.json'),
+      join(resources, 'release-config.json'),
+    );
   await cp(web, join(resources, 'web'), { recursive: true });
   await buildBridge('client-entry', resources);
   // The native Pet renderer uses sharp. It does not need a Memory model or Runtime.
   const tools = join(resources, 'pet-tools');
-  await mkdir(tools);
+  await mkdir(tools, { recursive: market });
   await writeFile(
     join(tools, 'package.json'),
     JSON.stringify({ private: true, dependencies: { sharp: '0.34.5' } }),

@@ -1,3 +1,4 @@
+import { MarketEntry } from '../../app/market/discovery.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Checkbox } from '@heroui/react/checkbox';
 import { Label } from '@heroui/react/label';
@@ -137,6 +138,13 @@ export function PluginsPanel({
       active = false;
     };
   }, []);
+  useEffect(() => {
+    function installed(event: Event) {
+      if ((event as CustomEvent).detail === 'market') void refresh();
+    }
+    window.addEventListener('hh-plugins-changed', installed);
+    return () => window.removeEventListener('hh-plugins-changed', installed);
+  }, []);
   async function refreshList() {
     setBusy({ kind: 'refresh' });
     await refresh();
@@ -212,6 +220,7 @@ export function PluginsPanel({
     <section className="page plugin-manager grouped-settings">
       <SettingsPageActions>
         <div className="plugin-install-actions">
+          <MarketEntry kind="plugin" disabled={Boolean(busy)} />
           <LocalPluginTrial
             disabled={disabled || !catalog}
             onChanged={async () => {
@@ -529,7 +538,7 @@ export function PluginsPanel({
                         {t('plugins.stopTrial')}
                       </button>
                     )}
-                    {removable && packageName && installationId && (
+                    {removable && !view?.marketReceipt && packageName && installationId && (
                       <button
                         type="button"
                         className="settings-row-action"

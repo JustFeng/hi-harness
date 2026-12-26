@@ -324,6 +324,14 @@ export interface PluginHost {
   outputs(context: RequestContext): Promise<OutputChannel[]>;
   tools: ToolService;
   catalog(context?: RequestContext): readonly import('./registry.js').PluginCatalogEntry[];
+  installMarket?(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').MarketInstall,
+    resolve: () => Promise<{
+      item: import('@hi-harness/contracts').MarketPlugin;
+      bytes: Uint8Array;
+    }>,
+  ): Promise<import('@hi-harness/contracts').PluginInstallation>;
   install(
     context: RequestContext,
     spec: string,

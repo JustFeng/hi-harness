@@ -47,6 +47,20 @@ export interface DirectAccessGatewayPort {
   ): Promise<PairingTicketView>;
 }
 
+export interface MarketResolver {
+  catalog(
+    query: import('@hi-harness/contracts').MarketCatalogQuery,
+  ): Promise<import('@hi-harness/contracts').MarketCatalog>;
+  resolve(
+    ref: import('@hi-harness/contracts').MarketRef,
+  ): Promise<import('@hi-harness/contracts').MarketResolution>;
+  archive(
+    selection: import('@hi-harness/contracts').MarketSelection,
+  ): Promise<import('@hi-harness/contracts').MarketArchive>;
+  plugin(
+    selection: import('@hi-harness/contracts').MarketSelection,
+  ): Promise<{ item: import('@hi-harness/contracts').MarketPlugin; bytes: Uint8Array }>;
+}
 export interface GatewayDependencies {
   outputs?: import('@hi-harness/contracts').OutputService;
   voiceCalls?: import('@hi-harness/contracts').VoiceCallService;
@@ -145,6 +159,7 @@ export interface GatewayDependencies {
   ): Promise<void>;
   themes?: import('@hi-harness/plugin-sdk').ThemeCatalogPort;
   pets?: import('@hi-harness/plugin-sdk').PetCatalogPort;
+  marketResolver?: MarketResolver;
   resolvePetArchive?(
     context: RequestContext,
     reference: import('@hi-harness/contracts').PetReleaseReference,

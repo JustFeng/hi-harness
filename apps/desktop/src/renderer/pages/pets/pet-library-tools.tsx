@@ -23,7 +23,13 @@ import {
   type PetArchivePreview,
 } from './pet-archive.js';
 
-function PetImportPreview({ preview, onError }: { preview: PetArchivePreview; onError(): void }) {
+export function PetImportPreview({
+  preview,
+  onError,
+}: {
+  preview: PetArchivePreview;
+  onError(): void;
+}) {
   const [urls, setURLs] = useState<ReadonlyMap<string, string>>();
   useEffect(() => {
     const sources = new Map(

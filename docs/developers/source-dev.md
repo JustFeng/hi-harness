@@ -196,6 +196,52 @@ Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runti
 
 The Windows installer starts its own Runtime Service. On first launch, enter a display name to continue with a local account. A desktop account sign-in is optional.
 
+## Run the isolated market demo
+
+Use Node.js 22.23 and pnpm 10.32.1 in a dedicated checkout. Build on macOS with Swift 6 or on Windows x64 with the .NET 10 SDK. The demo uses `dev.hh.market.bridge` on macOS and `HH.Desktop.MarketDev` on Windows. Its launcher starts a separate loopback Runtime with an isolated account. It does not configure a model, upload statistics or publish packages.
+
+Start the local signed registry and npm fixture server first. Store the trust configuration outside the checkout. Both roots must use numeric loopback hosts. Supply the registry's Ed25519 public key in SPKI PEM format. The launcher resolves `publicKeyFile` and an optional local HTTPS `certificate` relative to the configuration file. Keep signing keys out of the client.
+
+```json
+{
+  "registryId": "demo",
+  "registryRoot": "http://127.0.0.1:8120/registry/v1/",
+  "keyId": "demo-key",
+  "publicKeyFile": "demo-public.pem",
+  "npmRegistry": "http://127.0.0.1:8121/",
+  "minimumSequence": 1
+}
+```
+
+```sh
+pnpm install --frozen-lockfile
+node apps/desktop/market/demo.mjs build
+node apps/desktop/market/demo.mjs start ../trust.json
+```
+
+Keep the launcher running. A parent process can supply the configuration path through `HH_MARKET_CONFIG` and run the same script without arguments. Set `HH_MARKET_DATA_DIR` in every terminal to put private client state under its `market-client` subdirectory. By default the launcher uses `.runtime/market-demo/`. Exclude the connection file, state and credentials from reports and version control.
+
+In another terminal, check the handler, build revision, app hash and Runtime health. The demo shares `hiharness://` with installed clients. Windows also accepts `hiharness-public://market/open`. If `defaultHandler` is false, use the explicit `open` command to target the demo without changing the system default. Quit just the desktop and repeat `open` to test cold activation.
+
+```sh
+node apps/desktop/market/demo.mjs status
+node apps/desktop/market/demo.mjs open 'hiharness://market/open?v=1&registry=demo&kind=idea&source=ideas&slug=weekly-report&version=1.0.0'
+node apps/desktop/market/demo.mjs stop
+```
+
+Open **Idea market** in Ideas, **Theme market** in Settings → Appearance, or **Plugin market** in Settings → Plugins. Search matches the localized title, summary and tags on the device. Pet discovery stays on the web. Pet links open the same confirmation flow as the other three categories. Opening a link or selecting a search result only previews it. Drafts require a manual send. Importing a pet or theme and applying it are separate actions.
+
+The optional Runtime dependency `marketResolver` verifies the signed pointer and linked files. All bridge routes require authentication.
+
+| SDK method                                                                  | Gateway operation                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `getMarketCatalog({registry, kind})`                                        | `GET /v1/market/catalog?registry=demo` with optional `kind=idea`, `theme` or `plugin` |
+| `resolveMarketItem(ref)`                                                    | `POST /v1/market/resolve`                                                             |
+| `readMarketArchive({ref, revision, detailSha256})`                          | `POST /v1/market/archive`                                                             |
+| `installMarketPlugin({ref, revision, detailSha256, installationId, allow})` | `POST /v1/market/plugin-install`                                                      |
+
+Pass a null installation ID for a new install and omit grants until the user approves them. The demo accepts reviewed, self-contained packages. The local npm server must return exact-version metadata with a same-root tarball URL and matching SHA-512 SRI. Market receipts keep these packages out of bulk npm updates. An unconfigured service returns 501. On 404 or 501 use the manual instructions on the market page. On 409 refresh the preview and ask for confirmation again.
+
 ## Build and start the Runtime Service
 
 Run `pnpm build:runtime` and copy the entire `.runtime/products/runtime/` directory, preserving symbolic links, to a machine with the same operating system and architecture. It contains Node.js, the selected Harness plugins, and the distribution's resources.

@@ -180,6 +180,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
     }
     private var companionStarted = false
+    private var marketQueue: [[String: Any]] = []
     private var pendingPetImport: URL?
     private var petLinkBusy = false
     private var unreadPublisher = CompanionUnreadPublisher()
@@ -308,6 +309,12 @@ private final class DesktopTitlebarDragView: NSView {
         let settings = WKWebViewConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
+        if MarketAppLink.enabled, let registry = config.marketRegistry,
+           registry.range(of: #"\A[a-z][a-z0-9-]{0,63}\z"#, options: .regularExpression) != nil {
+            settings.userContentController.addUserScript(WKUserScript(
+                source: "Object.defineProperty(window, '__hhMarketRegistry', {value: '\(registry)'});",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if PetAppLinkSource.registeredScheme != nil {
             settings.userContentController.addUserScript(WKUserScript(
                 source: "window.__hhChatPetImport = true;",
@@ -463,6 +470,21 @@ private final class DesktopTitlebarDragView: NSView {
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         CollectorApp.petAppLink?.application(application, open: urls)
+    }
+    func openMarket(_ ref: [String: Any]) {
+        if marketQueue.count < 8 { marketQueue.append(ref) }
+        dispatchMarket()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+    private func dispatchMarket() {
+        guard companionNavigation.ready, let web = webView, location.allows(web.url) else { return }
+        for ref in marketQueue {
+            web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-market-open', {detail: ref}))",
+                arguments: ["ref": ref], in: nil, in: .page, completionHandler: nil)
+        }
+        marketQueue.removeAll()
     }
     func openPetSettings(link: URL? = nil) {
         if let link, link.host == "pets", link.path == "/import" { pendingPetImport = link }
@@ -797,6 +819,7 @@ private final class DesktopTitlebarDragView: NSView {
         let request = task.request
         let path = url.path
         let linked = path == "/hh-pet-archive/link"
+        let market = path == "/hh-pet-archive/market"
         let theme = path.hasPrefix("/hh-theme-archive/")
         let exporting = path.range(of: #"^/hh-theme-archive/[a-z][a-z0-9-]{0,63}/(?:export|preferences)$"#, options: .regularExpression) != nil
         let developmentOrigin = location.developmentURL?.absoluteString
@@ -817,7 +840,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard url.host == "app", url.port == nil, url.user == nil, url.password == nil,
               url.query == nil, url.fragment == nil, location.allows(page),
-              linked || exporting || path == "/hh-theme-archive/preferences" || path == "/hh-theme-archive/import" || path == "/hh-pet-archive/inspect" || path == "/hh-pet-archive/import" else {
+              market || linked || exporting || path == "/hh-theme-archive/preferences" || path == "/hh-theme-archive/import" || path == "/hh-pet-archive/inspect" || path == "/hh-pet-archive/import" else {
             task.didFailWithError(BridgeError(code: "invalid_request"))
             return
         }
@@ -834,8 +857,8 @@ private final class DesktopTitlebarDragView: NSView {
             reply(409, type: "application/json", data: Data(#"{"error":"identity_changed"}"#.utf8))
             return
         }
-        guard linked || (request.value(forHTTPHeaderField: "Content-Type") == (exporting ? "application/json" : "application/zip") &&
-                         archive.map { $0.count <= (exporting ? 1024 : PetFileLimits.archiveBytes) } == true) else {
+        guard linked || (request.value(forHTTPHeaderField: "Content-Type") == (market || exporting ? "application/json" : "application/zip") &&
+                         archive.map { $0.count <= (market ? 4096 : exporting ? 1024 : PetFileLimits.archiveBytes) } == true) else {
             reply(400, type: "application/json", data: Data(#"{"error":"invalid_request"}"#.utf8))
             return
         }
@@ -847,6 +870,15 @@ private final class DesktopTitlebarDragView: NSView {
                     let bytes = try await linkedPetArchive()
                     guard !Task.isCancelled else { return }
                     reply(bytes == nil ? 204 : 200, type: "application/zip", data: bytes ?? Data())
+                    return
+                }
+                if market, let archive {
+                    let input = try JSONSerialization.jsonObject(with: archive)
+                    let (bytes, response) = try await accounts.requestData("/v1/market/archive", post: true, body: input)
+                    guard !Task.isCancelled else { return }
+                    guard bytes.count <= PetFileLimits.archiveBytes, let mime = response.mimeType,
+                          ["application/json", "application/zip"].contains(mime) else { throw BridgeError(code: "invalid_catalog") }
+                    reply(200, type: mime, data: bytes)
                     return
                 }
                 if exporting {
@@ -1280,6 +1312,7 @@ private final class DesktopTitlebarDragView: NSView {
                 }
             }
             companionNavigation.ready = true
+            dispatchMarket()
             publishUnread(force: true)
             openCompanionTarget()
             return NSNull()
@@ -1566,7 +1599,8 @@ private final class DesktopTitlebarDragView: NSView {
                       (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
-                      (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
+                      (verb == "GET" && path.range(of: #"\A/v1/market/catalog\?registry=[a-z][a-z0-9-]{0,63}(?:&kind=(?:idea|theme|plugin))?\z"#, options: .regularExpression) != nil) ||
+                      (verb == "POST" && (path == "/v1/market/resolve" || path == "/v1/market/plugin-install" || path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
                       (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||

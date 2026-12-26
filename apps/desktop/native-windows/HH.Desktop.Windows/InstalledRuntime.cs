@@ -58,11 +58,17 @@ internal sealed partial class InstalledRuntime : IDisposable
     internal bool OwnsLocalRuntime => descriptor == null;
     internal string? PairedDevice { get; private set; }
     internal string? PairedConnection { get; private set; }
+    internal string? MarketRegistry { get; }
     internal InstalledRuntime(string data, RuntimeLog log, string? descriptor, string? descriptorHash, JsonElement? connection)
     {
         this.descriptor = descriptor;
         this.descriptorHash = descriptorHash;
         if (connection is JsonElement selected) {
+            if (WindowsEdition.Workspace == "market-dev" &&
+                selected.TryGetProperty("marketRegistry", out var registry) &&
+                registry.ValueKind == JsonValueKind.String && registry.GetString() is string id &&
+                Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,63}\z"))
+                MarketRegistry = id;
             if (selected.TryGetProperty("deviceId", out var device)) PairedDevice = device.GetString();
             if (selected.TryGetProperty("connectionId", out var binding)) PairedConnection = binding.GetString();
         }

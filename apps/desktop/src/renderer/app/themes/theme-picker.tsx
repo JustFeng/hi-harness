@@ -1,3 +1,4 @@
+import { MarketEntry } from '../market/discovery.js';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { commitInput } from '../../ui/commit-input.js';
 import { Icon } from '../../ui/components.js';
@@ -127,6 +128,7 @@ export function ThemePicker({
     <fieldset className="skin-picker" disabled={busy}>
       <div className="skin-actions skin-toolbar">
         <strong>{t('skin.title')}</strong>
+        <MarketEntry kind="theme" />
         <button type="button" className="skin-create" onClick={onCreate}>
           <Icon name="wand" />
           {t('skin.create')}

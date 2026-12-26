@@ -24,6 +24,7 @@ export {
   pluginUpdateOptions,
   pluginPackageSpec,
 } from './plugin.js';
+export * from './market.js';
 export * from './pet.js';
 export * from './theme.js';
 export type * from './conversation.js';

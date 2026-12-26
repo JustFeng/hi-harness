@@ -161,6 +161,7 @@ export interface PluginTrialReview {
 }
 
 export interface PluginView {
+  marketReceipt?: import('./market.js').MarketReceipt;
   /** Opaque confirmation target for a managed instance in the current Runtime. */
   installationId?: string;
   details?: PluginDetails;

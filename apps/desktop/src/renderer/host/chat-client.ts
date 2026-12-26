@@ -1,3 +1,4 @@
+import { transferArchive } from './asset-archive.js';
 import { desktopBridge, installedWindowsSync } from './desktop-bridge.js';
 import {
   createChatClient,
@@ -155,6 +156,13 @@ const transport: ChatTransport = {
     };
   },
   async request(path, method = 'GET', body, reqOptions) {
+    if (path === '/v1/market/archive' && method === 'POST') {
+      const response = await transferArchive('pet', 'market', JSON.stringify(body));
+      return {
+        mediaType: response.headers.get('content-type') ?? '',
+        bytes: new Uint8Array(await response.arrayBuffer()),
+      };
+    }
     const native = desktopBridge();
     if (native) {
       try {
@@ -173,6 +181,7 @@ const transport: ChatTransport = {
       }
     }
     const timeoutMs =
+      path === '/v1/market/plugin-install' ||
       path === '/v1/plugins/install' ||
       path === '/v1/plugins/update' ||
       path === '/v1/plugins/uninstall'

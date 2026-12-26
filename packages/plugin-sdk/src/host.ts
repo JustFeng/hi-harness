@@ -138,6 +138,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       desiredEnabled: entry.settings.enabled,
       configurationSource: entry.registration.staticConfiguration ? 'file' : 'runtime',
       removable: Boolean(entry.settings.source),
+      ...(entry.settings.source &&
+        entry.settings.marketReceipt && { marketReceipt: entry.settings.marketReceipt }),
       ...(entry.settings.source ? { packageName: entry.settings.source.name } : {}),
       ...(entry.temporary && { packageName: entry.temporary.name }),
       // Static parameters may contain deployment secrets. Only setup receives them.

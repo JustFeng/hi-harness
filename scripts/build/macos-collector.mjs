@@ -19,7 +19,8 @@ const collectorIdentifier =
   (development ? 'dev.hh.runtime-development' : 'dev.hh.collector') +
   (distribution.package === '@hi-harness/distribution-public' ? '.public' : '');
 const devServer = devMode === '--dev-server';
-const standalone = devMode === '--client';
+const market = development && devMode === '--market';
+const standalone = market || devMode === '--client';
 const edition = macOSAppIdentity(distribution.package, false);
 if (
   process.platform !== 'darwin' ||
@@ -37,7 +38,7 @@ const contents = join(app, 'Contents');
 if (!devServer) await access(join(web, 'index.html'));
 await mkdir(join(contents, 'Resources/companion'), { recursive: true });
 const run = (command, args) => {
-  const result = spawnSync(command, args, { stdio: 'pipe' });
+  const result = spawnSync(command, args, { stdio: 'pipe', ...(market && { cwd: root }) });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed: ${result.stderr}`);
 };
@@ -84,13 +85,13 @@ await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(contents, 'Info.plist'),
   `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${standalone ? edition.bundleIdentifier + '.client' : collectorIdentifier}</string><key>CFBundleName</key><string>${standalone ? 'hi harness Desktop' : 'hi harness Collector'}</string>
-<key>HHDataDirectoryName</key><string>${edition.dataDirectoryName} Desktop</string>
+<key>CFBundleIdentifier</key><string>${market ? 'dev.hh.market.bridge' : standalone ? edition.bundleIdentifier + '.client' : collectorIdentifier}</string><key>CFBundleName</key><string>${market ? 'hi harness Market Dev' : standalone ? 'hi harness Desktop' : 'hi harness Collector'}</string>
+<key>HHDataDirectoryName</key><string>${market ? 'HH Market Dev' : edition.dataDirectoryName + ' Desktop'}</string>
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>
-${nativeBuild?.infoPlist(true) ?? ''}
-${devServer ? '' : analyticsInfoPlist}
+${market ? '<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>dev.hh.market.bridge</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>CFBundleURLSchemes</key><array><string>hiharness</string></array></dict></array><key>HHSupportsInAppUpdates</key><false/>' : (nativeBuild?.infoPlist(true) ?? '')}
+${devServer || market ? '' : analyticsInfoPlist}
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSMicrophoneUsageDescription</key><string>Record speech for dictation and live transcription when you start voice input.</string>
 <key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -135,7 +136,7 @@ const sources = [
       !standalone ||
       !['BundledRuntime.swift', 'InstalledSetup.swift'].some((name) => file.endsWith('/' + name)),
   )
-  .map((file) => join(root, file));
+  .map((file) => (market ? file : join(root, file)));
 const nativeRegistry = join(
   await mkdtemp(join(tmpdir(), 'hh-channel-build-')),
   'InstalledChannelActions.swift',

@@ -18,6 +18,7 @@ function managedPackages(items: readonly PluginView[]) {
         item.removable &&
         item.packageName &&
         !item.developmentTrial &&
+        !item.marketReceipt &&
         item.configurationSource !== 'file',
     )
     .map((item) =>

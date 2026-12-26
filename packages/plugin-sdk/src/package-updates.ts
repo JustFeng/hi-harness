@@ -100,6 +100,8 @@ export function createPackageUpdates(
       const { settings, installationId: expected } = entry;
       const source = settings.source;
       if (!source || (name !== undefined && source.name !== name)) continue;
+      // Market releases are pinned to a signed snapshot, not an npm channel.
+      if (!name && settings.marketReceipt) continue;
       checkInstallation(entry, installationId);
       selected.push({
         entry,

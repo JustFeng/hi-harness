@@ -93,6 +93,9 @@ function item({
     contentDigest: petContentDigest(manifest, files),
   };
 }
+export function inspectPetArchive(bytes: Uint8Array) {
+  return item(unpack(bytes));
+}
 function storedImages(value: StoredPet) {
   return Object.fromEntries(
     petGrids(value.manifest.pet).map(({ atlas }) => [

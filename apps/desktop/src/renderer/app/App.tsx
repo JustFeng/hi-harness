@@ -1,3 +1,4 @@
+import { MarketQueue } from './market/market-dialog.js';
 import { FeedbackToast } from '../ui/result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import {
@@ -52,7 +53,11 @@ import { MainChatCardContent, mainChatColorStyle } from '../pages/settings/main-
 import { desktopAgentName, desktopLanguage, t, useDesktopLanguage } from '../i18n/locale.js';
 import { AutoDownloadUpdateSetting, BuildInfo } from '../pages/settings/build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/desktop-update.js';
-import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
+import {
+  appendDraftText,
+  ConversationDrafts,
+  hasVisibleDraft,
+} from '../pages/chat/composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
 import { UiSelect } from '../ui/ui-select.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
@@ -1672,10 +1677,13 @@ function PersonalAgentApp({
   const [editingGoal, setEditingGoal] = useState<{ id: string; scope: string }>();
   const [endingGoalId, setEndingGoalId] = useState('');
   const [composerDrafts] = useState(() => new ConversationDrafts());
+  const [pendingMainDrafts] = useState(() => new ConversationDrafts());
   const [mainDraft, setMainDraft] = useState<MainDraftRequest | undefined>(() =>
     restoredDraft ? { text: restoredDraft } : undefined,
   );
-  const [additions, setAdditions] = useState<{ goalId: string | null; text: string }[]>([]);
+  const [additions, setAdditions] = useState<
+    { goalId: string | null; text: string; beforeProfileSelection?: boolean }[]
+  >([]);
   function consumeAddition(addition: { text: string }) {
     setAdditions((pending) => pending.filter((item) => item !== addition));
   }
@@ -2256,6 +2264,7 @@ function PersonalAgentApp({
     <ChatView
       scopeKey={scopeKey}
       composerDrafts={composerDrafts}
+      pendingDrafts={pendingMainDrafts}
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
       onOpenSidechatById={openSidechatById}
@@ -3089,6 +3098,31 @@ function PersonalAgentApp({
           <DeveloperTools key={scopeKey} onClose={() => setRuntimeTraceOpen(false)} />
         )}
       </OverlayPresence>
+      <MarketQueue
+        key={connectionScope}
+        runtime={session.runtimeId ?? t('marketBridge.local')}
+        account={account.displayName ?? account.accountId}
+        assistant={agentName}
+        compose={(text) => {
+          navigate('chat');
+          setAdditions((pending) => [
+            ...pending,
+            { goalId: null, text, beforeProfileSelection: true },
+          ]);
+        }}
+        hasDraft={(id) =>
+          Boolean(
+            mainDraft?.text ||
+              additions.some((a) => a.goalId === null) ||
+              hasVisibleDraft(pendingMainDrafts.get('')) ||
+              hasVisibleDraft(composerDrafts.get(id)),
+          )
+        }
+        open={(idea) => {
+          if (idea.action?.kind === 'navigate') navigate(idea.action.target);
+          else setSelectedIdea({ idea, scope: connectionScope });
+        }}
+      />
       <OverlayPresence>
         {selectedIdea && (
           <IdeaDialog

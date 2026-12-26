@@ -867,6 +867,7 @@ export function ChatView({
   harnessRevision,
   initialDraft,
   composerDrafts,
+  pendingDrafts,
   chatSubmissions,
   draftAddition,
   onDraftAdditionConsumed,
@@ -924,9 +925,10 @@ export function ChatView({
   initialUnreadId?: string | undefined;
   seenMessages?: Map<string, SeenMessage>;
   composerDrafts?: ConversationDrafts;
+  pendingDrafts?: ConversationDrafts;
   chatSubmissions?: ChatSubmissions;
   initialDraft?: MainDraftRequest | undefined;
-  draftAddition?: { text: string } | undefined;
+  draftAddition?: { text: string; beforeProfileSelection?: boolean } | undefined;
   onDraftAdditionConsumed?(addition: { text: string }): void;
   onDraftChange?(previous: MainDraftRequest, next?: MainDraftRequest): void;
   openingMessage?: ReactNode;
@@ -1097,7 +1099,7 @@ export function ChatView({
   const mounted = useRef(false);
   const draftKey = chat?.conversationId;
   const [composingText, setComposingText] = useState(false);
-  const [localDrafts] = useState(() => new ConversationDrafts());
+  const [localDrafts] = useState(() => pendingDrafts ?? new ConversationDrafts());
   const drafts = (draftKey && composerDrafts) || localDrafts;
   const key = draftKey ?? '';
   const readDraft = () => drafts.get(key);
@@ -1572,7 +1574,12 @@ export function ChatView({
     return next;
   }
   useEffect(() => {
-    if (!draftAddition || !draftKey || composingText || appliedAddition.current === draftAddition)
+    if (
+      !draftAddition ||
+      (!draftKey && !draftAddition.beforeProfileSelection) ||
+      composingText ||
+      appliedAddition.current === draftAddition
+    )
       return;
     appliedAddition.current = draftAddition;
     appendText(draftAddition.text);

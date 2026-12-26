@@ -13,7 +13,7 @@ import { styleWorkbench } from './dev/style-workbench.mjs';
 
 const manifest = JSON.parse(readFileSync(resolve(distributionRoot, 'package.json'), 'utf8'));
 const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = manifest;
-const analytics = desktopAnalytics(manifest);
+const analytics = process.env.HH_MARKET_DEMO === '1' ? undefined : desktopAnalytics(manifest);
 
 // 工作台整页预览复用浏览器开发传输；凭据仍只由本机服务端持有。
 const workbenchData = process.env['HH_UI_SOURCE_ROOT'] && process.env['HH_DATA_DIR'];

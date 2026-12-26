@@ -32,7 +32,7 @@ function invalid() {
   return new ApplicationError('invalid_request', 'Invalid local plugin package');
 }
 
-function safePath(path: string) {
+export function safePath(path: string) {
   return (
     path.length <= 256 &&
     path
@@ -69,7 +69,7 @@ export function parsePluginTrialInput(value: unknown): PluginTrialInput {
   return input;
 }
 
-async function write(path: string, bytes: Uint8Array) {
+export async function writePackageFile(path: string, bytes: Uint8Array) {
   await createPrivateDirectory(dirname(path));
   const file = await createPrivateFile(path);
   try {
@@ -84,7 +84,7 @@ async function inspect(input: PluginTrialInput, root: string) {
     let source: ReadonlyMap<string, Uint8Array>;
     if ('archive' in input) {
       const archive = join(root, 'trial.tgz');
-      await write(archive, Buffer.from(input.archive, 'base64'));
+      await writePackageFile(archive, Buffer.from(input.archive, 'base64'));
       source = await readNpmArchive(archive, { maxFiles, maxBytes });
     } else {
       source = new Map(input.files.map((file) => [file.path, Buffer.from(file.data, 'base64')]));
@@ -137,7 +137,7 @@ export async function preparePluginTrial(
     const { name, version } = review;
     const directory = randomUUID();
     const folder = join(root, directory, 'node_modules', name);
-    for (const [path, bytes] of checked) await write(join(folder, path), bytes);
+    for (const [path, bytes] of checked) await writePackageFile(join(folder, path), bytes);
     const { registration, metadata } = await prepareExtension(
       root,
       directory,

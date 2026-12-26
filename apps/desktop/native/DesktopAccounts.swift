@@ -141,7 +141,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
-        let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
+        let pluginPackageRequest = post && (path == "/v1/market/plugin-install" || path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
             path == "/v1/devices/push/settings" ||
             (post && path == "/v1/devices/push/settings/test") ||
@@ -207,6 +207,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
                    ["harness_cli_missing", "harness_startup_failed", "not_connected", "insufficient_scope"].contains(code) {
                     throw BridgeError(code: code)
                 }
+                if let code, path.hasPrefix("/v1/market/"), ["untrusted_registry", "version_mismatch", "stale_preview", "withdrawn", "incompatible", "integrity_mismatch", "invalid_signature", "expired", "rollback", "view_only", "invalid_catalog"].contains(code) { throw BridgeError(code: code) }
                 if let code, ["unauthenticated", "unauthorized", "pairing_invalid", "plugin_upgrade_required", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "sidechat_history_mismatch", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
             }
             throw BridgeError(code: "gateway_http_\(response.statusCode)")

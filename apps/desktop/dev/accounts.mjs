@@ -224,7 +224,8 @@ export function desktopAccounts(
   ) {
     const pluginPackageRequest =
       method === 'POST' &&
-      (path === '/v1/plugins/install' ||
+      (path === '/v1/market/plugin-install' ||
+        path === '/v1/plugins/install' ||
         path === '/v1/plugins/update' ||
         path === '/v1/plugins/uninstall');
     const dshInstall = method === 'POST' && path === '/v1/harness-installations/dsh/install';
@@ -274,6 +275,10 @@ export function desktopAccounts(
       const mime = sniffSafeImageMimeType(bytes);
       if (!mime || response.headers.get('content-type') !== mime) throw error('image_unavailable');
       return 'data:' + mime + ';base64,' + bytes.toString('base64');
+    }
+    if (path.startsWith('/v1/market/') && response.status === 404) {
+      await response.body?.cancel();
+      throw error('not_implemented', 404);
     }
     const value = await response.json();
     if (!response.ok)
@@ -566,7 +571,8 @@ export function desktopAccounts(
           const action = path.slice(
             themeArchive ? '/hh-theme-archive/'.length : '/hh-pet-archive/'.length,
           );
-          const resolving = !themeArchive && installedHost && action === 'resolve';
+          const market = !themeArchive && action === 'market';
+          const resolving = market || (!themeArchive && installedHost && action === 'resolve');
           const exporting =
             /^[a-z][a-z0-9-]{0,63}\/export$/.test(action) ||
             (themeArchive && /^[a-z][a-z0-9-]{0,63}\/preferences$/.test(action));
@@ -601,9 +607,11 @@ export function desktopAccounts(
           const digest = request.headers[digestHeader];
           if (retired.has(previous) || !active || archiveGeneration !== generation)
             throw error('identity_changed', 409);
-          const route = resolving
-            ? '/v1/pets/resolve'
-            : (themeArchive ? '/v1/themes/archive/' : '/v1/pets/archive/') + action;
+          const route = market
+            ? '/v1/market/archive'
+            : resolving
+              ? '/v1/pets/resolve'
+              : (themeArchive ? '/v1/themes/archive/' : '/v1/pets/archive/') + action;
           const result = await fetch(new URL(route, connection.url), {
             method: 'POST',
             headers: {
@@ -770,9 +778,16 @@ export function desktopAccounts(
             /^\/v1\/(?:memory-store\/(?:status|embedding\/settings|graph\/(?:retry|settings))|memories(?:\/(?:graph|list)|\/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:\/(?:delete|conflicts))?)?|chat\/memory-documents(?:\/generation-config|\/similar\?[^#]+|\?[^#]+|\/[A-Za-z0-9._:%-]+(?:\/(?:update|delete))?)?)$/.test(
               target,
             );
+          const marketCatalogRoute =
+            request.method === 'GET' &&
+            /^\/v1\/market\/catalog\?registry=[a-z][a-z0-9-]{0,63}(?:&kind=(?:idea|theme|plugin))?$/.test(
+              target,
+            );
           const runtimeProfileRoute =
             (request.method === 'POST' &&
               [
+                '/v1/market/resolve',
+                '/v1/market/plugin-install',
                 '/v1/plugins/install',
                 '/v1/plugins/update',
                 '/v1/plugins/uninstall',
@@ -843,6 +858,7 @@ export function desktopAccounts(
             !activityRoute &&
             !cancelTurnRoute &&
             !modelUsageRoute &&
+            !marketCatalogRoute &&
             !runtimeProfileRoute &&
             !applicationLogoRoute &&
             !deviceManagementRoute &&
@@ -855,7 +871,8 @@ export function desktopAccounts(
           let credential = identity;
           const pluginPackageRequest =
             request.method === 'POST' &&
-            (target === '/v1/plugins/install' ||
+            (target === '/v1/market/plugin-install' ||
+              target === '/v1/plugins/install' ||
               target === '/v1/plugins/update' ||
               target === '/v1/plugins/uninstall');
           let authorizeInstall = false;

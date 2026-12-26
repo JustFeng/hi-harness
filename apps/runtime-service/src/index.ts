@@ -1,3 +1,4 @@
+export { createMarketResolver, type MarketTrust } from './market/resolver.js';
 export { startRuntimeService } from './bootstrap/application.js';
 export {
   openRuntimeStorage,

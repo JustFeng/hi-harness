@@ -1,3 +1,4 @@
+import { MarketEntry } from '../../app/market/discovery.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { t, desktopLanguage } from '../../i18n/locale.js';
@@ -503,6 +504,7 @@ export function IdeasPanel({
       <div className="card-tab-surface idea-library">
         <header className="card-tab-header">
           <h1>{t('desktop.ideas.title')}</h1>
+          <MarketEntry kind="idea" />
         </header>
         {error && (
           <div className="ideas-feedback">

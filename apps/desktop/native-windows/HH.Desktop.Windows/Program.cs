@@ -45,15 +45,19 @@ internal static class Program
             PrivateStorage.EnsureProcessTempEnvironment();
             return new Application().Run(new DesktopWindow(profile, devPetAssets: petDirectory, devTools: tools));
         }
+        var marketQuit = WindowsEdition.Workspace == "market-dev" && args is ["--market-quit", _];
+        if (marketQuit) args = ["--connection", args[1]];
         string? descriptor = null;
         string? descriptorHash = null;
         JsonElement? connection = null;
         var profileId = WindowsEdition.Workspace;
         var localHost = File.Exists(Path.Combine(AppContext.BaseDirectory, "Resources", "installed-entry.mjs"));
-        if (args is ["--connection", _] || !localHost) {
+        var marketOpen = WindowsEdition.Workspace == "market-dev" && args is ["--connection", _, _] &&
+            WindowsLink.Parse(args[2])?.Market != null;
+        if (args is ["--connection", _] || marketOpen || !localHost) {
             var preferences = PrivateStorage.PrepareWorkspace("desktop-connections", installed: true);
             var recent = Path.Combine(preferences, "last-connection");
-            descriptor = args is ["--connection", var explicitFile] ? Path.GetFullPath(explicitFile)
+            descriptor = marketOpen || args is ["--connection", _] ? Path.GetFullPath(args[1])
                 : File.Exists(recent) ? File.ReadAllText(recent) : null;
             if (descriptor == null || !File.Exists(descriptor)) {
                 var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Runtime connection files (*.json)|*.json" };
@@ -75,12 +79,19 @@ internal static class Program
                 System.Windows.MessageBox.Show("Could not read the runtime connection file. Choose a valid JSON connection file.");
                 return 1;
             }
-            if (args is ["--connection", _]) args = [];
+            if (marketOpen) args = [args[2]];
+            else if (args is ["--connection", _]) args = [];
         }
         string? address = args is [var uri] ? uri : null;
         if (args.Length > 1 || (address != null && WindowsLink.Parse(address) == null)) return 2;
         using var identity = WindowsIdentity.GetCurrent();
         var appIdentity = WindowsEdition.Identity + (descriptor == null ? "" : ".Client." + profileId);
+        if (marketQuit)
+        {
+            if (EventWaitHandle.TryOpenExisting($@"Local\{appIdentity}.Quit." + identity.User!.Value, out var signal))
+                using (signal) signal.Set();
+            return 0;
+        }
         using var activation = new EventWaitHandle(false, EventResetMode.AutoReset,
             $@"Local\{appIdentity}." + identity.User!.Value, out var first);
         var pipe = appIdentity + ".Links." + identity.User.Value;
@@ -375,10 +386,18 @@ internal sealed class DesktopWindow : Window
         catch (Exception error) { StartupFailed(error); }
     }
 
+    private readonly System.Collections.Generic.Queue<object> marketQueue = new();
     private WindowsLink? pendingLink;
     private PetPage? pendingPage;
     internal void QueueLink(WindowsLink link)
     {
+        if (link.Market is { } market)
+        {
+            if (marketQueue.Count < 8) marketQueue.Enqueue(market);
+            DispatchPetPage();
+            if (IsLoaded) RestoreWindow();
+            return;
+        }
         bool chat = link is { PetId: null, LocalPath: null };
         pendingLink = chat ? null : link;
         OpenPetPage(chat ? PetPage.MainChat : PetPage.Settings);
@@ -443,6 +462,8 @@ internal sealed class DesktopWindow : Window
     private void DispatchPetPage()
     {
         if (!companionContext.Ready || PetCore == null) return;
+        while (marketQueue.TryDequeue(out var market))
+            PetCore.PostWebMessageAsJson(JsonSerializer.Serialize(new { market }));
         // A visibility report posted before opening settings can arrive after
         // activation. Only the document returning from settings has this ID.
         if (companionContext.QueuedMessage == null && pendingPage == PetPage.Settings &&
@@ -630,6 +651,8 @@ internal sealed class DesktopWindow : Window
                         Object.defineProperty(window, '__hhWindowsCodex', { value: true });
                     if ({{(runtime != null ? "true" : "false")}}) {
                         Object.defineProperty(window, '__hhInstalledWindows', { value: true });
+                        const registry = {{JsonSerializer.Serialize(runtime?.MarketRegistry)}};
+                        if (registry) Object.defineProperty(window, '__hhMarketRegistry', { value: registry });
                         Object.defineProperty(window, '__hhWindowsNotifications', { value: {{(notifications != null ? "true" : "false")}} });
                         Object.defineProperty(window, '__hhChatPetImport', { value: true });
                         if ({{(hiddenDraft != null ? "true" : "false")}}) window.__hhHasMainDraft = true;

@@ -196,6 +196,52 @@ Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。�
 
 Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼即可使用本地账号继续。桌面账号登录是可选的。
 
+## 运行隔离的市场演示
+
+在单独的工作树中使用 Node.js 22.23 和 pnpm 10.32.1。macOS 需要 Swift 6，Windows x64 需要 .NET 10 SDK。演示应用在 macOS 使用 `dev.hh.market.bridge`，在 Windows 使用 `HH.Desktop.MarketDev`。启动器为演示账号启动独立的本机运行服务，不配置模型、不上报统计，也不发布软件包。
+
+先启动本机签名目录和提供测试包的 npm 服务。将信任配置放在工作树之外。两个地址都要使用数字形式的回环地址。使用 SPKI PEM 格式的 Ed25519 公钥。`publicKeyFile` 和可选的本机 HTTPS 证书 `certificate` 相对于配置文件解析。签名私钥不能交给客户端。
+
+```json
+{
+  "registryId": "demo",
+  "registryRoot": "http://127.0.0.1:8120/registry/v1/",
+  "keyId": "demo-key",
+  "publicKeyFile": "demo-public.pem",
+  "npmRegistry": "http://127.0.0.1:8121/",
+  "minimumSequence": 1
+}
+```
+
+```sh
+pnpm install --frozen-lockfile
+node apps/desktop/market/demo.mjs build
+node apps/desktop/market/demo.mjs start ../trust.json
+```
+
+保持启动器运行。上层启动器也可设置 `HH_MARKET_CONFIG` 指向该配置文件，再运行不带参数的脚本。在各终端设置相同的 `HH_MARKET_DATA_DIR` 后，客户端私有数据会存入该目录下的 `market-client`。未设置时默认使用 `.runtime/market-demo/`。请勿在报告或版本库中包含连接文件、运行数据或凭据。
+
+在另一终端查看协议注册、构建提交、应用摘要和运行服务状态。演示版与安装版共用 `hiharness://`。Windows 还接受 `hiharness-public://market/open`。如果 `defaultHandler` 为 false，用 `open` 命令定向打开演示应用，无需修改系统默认设置。只退出桌面端后再次执行 `open` 可以测试冷启动。
+
+```sh
+node apps/desktop/market/demo.mjs status
+node apps/desktop/market/demo.mjs open 'hiharness://market/open?v=1&registry=demo&kind=idea&source=ideas&slug=weekly-report&version=1.0.0'
+node apps/desktop/market/demo.mjs stop
+```
+
+在「点子」打开「点子市场」，在「设置 → 外观」打开「皮肤市场」，或在「设置 → 插件」打开「插件市场」。搜索在本机匹配当前语言的名称、简介和标签。宠物仅在网页列出。点击宠物外链后，应用使用和其他三类相同的确认流程。打开链接或选择搜索结果只会预览。草稿需要手动发送，导入宠物或皮肤后还需要单独确认应用。
+
+可选的运行服务依赖 `marketResolver` 验证签名指针和引用的文件。所有桥接路由都要求身份认证。
+
+| SDK 方法                                                                    | Gateway 请求                                                                  |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `getMarketCatalog({registry, kind})`                                        | `GET /v1/market/catalog?registry=demo`，可选 `kind=idea`、`theme` 或 `plugin` |
+| `resolveMarketItem(ref)`                                                    | `POST /v1/market/resolve`                                                     |
+| `readMarketArchive({ref, revision, detailSha256})`                          | `POST /v1/market/archive`                                                     |
+| `installMarketPlugin({ref, revision, detailSha256, installationId, allow})` | `POST /v1/market/plugin-install`                                              |
+
+新装插件时将安装 ID 设为 null。用户批准权限后再传入授权列表。演示版仅接受经过审核且自包含的包。本机 npm 服务需要返回指定版本的元数据、同一根地址下的压缩包链接和匹配的 SHA-512 SRI。带有市场回执的包不参加 npm 批量更新。未配置市场的服务返回 501。收到 404 或 501 时使用市场页的手动操作说明。收到 409 时重新预览并请用户再次确认。
+
 ## 构建并启动运行服务
 
 运行 `pnpm build:runtime`，将整个 `.runtime/products/runtime/` 目录复制到操作系统和架构相同的机器上，保留符号链接。目录中包含 Node.js、选定的 Harness 插件和发行资源。

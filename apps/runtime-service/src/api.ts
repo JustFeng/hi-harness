@@ -145,6 +145,7 @@ export interface RuntimeServiceDependencies {
       transport: import('@hi-harness/memory').EmbeddingTransport,
     ) => Promise<void>,
   ): void;
+  marketResolver?: import('@hi-harness/gateway').MarketResolver;
   resolvePetArchive?: import('@hi-harness/gateway').GatewayDependencies['resolvePetArchive'];
   /**
    * Distribution-supplied relevance selection for Memory recall. Used unless

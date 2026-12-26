@@ -6,6 +6,7 @@ import UserNotifications
 struct CollectorConfig: Decodable {
     let url: String; let token: String; let connectionId: String; let deviceId: String
     let queuePath: String; let statusPath: String; let controlPath: String
+    var marketRegistry: String? = nil
     var portableCollectorRoot: String? = nil
     var channelDirectories: [String:String]? = nil
     let verification: Bool?
@@ -24,7 +25,7 @@ extension RuntimeConnection {
         let config = CollectorConfig(url: url, token: token, connectionId: connectionId ?? "client", deviceId: deviceId ?? "client",
             queuePath: local.appendingPathComponent("queue.sqlite").path,
             statusPath: local.appendingPathComponent("status.json").path,
-            controlPath: local.appendingPathComponent("control").path, portableCollectorRoot: endpoint.path, verification: nil, agentId: agentId)
+            controlPath: local.appendingPathComponent("control").path, marketRegistry: marketRegistry, portableCollectorRoot: endpoint.path, verification: nil, agentId: agentId)
         try CollectorApp.validate(config)
         try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return config
@@ -96,7 +97,14 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 @MainActor final class DesktopPetAppLink: NSObject, NSApplicationDelegate {
     private weak var window: DesktopWindow?
     private var pending: URL?
+    private var market: [[String: Any]] = []
     func application(_ application: NSApplication, open urls: [URL]) {
+        if PetAppLinkSource.registeredScheme == MarketAppLink.scheme {
+            for url in urls where market.count < 8 {
+                if let ref = MarketAppLink.parse(url.absoluteString) { market.append(ref) }
+            }
+            deliver()
+        }
         guard let value = urls.last(where: { value in
             guard let url = URLComponents(url: value, resolvingAgainstBaseURL: false),
                   let scheme = PetAppLinkSource.registeredScheme,
@@ -111,7 +119,10 @@ struct Receipt: Decodable { let eventId: String; let status: String }
     }
     func attach(_ window: DesktopWindow) { self.window = window; deliver() }
     private func deliver() {
-        guard let pending, let window else { return }
+        guard let window else { return }
+        for ref in market { window.openMarket(ref) }
+        market.removeAll()
+        guard let pending else { return }
         self.pending = nil
         window.openPetSettings(link: pending)
     }

@@ -3054,6 +3054,7 @@ async function startWithProvider(
       }),
       pets,
       ...(themes ? { themes } : {}),
+      ...(dependencies.marketResolver && { marketResolver: dependencies.marketResolver }),
       ...(dependencies.resolvePetArchive
         ? { resolvePetArchive: dependencies.resolvePetArchive }
         : {}),
@@ -3322,6 +3323,7 @@ async function startWithProvider(
         const {
           testDevicePush: _testDevicePush,
           hostStorage: _hostStorage,
+          marketResolver: _marketResolver,
           themes: _themes,
           pets: _pets,
           plugins: _plugins,

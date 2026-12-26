@@ -3,18 +3,45 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Text;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace HH.Desktop.Windows;
 
-internal sealed record WindowsLink(Guid? PetId, Guid? ReleaseId, string? LocalPath = null)
+internal sealed record WindowsLink(Guid? PetId, Guid? ReleaseId, string? LocalPath = null, object? Market = null)
 {
     internal const string Scheme = WindowsEdition.Workspace == "public" ? "hiharness-public" : "hiharness";
     private const int MaxLinkBytes = 8192;
+    private static WindowsLink? MarketLink(string text)
+    {
+        var prefix = text.StartsWith("hiharness-public:", StringComparison.Ordinal)
+            ? "hiharness-public://market/open?" : "hiharness://market/open?";
+        if (Encoding.UTF8.GetByteCount(text) > 2048 || !text.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var field in text[prefix.Length..].Split('&'))
+        {
+            var parts = field.Split('=');
+            if (parts.Length != 2 || !values.TryAdd(Uri.UnescapeDataString(parts[0]), Uri.UnescapeDataString(parts[1]))) return null;
+        }
+        if (values.Count != 6 || values.GetValueOrDefault("v") != "1" ||
+            !values.TryGetValue("kind", out var kind) || kind is not ("idea" or "theme" or "pet" or "plugin") ||
+            !values.TryGetValue("version", out var version) || version.Length > 80 ||
+            new[] {"registry", "source", "slug"}.Any(key => !Regex.IsMatch(values.GetValueOrDefault(key, ""), @"\A[a-z][a-z0-9-]{0,63}\z"))) return null;
+        var pattern = kind == "pet" ? @"\A[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z" :
+            kind == "plugin" ? @"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z" :
+            @"\A[0-9]+\.[0-9]+\.[0-9]+\z";
+        if (!Regex.IsMatch(version, pattern)) return null;
+        return new(null, null, Market: new { v = 1, registry = values["registry"], kind,
+            source = values["source"], slug = values["slug"], version });
+    }
+
     internal static WindowsLink? Parse(string text)
     {
+        if (text.StartsWith("hiharness://market/", StringComparison.Ordinal) ||
+            text.StartsWith("hiharness-public://market/", StringComparison.Ordinal)) return MarketLink(text);
         if (text == Scheme + "://chat" || text == Scheme + "://chat/") return new(null, null);
         const string prefix = Scheme + "://pets/import?";
         if (text.Length > MaxLinkBytes || !text.StartsWith(prefix, StringComparison.Ordinal)) return null;

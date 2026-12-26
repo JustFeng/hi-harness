@@ -1,3 +1,4 @@
+import { marketClient } from './market.js';
 import type {
   GoalUpdate,
   TaskConfirmationReply,
@@ -709,6 +710,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         `/v1/tasks/${encodeURIComponent(taskId)}/progress` + (search ? '?' + search : ''),
       );
     },
+    ...marketClient(request),
     installPlugin: (spec: string, allow?: string[]) =>
       request<PluginInstallation>('/v1/plugins/install', 'POST', {
         spec,

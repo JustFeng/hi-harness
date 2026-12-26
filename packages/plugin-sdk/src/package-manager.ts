@@ -14,6 +14,8 @@ import {
   type RequestContext,
 } from '@hi-harness/contracts';
 import { removeDirectory } from '@hi-harness/fs';
+import { stageMarketPackage } from './market-package.js';
+import type { MarketPlugin, MarketReceipt } from '@hi-harness/contracts';
 import { prepareExtension, type ExtensionSource } from './loader.js';
 import type { PluginHost } from './api.js';
 import type { PluginHostDependencies } from './ports.js';
@@ -49,7 +51,7 @@ export function createPackageManager(
     | 'onError'
     | 'validateActivation'
   >,
-): Pick<PluginHost, 'install' | 'rollback' | 'update' | 'uninstall'> {
+): Pick<PluginHost, 'installMarket' | 'install' | 'rollback' | 'update' | 'uninstall'> {
   const { mutate, entriesFor, available, reserved, activate, dispose, newInstance, save } =
     lifecycle;
   async function removeSettings(
@@ -113,7 +115,10 @@ export function createPackageManager(
     version?: string,
     previous?: Instance,
     allow: readonly string[] = [],
-    command: { action: 'install' | 'rollback' } | { action: 'update'; assertCurrent(): void } = {
+    command:
+      | { action: 'market'; item: MarketPlugin; bytes: Uint8Array; receipt: MarketReceipt }
+      | { action: 'install' | 'rollback' }
+      | { action: 'update'; assertCurrent(): void } = {
       action: 'install',
     },
   ) {
@@ -121,7 +126,9 @@ export function createPackageManager(
     const target = resolve(packages.root, directory);
     try {
       try {
-        await packages.install(version ? name + '@' + version : name, target);
+        if (command.action === 'market')
+          await stageMarketPackage(target, command.item, command.bytes, allow);
+        else await packages.install(version ? name + '@' + version : name, target);
       } catch (error) {
         if (error instanceof ApplicationError) throw error;
         throw new PluginInstallError('unavailable', 'Could not install npm package', {
@@ -161,6 +168,22 @@ export function createPackageManager(
       const commit = () => {
         available();
         if (command.action === 'update') command.assertCurrent();
+        if (command.action === 'market') {
+          if (
+            prepared.source.manifest.id !== command.item.data.pluginId ||
+            prepared.source.manifest.kind !== command.item.data.pluginKind
+          )
+            throw new ApplicationError('incompatible', 'Unexpected plugin identity');
+          return commitPackage(
+            context,
+            packages.root,
+            prepared,
+            previous,
+            allow,
+            previous ? 'update' : 'install',
+            command.receipt,
+          );
+        }
         return commitPackage(context, packages.root, prepared, previous, allow, command.action);
       };
       if (command.action === 'update') await mutate(context, commit);
@@ -193,6 +216,7 @@ export function createPackageManager(
     previous: Instance | undefined,
     allow: readonly string[],
     action: 'install' | 'update' | 'rollback',
+    marketReceipt?: MarketReceipt,
   ) {
     const { source } = prepared;
     const entries = entriesFor(context);
@@ -234,6 +258,7 @@ export function createPackageManager(
       enabled: action === 'install' || previous?.settings.enabled === true,
       config: previous?.settings.config ?? {},
       ...nextPackageState(source, previous?.settings),
+      ...(marketReceipt && { marketReceipt }),
       metadata: prepared.metadata,
     });
     if (previous) next.metrics.diagnostics = [...previous.metrics.diagnostics];
@@ -320,6 +345,49 @@ export function createPackageManager(
           pluginId: source.manifest.id,
           state: enabled ? 'enabled' : 'disabled',
         };
+      });
+    },
+    async installMarket(context, input, resolvePackage) {
+      const packages = deps.packages;
+      if (!packages)
+        throw new ApplicationError('not_implemented', 'Package management unavailable');
+      return mutate(context, async () => {
+        const { item, bytes } = await resolvePackage();
+        const { name, pluginId, integrity } = item.data;
+        const entries = entriesFor(context);
+        const previous = [...entries.values()].find(
+          (entry) => entry.settings.source?.name === name,
+        );
+        checkInstallation(previous, input.installationId);
+        if (previous && !previous.settings.enabled)
+          throw new ApplicationError('conflict', 'Plugin is disabled');
+        if (
+          reserved(pluginId) ||
+          entries.get(pluginId) !== previous ||
+          previous?.trial ||
+          previous?.settings.source?.version === item.version ||
+          (previous && previous.settings.source?.manifest.kind !== item.data.pluginKind)
+        )
+          throw new ApplicationError('conflict', 'Plugin target changed');
+        const receipt = {
+          registryId: input.ref.registry,
+          id: item.id,
+          version: item.version,
+          integrity,
+        };
+        await deployPackage(context, packages, name, item.version, previous, input.allow, {
+          action: 'market',
+          item,
+          bytes,
+          receipt,
+        });
+        const installed = entries.get(pluginId);
+        if (
+          installed?.settings.marketReceipt?.integrity !== integrity ||
+          installed.settings.source?.version !== item.version
+        )
+          throw new ApplicationError('unknown_outcome', 'Could not verify plugin installation');
+        return { name, pluginId, version: item.version, state: 'enabled' as const };
       });
     },
     async install(context, spec, allow, installationId) {

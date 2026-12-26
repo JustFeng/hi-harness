@@ -36,8 +36,13 @@ export { assetContentDigest } from './asset-packages.js';
 export { petContentDigest, validatePetAtlas } from './pets.js';
 export type { PetCatalogPort } from './pets.js';
 
-export { themeManifestArchive, createManagedThemes, type ThemeCatalogPort } from './themes.js';
-export { createManagedPets } from './managed-pets.js';
+export {
+  inspect as inspectThemeArchive,
+  themeManifestArchive,
+  createManagedThemes,
+  type ThemeCatalogPort,
+} from './themes.js';
+export { inspectPetArchive, createManagedPets } from './managed-pets.js';
 export { resolveDecisionPreset } from './decision-preset.js';
 export { readMediaResponse } from './media-response.js';
 

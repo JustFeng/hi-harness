@@ -1,3 +1,4 @@
+import { marketClient } from './market.js';
 import type {
   AccountScope,
   AgentView,
@@ -59,7 +60,8 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
     if (!path.startsWith('/v1/') && path !== '/healthz')
       throw new Error('Only product API paths are supported');
     const timeout = createTimeoutSignal(
-      path === '/v1/plugins/install' ||
+      path === '/v1/market/plugin-install' ||
+        path === '/v1/plugins/install' ||
         path === '/v1/plugins/update' ||
         path === '/v1/plugins/uninstall'
         ? 1_900_000
@@ -78,7 +80,16 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: timeout.signal,
       });
-      const result = (await response.json()) as {
+      if (path === '/v1/market/archive' && response.ok) {
+        return {
+          bytes: new Uint8Array(await response.arrayBuffer()),
+          mediaType: response.headers.get('content-type') ?? '',
+        } as T;
+      }
+      const result = (await response.json().catch((error) => {
+        if (!response.ok && path.startsWith('/v1/market/')) return {};
+        throw error;
+      })) as {
         error?: string | { code?: string; message?: string; requestId?: string };
       };
       if (!response.ok) {
@@ -97,6 +108,7 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
   }
   return {
     request,
+    ...marketClient((path, method, body) => request(method, path, body)),
     status: () => request<GatewayStatus>('GET', '/v1/status'),
     me: () => request<AccountScope & { principalId: string }>('GET', '/v1/me'),
     agents: () => request<{ items: readonly AgentView[] }>('GET', '/v1/agents'),

@@ -7,6 +7,7 @@ struct RuntimeConnection: Decodable {
     let url: String
     let token: String
     var agentId: String?
+    var marketRegistry: String?
     var connectionId: String?
     var deviceId: String?
 

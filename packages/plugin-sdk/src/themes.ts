@@ -139,7 +139,7 @@ function mergeEdit<T extends object>(base: T, next: T, latest: T) {
     if (base[key] !== next[key]) merged[key] = next[key];
   return merged;
 }
-function inspect(bytes: Uint8Array) {
+export function inspect(bytes: Uint8Array) {
   const files = readAssetArchive(bytes, 'theme');
   try {
     const manifest = themeSchema.parse(

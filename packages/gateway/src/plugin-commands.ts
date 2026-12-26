@@ -101,21 +101,25 @@ export async function dispatchPluginCommand(
     return await host.install(context, spec, allow, installationId);
   } catch (error) {
     if (!command.reviewPermissions || error instanceof PluginInstallationChangedError) throw error;
-    if (error instanceof PluginInstallError)
-      return { state: 'failed', ...error.failure } satisfies PluginInstallFailure;
-    if (error instanceof ApplicationError) {
-      if (error.code === 'conflict')
-        return { state: 'failed', error: 'conflict' } satisfies PluginInstallFailure;
-      if (error.code === 'invalid_request')
-        return { state: 'failed', error: 'invalid_package' } satisfies PluginInstallFailure;
-      if (error.code === 'unknown_outcome')
-        return { state: 'failed', error: 'restore_failed' } satisfies PluginInstallFailure;
-    }
-    if (!(error instanceof PluginPermissionError) || !error.version) throw error;
-    return {
-      state: 'approval_required',
-      version: error.version,
-      requiredPermissions: error.permissions,
-    } satisfies PluginInstallApproval;
+    return reviewedFailure(error);
   }
+}
+
+export function reviewedFailure(error: unknown) {
+  if (error instanceof PluginInstallError)
+    return { state: 'failed', ...error.failure } satisfies PluginInstallFailure;
+  if (error instanceof ApplicationError) {
+    if (error.code === 'conflict')
+      return { state: 'failed', error: 'conflict' } satisfies PluginInstallFailure;
+    if (error.code === 'invalid_request')
+      return { state: 'failed', error: 'invalid_package' } satisfies PluginInstallFailure;
+    if (error.code === 'unknown_outcome')
+      return { state: 'failed', error: 'restore_failed' } satisfies PluginInstallFailure;
+  }
+  if (!(error instanceof PluginPermissionError) || !error.version) throw error;
+  return {
+    state: 'approval_required',
+    version: error.version,
+    requiredPermissions: error.permissions,
+  } satisfies PluginInstallApproval;
 }

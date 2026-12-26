@@ -1,4 +1,8 @@
 import {
+  marketCatalogQuerySchema,
+  marketResolveSchema,
+  marketSelectionSchema,
+  marketInstallSchema,
   pluginCommandSchemas,
   MobileReminderSettingsSchema,
   PushRegistrationSchema,
@@ -16,13 +20,14 @@ import {
   type VoiceCallRecordState,
 } from '@hi-harness/contracts';
 import { createHash, randomUUID } from 'node:crypto';
-import { dispatchPluginCommand } from './plugin-commands.js';
+import { dispatchPluginCommand, reviewedFailure } from './plugin-commands.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
   Catch,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpException,
   Inject,
@@ -139,6 +144,17 @@ export const statusCodes: Record<ErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   background_target_mismatch: 404,
+  untrusted_registry: 403,
+  version_mismatch: 409,
+  stale_preview: 409,
+  withdrawn: 410,
+  incompatible: 422,
+  integrity_mismatch: 422,
+  invalid_signature: 422,
+  expired: 422,
+  rollback: 422,
+  view_only: 422,
+  invalid_catalog: 422,
   conflict: 409,
   local_data_conflict: 409,
   model_switch_busy: 409,
@@ -309,7 +325,10 @@ export class ApiErrorFilter implements ExceptionFilter {
             ? statusCodes.unavailable
             : 500,
         {
-          error: publicError(error, request.requestId),
+          error:
+            request.url?.startsWith('/v1/market/') && error instanceof ApplicationError
+              ? { code: error.code, requestId: request.requestId }
+              : publicError(error, request.requestId),
         },
       );
       if (!(error instanceof ApplicationError)) {
@@ -1625,16 +1644,14 @@ export class PetController extends AssetPackageController {
     response.end(bytes);
   }
 }
-@Controller('v1/plugins')
-@UseGuards(AuthGuard)
-export class PluginController {
-  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
-  private host() {
+abstract class PluginAccess {
+  constructor(protected readonly gateway: GatewayContext) {}
+  protected host() {
     const host = this.gateway.dependencies!.plugins;
     if (!host) throw new ApplicationError('not_implemented', 'Plugin host is not configured');
     return host;
   }
-  private async manage(request: GatewayRequest) {
+  protected async manage(request: GatewayRequest) {
     const deps = this.gateway.dependencies!;
     const bearer = request.headers.authorization?.startsWith('Bearer ')
       ? request.headers.authorization.slice(7)
@@ -1646,6 +1663,125 @@ export class PluginController {
     if (!authorize) throw new ApplicationError('forbidden', 'Plugin management is not granted');
     await authorize(request.context);
     return this.host();
+  }
+  protected async installer(request: GatewayRequest) {
+    const host = await this.manage(request);
+    const deps = this.gateway.dependencies!;
+    const credential =
+      request.headers['x-hh-install-credential'] ?? request.headers.authorization!.slice(7);
+    if (
+      typeof credential !== 'string' ||
+      !(await deps.canManageInstallations?.(request.context, credential))
+    )
+      throw new ApplicationError(
+        'forbidden',
+        'Installing code requires Runtime installation privileges',
+      );
+    return host;
+  }
+}
+
+@Controller('v1/market')
+@UseGuards(AuthGuard)
+export class MarketController extends PluginAccess {
+  private readonly reviews = new Map<string, number>();
+  constructor(@Inject(GATEWAY) gateway: GatewayContext) {
+    super(gateway);
+  }
+  private resolver() {
+    const resolver = this.gateway.dependencies!.marketResolver;
+    if (!resolver) throw new ApplicationError('not_implemented', 'Market unavailable');
+    return resolver;
+  }
+  @Get('catalog')
+  @Header('Cache-Control', 'no-cache')
+  catalog(@Req() request: GatewayRequest) {
+    const query = new URL(request.url!, 'http://localhost').searchParams;
+    const fields = Object.fromEntries(query);
+    const input = marketCatalogQuerySchema.safeParse(fields).data;
+    if (
+      !input ||
+      query.size !== Object.keys(fields).length ||
+      request.url!.split('?')[1]?.split('&').length !== query.size
+    )
+      throw new ApplicationError('invalid_request', 'Invalid catalog request');
+    return this.resolver().catalog(input);
+  }
+  @Post('resolve')
+  @HttpCode(200)
+  async resolve(@Req() request: GatewayRequest) {
+    const input = marketResolveSchema.safeParse(await body(request, 4096)).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid market reference');
+    return this.resolver().resolve(input.ref);
+  }
+  @Post('archive')
+  async archive(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
+    const input = marketSelectionSchema.safeParse(await body(request, 4096)).data;
+    if (!input || !['pet', 'theme'].includes(input.ref.kind))
+      throw new ApplicationError('invalid_request', 'Invalid market selection');
+    const { bytes, mediaType } = await this.resolver().archive(input);
+    response.writeHead(200, {
+      'Content-Type': mediaType,
+      'Content-Length': bytes.byteLength,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(bytes);
+  }
+  @Post('plugin-install')
+  @HttpCode(200)
+  async installMarket(@Req() request: GatewayRequest) {
+    const resolver = this.resolver();
+    const host = await this.installer(request);
+    const input = marketInstallSchema.safeParse(await body(request, 8192)).data;
+    if (!input || input.ref.kind !== 'plugin')
+      throw new ApplicationError('invalid_request', 'Invalid market install');
+    if (!host.installMarket) throw new ApplicationError('not_implemented', 'Market unavailable');
+    const { allow, ...selection } = input;
+    const { scope, principalId } = request.context;
+    const reviewKey = (grants: readonly string[]) =>
+      createHash('sha256')
+        .update(
+          JSON.stringify([
+            scope.tenantId,
+            scope.accountId,
+            scope.agentId,
+            principalId,
+            request.headers.authorization,
+            selection,
+            [...grants].sort(),
+          ]),
+        )
+        .digest('hex');
+    // An approval belongs to one session and one exact preview. Consume it before entering the queue.
+    if (allow) {
+      const key = reviewKey(allow);
+      const expires = this.reviews.get(key);
+      this.reviews.delete(key);
+      if (!expires || expires <= Date.now())
+        throw new ApplicationError('conflict', 'Review this installation again');
+    }
+    try {
+      return await host.installMarket(request.context, input, () => resolver.plugin(input));
+    } catch (error) {
+      if (error instanceof ApplicationError && error.code === 'conflict') throw error;
+      const failure = reviewedFailure(error);
+      if (failure.state === 'approval_required') {
+        const now = Date.now();
+        for (const [key, expires] of this.reviews) if (expires <= now) this.reviews.delete(key);
+        if (this.reviews.size >= 256) this.reviews.delete(this.reviews.keys().next().value!);
+        this.reviews.set(reviewKey(failure.requiredPermissions), now + 5 * 60_000);
+      }
+      return failure;
+    }
+  }
+}
+
+@Controller('v1/plugins')
+@UseGuards(AuthGuard)
+export class PluginController extends PluginAccess {
+  constructor(@Inject(GATEWAY) gateway: GatewayContext) {
+    super(gateway);
   }
   @Get('catalog') async catalog(@Req() request: GatewayRequest) {
     const host = await this.manage(request);
@@ -1671,18 +1807,8 @@ export class PluginController {
     request: GatewayRequest,
     action: 'install' | 'update' | 'uninstall',
   ) {
-    const host = await this.manage(request);
+    const host = await this.installer(request);
     const deps = this.gateway.dependencies!;
-    const credential =
-      request.headers['x-hh-install-credential'] ?? request.headers.authorization!.slice(7);
-    if (
-      typeof credential !== 'string' ||
-      !(await deps.canManageInstallations?.(request.context, credential))
-    )
-      throw new ApplicationError(
-        'forbidden',
-        'Installing code requires Runtime installation privileges',
-      );
     const input = await body(request, action === 'install' ? 12 * 1024 * 1024 : 4096);
     return dispatchPluginCommand(host, request.context, action, input, deps);
   }
