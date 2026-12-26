@@ -1,4 +1,5 @@
 import { marketClient } from './market.js';
+import { marketNotFoundCode } from '@hi-harness/contracts';
 import type {
   AccountScope,
   AgentView,
@@ -93,10 +94,12 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
         error?: string | { code?: string; message?: string; requestId?: string };
       };
       if (!response.ok) {
-        const error = typeof result.error === 'string' ? { code: result.error } : result.error;
+        const error = typeof result?.error === 'string' ? { code: result.error } : result?.error;
         throw new GatewayClientError(
           response.status,
-          error?.code ?? 'http_error',
+          response.status === 404 && path.startsWith('/v1/market/')
+            ? marketNotFoundCode(error)
+            : (error?.code ?? 'http_error'),
           error?.message ?? 'Request failed',
           error?.requestId ?? '',
         );

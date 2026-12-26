@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { accountPipe } from '../../apps/desktop/native-windows/account-pipe.mjs';
+import { createGatewayClient } from '@hi-harness/client-sdk';
 import test from 'node:test';
 import { createMarketResolver } from '../../apps/runtime-service/dist/index.js';
 import { marketRegistry, reference } from '../support/market-registry.mjs';
@@ -75,6 +76,25 @@ test('signed catalog checks expiry, signer, rollback, every snapshot digest, sta
   files.delete('/current.json');
   await assert.rejects(resolver.resolve(ref), { code: 'unavailable' });
 });
+test('a missing market source and an unregistered route have different 404 results', async (t) => {
+  const market = await marketRegistry(await testDirectory('market-lookup-'));
+  t.after(market.close);
+  const service = await runtime(t, undefined, undefined, {
+    marketResolver: createMarketResolver(market.trust),
+  });
+  const ref = { ...reference('idea'), source: 'bogus', slug: 'weekly-report' };
+  for (const client of [service.gateway(), service.chat()]) {
+    await assert.rejects(client.resolveMarketItem(ref), { status: 404, code: 'not_found' });
+    assert.equal((await client.resolveMarketItem(reference('idea'))).item.id, market.items.idea.id);
+  }
+  const legacy = createGatewayClient({
+    baseUrl: service.url,
+    token,
+    fetch: (_url, init) => fetch(service.url + '/v1/market/missing-route', init),
+  });
+  await assert.rejects(legacy.resolveMarketItem(ref), { status: 404, code: 'not_implemented' });
+});
+
 test('market dependency is optional and endpoints always require authentication', async (t) => {
   const service = await runtime(t);
   const input = reference('idea');
@@ -274,6 +294,11 @@ test('Windows host transport binds market requests to its active account and pre
   assert.equal((await send(catalog + '&kind=pet')).status, 403);
   assert.equal((await send(catalog + '&kind=idea&kind=plugin')).status, 403);
   assert.equal((await send(catalog + '&kind=idea')).json().indexes[0].kind, 'idea');
+  const missing = await send(routes + 'resolve', {
+    ref: { ...reference('idea'), source: 'bogus' },
+  });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.json().error, 'not_found');
   const select = async (kind) => {
     const ref = reference(kind);
     const resolved = await send(routes + 'resolve', { ref });

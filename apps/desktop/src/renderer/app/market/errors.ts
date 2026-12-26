@@ -11,6 +11,8 @@ export function explain(error: unknown) {
   if (status === 410) return 'marketBridge.removed';
   if (status === 422 || code === 'integrity_mismatch') return 'marketBridge.invalid';
   if (status === 503) return 'marketBridge.offline';
+  if (status === 404 && (code === 'not_found' || code === 'unknown_source'))
+    return 'marketBridge.notFound';
   if (status === 404 || status === 501) return 'marketBridge.unsupported';
   return 'marketBridge.failed';
 }

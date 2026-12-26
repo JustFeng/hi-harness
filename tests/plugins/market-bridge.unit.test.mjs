@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseMarketLink } from '@hi-harness/contracts';
 import { createGatewayClient, createChatClient } from '../../packages/client-sdk/dist/index.js';
+import { explain } from '../../apps/desktop/dist/renderer/app/market/errors.js';
+import { en, zhCN } from '../../apps/desktop/dist/renderer/i18n/locale-messages.js';
 import { reference } from '../support/market-registry.mjs';
 
 const prefix = 'hiharness://market/open?';
@@ -56,26 +58,41 @@ test('Market references have one exact origin, path and six fields decoded once'
   ])
     assert.equal(parseMarketLink(url.replace('market/open', address)), undefined);
 });
-test('old services gracefully report a missing market even with non JSON errors', async () => {
-  const client = createGatewayClient({
-    baseUrl: 'http://127.0.0.1',
-    token: 'example',
-    fetch: async () => new Response('missing', { status: 404 }),
-  });
-  await assert.rejects(client.getMarketCatalog({ registry: 'demo' }), {
-    code: 'not_implemented',
-    status: 404,
-  });
-  await assert.rejects(client.resolveMarketItem(reference('idea')), {
-    code: 'not_implemented',
-    status: 404,
-  });
+test('only explicit market lookup errors identify a missing item or source in the preview', async () => {
+  for (const [status, body, code] of [
+    [404, 'missing', 'not_implemented'],
+    [404, { statusCode: 404, message: 'Not Found' }, 'not_implemented'],
+    [501, { error: { code: 'not_implemented' } }, 'not_implemented'],
+    [404, { error: { code: 'not_found' } }, 'not_found'],
+    [404, { error: { code: 'unknown_source' } }, 'unknown_source'],
+  ]) {
+    const client = createGatewayClient({
+      baseUrl: 'http://127.0.0.1',
+      token: 'example',
+      fetch: async () =>
+        typeof body === 'string' ? new Response(body, { status }) : Response.json(body, { status }),
+    });
+    await assert.rejects(client.getMarketCatalog({ registry: 'demo' }), { code, status });
+    await assert.rejects(client.resolveMarketItem(reference('idea')), (error) => {
+      assert.equal(error.status, status);
+      assert.equal(error.code, code);
+      const key = explain(error);
+      if (code === 'not_implemented') assert.equal(key, 'marketBridge.unsupported');
+      else {
+        assert.equal(en[key], 'The market item or source was not found.');
+        assert.equal(zhCN[key], '未找到该市场条目或来源。');
+      }
+      return true;
+    });
+  }
 });
 
 test('Gateway and desktop SDK transports preserve actionable market status codes without server details', async () => {
   for (const [status, code] of [
     [401, 'unauthenticated'],
     [403, 'untrusted_registry'],
+    [404, 'not_found'],
+    [404, 'unknown_source'],
     [409, 'stale_preview'],
     [410, 'withdrawn'],
     [422, 'invalid_catalog'],

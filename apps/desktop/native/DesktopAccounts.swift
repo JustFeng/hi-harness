@@ -202,7 +202,18 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
         guard (200..<300).contains(response.statusCode) else {
             if let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                let code = value["error"] as? String ?? (value["error"] as? [String: Any])?["code"] as? String
+                let detail = value["error"] as? [String: Any]
+                let code = value["error"] as? String ?? detail?["code"] as? String
+                if path.hasPrefix("/v1/market/") {
+                    if response.statusCode == 501 { throw BridgeError(code: "not_implemented") }
+                    if response.statusCode == 404 {
+                        // The Gateway's generic route 404 also uses not_found, with a retryable flag.
+                        if let code, code == "unknown_source" || (code == "not_found" && detail?["retryable"] == nil) {
+                            throw BridgeError(code: code)
+                        }
+                        throw BridgeError(code: "not_implemented")
+                    }
+                }
                 if let code, (path == "/v1/chat/references" || path == "/v1/chat/references/list"),
                    ["harness_cli_missing", "harness_startup_failed", "not_connected", "insufficient_scope"].contains(code) {
                     throw BridgeError(code: code)

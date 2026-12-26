@@ -30,6 +30,7 @@ const statusByCode: Record<string, number> = {
   view_only: 422,
   invalid_catalog: 422,
   not_found: 404,
+  unknown_source: 404,
   not_implemented: 501,
   unavailable: 503,
 };
@@ -61,9 +62,7 @@ export function marketClient(
       const reason = error instanceof GatewayClientError ? error.code : code;
       throw new GatewayClientError(
         status,
-        status !== 404 && Object.hasOwn(statusByCode, reason)
-          ? reason
-          : (codeByStatus[status] ?? 'invalid_request'),
+        statusByCode[reason] === status ? reason : (codeByStatus[status] ?? 'invalid_request'),
         'Market request failed',
         error instanceof GatewayClientError ? error.requestId : '',
       );

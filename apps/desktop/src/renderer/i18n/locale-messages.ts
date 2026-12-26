@@ -50,6 +50,7 @@ export const zhCN = {
   'marketBridge.different': '内容或版本不同',
   'marketBridge.same': '内容相同',
   'marketBridge.limited': '此版本仅供查看，请使用市场页面的手动方式。',
+  'marketBridge.notFound': '未找到该市场条目或来源。',
   'marketBridge.unsupported': '当前服务不支持市场，请使用网页上的手动入口。',
   'marketBridge.auth': '会话已失效，请重新登录。',
   'marketBridge.denied': '没有操作权限，或该注册表不受信任。',
@@ -4167,6 +4168,7 @@ export const en = {
   'marketBridge.different': 'Different content or version',
   'marketBridge.same': 'Matching content',
   'marketBridge.limited': 'This item is view-only. See the market page for manual options.',
+  'marketBridge.notFound': 'The market item or source was not found.',
   'marketBridge.unsupported':
     'This service does not support the marketBridge. Use the manual option on the market page.',
   'marketBridge.auth': 'Sign in again to continue.',

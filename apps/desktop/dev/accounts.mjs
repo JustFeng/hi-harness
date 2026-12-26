@@ -1,5 +1,6 @@
 import {
   CHAT_ATTACHMENT_ID_PATTERN,
+  marketNotFoundCode,
   petAssetsMaxBytes,
   petZipMaxBytes,
 } from '@hi-harness/contracts';
@@ -15,6 +16,17 @@ const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
+
+async function checkMarketRoute(response) {
+  if (response.status === 404) {
+    const body = await response.json().catch(() => undefined);
+    throw error(marketNotFoundCode(body?.error), 404);
+  }
+  if (response.status === 501) {
+    await response.body?.cancel();
+    throw error('not_implemented', 501);
+  }
+}
 
 // Keep the SDK's unread page and single optional cursor in sync with DesktopLocation.
 function isPagedChatRoute(method, target) {
@@ -276,10 +288,7 @@ export function desktopAccounts(
       if (!mime || response.headers.get('content-type') !== mime) throw error('image_unavailable');
       return 'data:' + mime + ';base64,' + bytes.toString('base64');
     }
-    if (path.startsWith('/v1/market/') && response.status === 404) {
-      await response.body?.cancel();
-      throw error('not_implemented', 404);
-    }
+    if (path.startsWith('/v1/market/')) await checkMarketRoute(response);
     const value = await response.json();
     if (!response.ok)
       throw error(
@@ -624,6 +633,7 @@ export function desktopAccounts(
             redirect: 'error',
             signal: AbortSignal.timeout(120_000),
           });
+          if (market) await checkMarketRoute(result);
           const bytes = Buffer.from(await result.arrayBuffer());
           if (retired.has(previous) || !active || archiveGeneration !== generation)
             throw error('identity_changed', 409);

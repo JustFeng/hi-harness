@@ -26,6 +26,15 @@ export const marketRefSchema = z
   );
 export type MarketRef = z.infer<typeof marketRefSchema>;
 
+/** The generic Gateway route 404 also uses not_found, but includes retryable. */
+export function marketNotFoundCode(error: unknown) {
+  const detail = typeof error === 'object' && error !== null ? error : undefined;
+  const code = detail && 'code' in detail ? detail.code : error;
+  if (code === 'unknown_source') return code;
+  if (code === 'not_found' && !(detail && 'retryable' in detail)) return code;
+  return 'not_implemented';
+}
+
 export function parseMarketLink(link: string, platform?: 'windows'): MarketRef | undefined {
   const prefix =
     platform === 'windows' && link.startsWith('hiharness-public:')
