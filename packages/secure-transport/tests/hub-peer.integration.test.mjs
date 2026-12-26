@@ -6,6 +6,7 @@ import { startHubRelayServer } from '../../../apps/hub/dist/index.js';
 import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
 import {
   connectHostToHub,
+  createEncryptedTransport,
   createHubRelayChannel,
   createSecureTransport,
   generateIdentity,
@@ -144,8 +145,54 @@ async function setup(t, { force, legacy, protocol = 'udp', factory } = {}) {
     ...options,
     ...(legacy === 'client' ? {} : { hubPeer: { ...peer, forceHubRelay: force === 'client' } }),
   });
-  return { client, frames, stats, ends, host, writes: () => writes };
+  const saved = {
+    ...base,
+    hostId: host.hostId,
+    hostSignPublic: invite.hostSignPublic,
+    deviceIdentity,
+  };
+  return { client, frames, stats, ends, host, agent, saved, writes: () => writes };
 }
+
+test('a legacy Hub sign-in can still use a saved replacement Hub before negotiation', async (t) => {
+  const { saved, writes } = await setup(t, { legacy: 'host' });
+  const offline = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+  t.after(() => offline.close());
+  const options = {
+    ...saved,
+    relayUrl: offline.url,
+    encryptedRoutes: [{ transport: 'hub', relayUrl: saved.relayUrl }],
+    createHubPeer: t.mock.fn(),
+  };
+  const connection = await createEncryptedTransport(options);
+  t.after(() => connection.close());
+  assert.equal(connection.activeUrl, saved.relayUrl);
+  assert.equal(await connection.request('/v1/send', 'POST'), 'ok');
+  assert.equal(writes(), 1);
+  assert.equal(options.createHubPeer.mock.callCount(), 0);
+  await assert.rejects(createEncryptedTransport({ ...options, forceHubRelay: true }), {
+    status: 503,
+  });
+});
+
+test('a negotiated relay policy does not fail over to another Hub on reconnect', async (t) => {
+  const { saved, agent, stats } = await setup(t, { force: 'hub' });
+  const alternate = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+  t.after(() => alternate.close());
+  const requests = t.mock.method(globalThis, 'fetch');
+  const connection = await createEncryptedTransport({
+    ...saved,
+    encryptedRoutes: [{ transport: 'hub', relayUrl: alternate.url }],
+    createHubPeer: t.mock.fn(),
+  });
+  t.after(() => connection.close());
+  agent.close();
+  await t.waitFor(async () => assert.equal((await stats()).summary.onlineHosts, 0));
+  await assert.rejects(connection.request('/v1/read'), { status: 503 });
+  assert.ok(
+    !requests.mock.calls.some(({ arguments: [url] }) => String(url).startsWith(alternate.url)),
+  );
+});
 
 for (const side of ['hub', 'host', 'client']) {
   test('legacy ' + side + ' keeps ordinary Hub RPC without attempting ICE', async (t) => {

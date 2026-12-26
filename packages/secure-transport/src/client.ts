@@ -371,6 +371,9 @@ export async function createSecureTransport({
     return { chat, sync };
   }
   if (supportsPath && hubPeer && (hubPeer.createHubPeer || hubPeer.forceHubRelay)) {
+    // Keep legacy route selection until a Hub advertises support. Its control
+    // stream, policy and any fallback traffic must then stay on that same Hub.
+    channel = channel.activeChannel ?? channel;
     const control = createPeerSession(hubPeer);
     path = control;
     try {

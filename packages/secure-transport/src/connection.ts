@@ -168,9 +168,8 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
   const channels = [primary];
   const addresses = [baseUrl];
   function addRoutes(routes: readonly EncryptedRoute[]) {
-    // A negotiated Hub path and its fallback must stay on the same Hub,
-    // including when the operator mandates relay-only operation.
-    if (config.relayUrl && (config.forceHubRelay || config.createHubPeer)) return;
+    // An explicit relay-only sign-in must use the configured Hub from the first handshake.
+    if (config.relayUrl && config.forceHubRelay) return;
     for (const route of encryptedRoutes(routes, config)) {
       const endpoint =
         route.transport === 'hub'
