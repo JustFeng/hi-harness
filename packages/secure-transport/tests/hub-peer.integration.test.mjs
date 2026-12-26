@@ -201,6 +201,55 @@ test('TCP path retries a lost GET once on the relay', async (t) => {
   assert.equal(client.channelKind, 'hub_relay');
 });
 
+test('a closing data channel sends the next write over the relay exactly once', async (t) => {
+  const { client, ends, stats, writes } = await setup(t);
+  const before = await stats();
+  // A native data channel can start closing before it dispatches the close event.
+  ends[0].dc.readyState = 'closing';
+  ends[0].dc.send = () => {
+    throw new Error('channel closing');
+  };
+  assert.equal(await client.chat.request('/v1/send', 'POST'), 'ok');
+  assert.equal(writes(), 1);
+  assert.equal(client.channelKind, 'hub_relay');
+  assert.equal((await stats()).summary.rpcCount, before.summary.rpcCount + 1);
+});
+
+for (const partial of [false, true]) {
+  test(`cancelling a ${partial ? 'partially sent' : 'queued'} write prevents later delivery`, async (t) => {
+    const { client, ends, writes } = await setup(t);
+    const dc = ends[0].dc;
+    const blocked = Promise.withResolvers();
+    let sent = false;
+    const send = dc.send.bind(dc);
+    dc.send = (data) => {
+      sent = true;
+      send(data);
+    };
+    Object.defineProperty(dc, 'bufferedAmount', {
+      configurable: true,
+      get() {
+        if (partial && !sent) return 0;
+        blocked.resolve();
+        return 1024 * 1024;
+      },
+    });
+    const controller = new AbortController();
+    const write = client.requestRaw(
+      { method: 'POST', path: '/v1/send', bodyText: 'x'.repeat(32 * 1024) },
+      controller.signal,
+    );
+    await blocked.promise;
+    assert.equal(sent, partial);
+    controller.abort();
+    await assert.rejects(write, /aborted/i);
+    Object.defineProperty(dc, 'bufferedAmount', { value: 0 });
+    assert.equal(await client.chat.request('/v1/read'), 'ok');
+    assert.equal(writes(), 0);
+    assert.equal(client.channelKind, partial ? 'hub_relay' : 'hub_peer');
+  });
+}
+
 test('revocation closes the peer along with its Hub control stream', async (t) => {
   const { client, host, ends } = await setup(t);
   assert.equal(client.channelKind, 'hub_peer');

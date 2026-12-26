@@ -177,6 +177,8 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   return {
     ready,
     get channel() {
+      // Native adapters can silently discard sends between "closing" and the close event.
+      if (wire && !wire.open) fail();
       return wire;
     },
     fallback: fail,
