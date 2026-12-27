@@ -15,11 +15,19 @@ export function peerWire(
   dc: RTCDataChannel,
   fail: () => void,
   host?: { secureHost: SecureHost; deviceId: string },
-): WireChannel & { readonly open: boolean; close(): void } {
+  quality?: { peerEcho(id: number): void; activity?(): void },
+): WireChannel & {
+  readonly open: boolean;
+  exchange(frame: Frame, signal: AbortSignal, readOnly: boolean): Promise<Frame>;
+  retire(): void;
+  close(): void;
+} {
   let closed = false;
+  let retiring = false;
   let serial = 0;
   let serving = 0;
   const pending = new Map<number, (result?: Extract<Packet, { type: 'result' }>) => void>();
+  const reads = new Set<number>();
   const receivers = new Map<number, StreamHandlers>();
   const streams = new Map<number, ReturnType<SecureHost['attachSyncStream']>>();
   const queue: { text: string; rpcId?: number }[] = [];
@@ -106,6 +114,9 @@ export function peerWire(
   let size = 0;
   dc.onmessage = ({ data }) => {
     if (closed) return;
+    // Echoes may be interleaved with fragments of a large message.
+    if (quality && typeof data === 'string' && /^\?[1-9]\d{0,9}$/.test(data))
+      return quality.peerEcho(Number(data.slice(1)));
     if (
       typeof data !== 'string' ||
       data.length < 2 ||
@@ -118,6 +129,7 @@ export function peerWire(
     parts.push(data.slice(1));
     if (data[0] !== '.') return;
     try {
+      quality?.activity?.();
       const packet = JSON.parse(parts.join(''));
       parts.length = size = 0;
       void receive(packet).catch(fail);
@@ -130,11 +142,25 @@ export function peerWire(
     get open() {
       return !closed && dc.readyState === 'open';
     },
-    exchange(frame, signal) {
+    retire() {
+      // GETs can use the existing single retry. Keep the wire alive only for
+      // writes that still need a response, bounded by their original deadlines.
+      retiring = true;
+      for (const [id, receiver] of receivers) {
+        receivers.delete(id);
+        send({ type: 'close', id });
+        receiver.onClose();
+      }
+      for (const id of reads) pending.get(id)?.();
+      if (!pending.size) fail();
+    },
+    exchange(frame: Frame, signal?: AbortSignal, readOnly = false) {
       return new Promise<Frame>((resolve, reject) => {
-        if (closed || signal?.aborted || pending.size >= 64)
+        if (closed || retiring || signal?.aborted || pending.size >= 64)
           return reject(new Error('peer_unavailable'));
+        quality?.activity?.();
         const id = ++serial;
+        if (readOnly) reads.add(id);
         const abort = () => {
           pending.get(id)?.();
           const index = queue.findIndex((item) => item.rpcId === id);
@@ -150,6 +176,8 @@ export function peerWire(
           signal?.removeEventListener('abort', abort);
           clearTimeout(timer);
           pending.delete(id);
+          reads.delete(id);
+          if (retiring && !closed && !pending.size) fail();
           if (!result) return reject(new Error(signal?.aborted ? 'Request aborted' : 'peer_lost'));
           if (result.status === 200) return resolve(result.frame);
           const code = (result.frame as { error?: string }).error ?? 'peer_error';

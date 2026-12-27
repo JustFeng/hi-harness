@@ -1,11 +1,14 @@
 import { type HubPeerOptions, isHubStunUrl } from './hub-peer.js';
+import { monitorPeer } from './peer-quality.js';
 import { peerWire } from './peer-wire.js';
 import type { SecureHost } from './server.js';
 
 type State = 'probing' | 'udp' | 'tcp' | 'p2p' | 'forced' | 'fallback' | 'unsupported' | 'closed';
 type Signal = {
   type: 'path';
-  action: 'start' | 'config' | 'offer' | 'answer' | 'stop';
+  action: 'start' | 'config' | 'offer' | 'answer' | 'stop' | 'probe' | 'degraded';
+  quality?: 1;
+  sample?: number;
   force?: boolean;
   stunUrl?: string;
   sdp?: string;
@@ -16,7 +19,7 @@ interface Host {
   secureHost: SecureHost;
   deviceId: string;
   stunUrl?: string;
-  report(state: State): void;
+  report(state: State, reason?: 'quality'): void;
 }
 const label = 'hh-hub-v1';
 
@@ -29,6 +32,9 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   });
   let pc: RTCPeerConnection | undefined;
   let wire: ReturnType<typeof peerWire> | undefined;
+  let monitor: ReturnType<typeof monitorPeer> | undefined;
+  let quality = false;
+  let degraded = false;
   let send: Send | undefined;
   let phase: 'new' | 'waiting' | 'gathering' | 'connecting' | 'active' | 'stopped' | 'closed' =
     'new';
@@ -38,12 +44,13 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   const timeout = setTimeout(() => stop(), 4500);
   function report(next: State) {
     state = next;
-    host?.report(next);
+    host?.report(next, next === 'fallback' && degraded ? 'quality' : undefined);
   }
   function stop(reason: State = 'fallback', notify = true) {
     if (phase === 'closed' || (phase === 'stopped' && reason !== 'closed')) return;
     phase = reason === 'closed' ? 'closed' : 'stopped';
     clearTimeout(timeout);
+    monitor?.close();
     finishGathering?.();
     if (phase === 'closed') clearInterval(heartbeat);
     if (notify && phase !== 'closed')
@@ -61,10 +68,30 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   function attach(dc: RTCDataChannel, peer: RTCPeerConnection) {
     if (pc !== peer || dc.label !== label || wire) return dc.close();
     dc.onclose = dc.onerror = fail;
+    function probe(sample: number) {
+      if (pc !== peer) return;
+      try {
+        dc.send('?' + sample);
+      } catch {
+        fail();
+      }
+    }
     const open = () => {
       if (wire || pc !== peer) return;
       clearTimeout(timeout);
-      wire = peerWire(dc, fail, host);
+      if (quality && !host) {
+        monitor = monitorPeer(
+          probe,
+          (sample) => send?.({ type: 'path', action: 'probe', sample }),
+          () => {
+            degraded = true;
+            monitor?.close();
+            send?.({ type: 'path', action: 'degraded' });
+            wire?.retire();
+          },
+        );
+      }
+      wire = peerWire(dc, fail, host, quality && host ? { peerEcho: probe } : monitor);
       phase = 'active';
       resolve();
       if (!host) return;
@@ -72,7 +99,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       // Some implementations omit candidate statistics. Keep the protocol unknown in that case.
       void peer.getStats().then(
         (stats) => {
-          if (pc !== peer) return;
+          if (pc !== peer || degraded) return;
           stats.forEach((pair) => {
             if (pair.type !== 'candidate-pair' || !pair.nominated || pair.state !== 'succeeded')
               return;
@@ -84,7 +111,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
           });
         },
         () => {
-          if (pc === peer) report('p2p');
+          if (pc === peer && !degraded) report('p2p');
         },
       );
     };
@@ -139,24 +166,44 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     send?.({ type: 'path', action: host ? 'answer' : 'offer', sdp });
   }
   function receive(message: Signal) {
+    // A data channel close may race the final reason on the separate control stream.
+    if (
+      message.action === 'degraded' &&
+      quality &&
+      host &&
+      (phase === 'active' || state === 'fallback')
+    ) {
+      degraded = true;
+      return report('fallback');
+    }
     if (phase === 'closed' || phase === 'stopped') return;
+    if (message.action === 'probe' && quality && phase === 'active') {
+      const sample = message.sample;
+      if (typeof sample !== 'number' || !Number.isSafeInteger(sample) || sample < 1) return;
+      if (host) send?.({ type: 'path', action: 'probe', sample });
+      else monitor?.relayEcho(sample);
+      return;
+    }
     if (message.action === 'stop')
       return stop(message.unsupported ? 'unsupported' : 'fallback', false);
     if (host && phase === 'new' && message.action === 'start') {
-      heartbeat = setInterval(() => host.report(state), 30_000);
+      heartbeat = setInterval(() => report(state), 30_000);
       if (options.forceHubRelay || message.force) return stop('forced');
       if (!options.createHubPeer) return stop('unsupported');
       phase = 'waiting';
+      quality = message.quality === 1;
       report('probing');
       send?.({
         type: 'path',
         action: 'config',
+        ...(quality ? { quality: 1 } : {}),
         ...(host.stunUrl ? { stunUrl: host.stunUrl } : {}),
       });
       return;
     }
     if (!host && phase === 'waiting' && message.action === 'config') {
       if (!options.createHubPeer || options.forceHubRelay) return fail();
+      quality = message.quality === 1;
       void negotiate(message.stunUrl).catch(fail);
       return;
     }
@@ -179,14 +226,14 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     get channel() {
       // Native adapters can silently discard sends between "closing" and the close event.
       if (wire && !wire.open) fail();
-      return wire;
+      return degraded ? undefined : wire;
     },
     fallback: fail,
     start(transmit: Send) {
       send = transmit;
       if (!host && phase === 'new') {
         phase = 'waiting';
-        send({ type: 'path', action: 'start', force: options.forceHubRelay === true });
+        send({ type: 'path', action: 'start', force: options.forceHubRelay === true, quality: 1 });
       }
     },
     receive,

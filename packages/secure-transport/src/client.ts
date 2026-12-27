@@ -167,7 +167,9 @@ export async function createSecureTransport({
     let response: Frame;
     const peer = path?.channel;
     try {
-      response = await (peer ?? channel).exchange(envelope, signal);
+      response = await (peer
+        ? peer.exchange(envelope, signal, input.method === 'GET')
+        : channel.exchange(envelope, signal));
     } catch (error) {
       const { status, code } = (error ?? {}) as { status?: number; code?: string };
       const expired = status === 401 && code === 'session_unknown';

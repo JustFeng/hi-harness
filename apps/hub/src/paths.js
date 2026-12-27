@@ -12,7 +12,7 @@ export function expirePaths(paths, now) {
   }
 }
 
-export function reportPath(paths, { connectionId, deviceId, state }) {
+export function reportPath(paths, { connectionId, deviceId, state, reason }) {
   if (!validId(connectionId) || !validId(deviceId) || (state !== 'closed' && !STATES.has(state)))
     return;
   const reportedAt = Date.now();
@@ -22,7 +22,12 @@ export function reportPath(paths, { connectionId, deviceId, state }) {
   // Refresh in timestamp order so expiry only visits stale entries.
   paths.delete(connectionId);
   if (state === 'closed' || paths.size >= MAX_PATHS_PER_HOST) return;
-  paths.set(connectionId, { deviceId, state, reportedAt });
+  paths.set(connectionId, {
+    deviceId,
+    state,
+    reportedAt,
+    ...(state === 'fallback' && reason === 'quality' ? { reason } : {}),
+  });
 }
 
 export function livePaths(hostEntries, details, params) {
@@ -44,6 +49,7 @@ export function livePaths(hostEntries, details, params) {
           connectionId,
           deviceId: path.deviceId,
           state: path.state,
+          ...(path.reason ? { reason: path.reason } : {}),
           reportedAt: new Date(path.reportedAt).toISOString(),
         });
       }

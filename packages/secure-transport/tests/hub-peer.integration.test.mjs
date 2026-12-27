@@ -248,6 +248,43 @@ test('TCP path retries a lost GET once on the relay', async (t) => {
   assert.equal(client.channelKind, 'hub_relay');
 });
 
+test(
+  'a slow but open peer yields to a faster Hub without interrupting or repeating a write',
+  { timeout: 11000 },
+  async (t) => {
+    const { client, ends, stats, writes } = await setup(t);
+    const { dc } = ends[1];
+    const send = dc.send.bind(dc);
+    const replies = [];
+    // Keep the SCTP path open but hold all downstream data, including probe echoes.
+    dc.send = (data) => replies.push(data);
+    const write = client.chat.request('/v1/send', 'POST', { text: 'only once' });
+    const read = client.chat.request('/v1/read');
+    const before = await stats();
+    try {
+      await t.waitFor(() => assert.equal(writes(), 1));
+      await t.waitFor(() => assert.equal(client.channelKind, 'hub_relay'), { timeout: 7500 });
+      assert.equal(await read, 'ok');
+      assert.equal(await client.chat.request('/v1/new'), 'ok');
+      assert.equal(dc.readyState, 'open');
+      assert.ok((await stats()).summary.rpcCount > before.summary.rpcCount);
+      assert.equal(writes(), 1);
+    } finally {
+      dc.send = send;
+      for (const data of replies) send(data);
+      await Promise.allSettled([read, write]);
+    }
+    assert.deepEqual(await write, { text: 'only once' });
+    assert.equal(writes(), 1);
+    await t.waitFor(() => assert.equal(dc.readyState, 'closed'));
+    await t.waitFor(async () => {
+      const { paths, summary } = await stats();
+      assert.equal(summary.pathCounts.fallback, 1);
+      assert.equal(paths[0]?.reason, 'quality');
+    });
+  },
+);
+
 test('a closing data channel sends the next write over the relay exactly once', async (t) => {
   const { client, ends, stats, writes } = await setup(t);
   const before = await stats();

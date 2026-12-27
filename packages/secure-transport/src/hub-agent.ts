@@ -275,10 +275,10 @@ export function connectHostToHub({
                 deviceId,
                 secureHost,
                 ...(stunUrl ? { stunUrl } : {}),
-                report(state) {
+                report(state, reason) {
                   if (state === 'closed') pathCount--;
                   if (!stopped && socket === ws)
-                    sendJson({ kind: 'path_state', connectionId, deviceId, state });
+                    sendJson({ kind: 'path_state', connectionId, deviceId, state, reason });
                 },
               },
             );

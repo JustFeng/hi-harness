@@ -1135,7 +1135,7 @@
         table(
           'paths',
           stats.paths.map((path) => [
-            pathLabels[path.state],
+            path.reason === 'quality' ? '弱网回退中继' : pathLabels[path.state],
             lookup('hostId', path.hostId),
             lookup('deviceId', path.deviceId),
             el('code', path.connectionId),
