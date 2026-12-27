@@ -213,7 +213,19 @@ test(
           t.after(() => connection.close());
           assert.equal(host.deviceId, b.host.deviceId);
           assert.equal(connection.transportKind, 'hub');
-          assert.deepEqual(attempts, forceHubRelay ? [] : [{ iceServers: [] }]);
+          assert.equal((await connection.gateway.me()).accountId, b.host.accountId);
+          assert.equal(attempts.length, forceHubRelay ? 0 : 1);
+          if (forceHubRelay) continue;
+          const { iceServers } = attempts[0];
+          const endpoint = '127.0.0.1:' + relay.stunPort;
+          assert.deepEqual(
+            iceServers.map((server) => server.urls),
+            ['stun:' + endpoint, 'turn:' + endpoint + '?transport=udp'],
+          );
+          const { credential } = iceServers[1];
+          assert.ok(credential && !JSON.stringify(iceServers).includes(relay.hostToken));
+          assert.ok(!JSON.stringify(host).includes(credential));
+          assert.ok(!wire.join('').includes(credential));
         }
       },
     );
