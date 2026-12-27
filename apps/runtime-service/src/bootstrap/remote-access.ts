@@ -1,4 +1,4 @@
-import { isLocalRegularFile, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { isLocalRegularFile } from '@hi-harness/fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
@@ -13,6 +13,7 @@ import {
   relayOrigin,
   type HubState,
 } from '@hi-harness/secure-transport';
+import { openHubPreferences, stunOverride } from './hub-preferences.js';
 import { createRemoteHost, type RemoteHost, type RemoteHostOptions } from './remote-host.js';
 import type { HubAccessFileConfig } from '../api.js';
 import type { DirectAccessManager } from './direct-access.js';
@@ -33,18 +34,18 @@ export async function createRemoteAccessManager(
 ) {
   const defaults = options.config ?? {};
   const directory = join(options.dataRoot, 'auth', 'remote-hosts', 'builtin');
-  const settingsFile = join(directory, 'hub.json');
+  const preferences = await openHubPreferences(directory);
   const defaultUrl = defaults.relayUrl ? relayOrigin(defaults.relayUrl, defaults) : '';
   // Keep credentials supplied by deployment configuration out of desktop overrides.
-  const saved = await readOptionalTextFile(settingsFile);
-  const overrides: HubAccessSettingsUpdate = saved ? JSON.parse(saved) : {};
+  const { overrides } = preferences;
   let relayUrl = overrides.relayUrl ? relayOrigin(overrides.relayUrl, defaults) : defaultUrl;
   // A deployment-level disable takes precedence over a saved desktop preference.
   const disabledByHost = defaults.enabled === false;
   let enabled = !disabledByHost && (overrides.enabled ?? Boolean(relayUrl));
   let hostToken = overrides.hostToken;
   const forceRelayLocked = defaults.forceRelay === true;
-  let preferRelay = overrides.forceRelay === true;
+  let preferRelay = preferences.preferRelay;
+  let stun = preferences.stunFor(relayUrl);
   function tokenFor(url: string, token: string | undefined) {
     const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
     if (value && options.isAccountToken(value))
@@ -136,7 +137,7 @@ export async function createRemoteAccessManager(
       secureHost: remote.host,
       ...(token ? { relayAuthToken: token } : {}),
       forceHubRelay: forceRelayLocked || preferRelay,
-      ...(defaults.stunUrl ? { stunUrl: defaults.stunUrl } : {}),
+      ...(defaults.stunUrl ? { stunUrl: defaults.stunUrl } : stun ? { stun } : {}),
       async createHubPeer(iceServers) {
         // Load native bindings only after both peers agree to try ICE. A rejected
         // factory leaves the encrypted Hub session on its existing relay.
@@ -169,7 +170,10 @@ export async function createRemoteAccessManager(
     if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
     if (disabledByHost && update.enabled)
       throw new ApplicationError('forbidden', 'Hub access is disabled by the host');
-    if (forceRelayLocked && update.forceRelay === false)
+    const forceRelay = update.advanced?.forceRelay ?? update.forceRelay;
+    if (defaults.stunUrl && update.advanced?.stun !== undefined)
+      throw new ApplicationError('forbidden', 'The host controls Hub discovery');
+    if (forceRelayLocked && forceRelay === false)
       throw new ApplicationError('forbidden', 'The host requires Hub relay');
     let url: string;
     try {
@@ -184,23 +188,32 @@ export async function createRemoteAccessManager(
     tokenFor(url, token);
     const nextEnabled = update.enabled ?? enabled;
     // Preserve the user's preference when a deployment temporarily mandates relay.
-    const nextPreferRelay = forceRelayLocked ? preferRelay : (update.forceRelay ?? preferRelay);
+    const nextPreferRelay = forceRelayLocked ? preferRelay : (forceRelay ?? preferRelay);
+    const nextStun =
+      update.advanced?.stun !== undefined
+        ? stunOverride(update.advanced.stun)
+        : url === relayUrl
+          ? stun
+          : undefined;
     const remote = nextEnabled ? await ensureHost() : undefined;
-    await writePrivateTextFile(
-      settingsFile,
-      JSON.stringify({
+    await preferences.save(
+      {
         enabled: nextEnabled,
-        ...(nextPreferRelay ? { forceRelay: true } : {}),
         ...(token !== undefined || url !== defaultUrl ? { relayUrl: url } : {}),
         ...(token !== undefined ? { hostToken: token } : {}),
-      }) + '\n',
+      },
+      url,
+      nextPreferRelay,
+      nextStun,
     );
     if (
       agent &&
       nextEnabled &&
       url === relayUrl &&
       token === hostToken &&
-      nextPreferRelay === preferRelay
+      nextPreferRelay === preferRelay &&
+      nextStun?.host === stun?.host &&
+      nextStun?.port === stun?.port
     )
       return;
     stopHub();
@@ -208,6 +221,7 @@ export async function createRemoteAccessManager(
     relayUrl = url;
     hostToken = token;
     preferRelay = nextPreferRelay;
+    stun = nextStun;
     if (remote && !stopped) connect(remote);
   }
   function active() {
@@ -229,6 +243,7 @@ export async function createRemoteAccessManager(
       relayUrl,
       tokenConfigured: Boolean(hostToken || (relayUrl === defaultUrl && defaults.relayToken)),
       forceRelay: forceRelayLocked || preferRelay,
+      ...(!defaults.stunUrl ? { advanced: stun ? { stun } : {} } : {}),
       ...(forceRelayLocked ? { forceRelayLocked } : {}),
       state,
       ...(builtin ? { hostId: builtin.host.hostId } : {}),

@@ -82,6 +82,12 @@ export function ServiceNameForm({ status, busy, save, onClose, feedback }: Direc
   );
 }
 
+function hubOrigin(input: string) {
+  const value = input.trim().replace(/\/$/, '');
+  if (!value) return '';
+  return value.includes('://') ? value : 'https://' + value;
+}
+
 export function HubSettingsForm({
   hub,
   busy,
@@ -96,26 +102,38 @@ export function HubSettingsForm({
   const first = !hub.relayUrl;
   const [relayDraft, setRelayDraft] = useState<boolean>();
   const relayHintId = useId();
+  const [sameHub, setSameHub] = useState(true);
+  const savedStun = sameHub ? hub.advanced?.stun : undefined;
   const locked = hub.forceRelayLocked === true;
   const forceRelay = locked || (relayDraft ?? hub.forceRelay ?? false);
   async function submit(form: HTMLFormElement, enable: boolean) {
     const url = form.elements.namedItem('relayUrl') as HTMLInputElement;
     const token = form.elements.namedItem('hostToken') as HTMLInputElement;
-    const relayUrl = url.value.trim().replace(/\/$/, '');
+    const relayUrl = hubOrigin(url.value);
     const hostToken = token.value.trim();
     if (!relayUrl || (!hostToken && (relayUrl !== hub.relayUrl || !hub.tokenConfigured))) {
       error(t('settings.devices.tokenRequired'));
       return;
     }
 
+    const preference =
+      typeof hub.forceRelay === 'boolean' && !locked && forceRelay !== hub.forceRelay
+        ? { forceRelay }
+        : {};
+    const advanced: NonNullable<HubAccessSettingsUpdate['advanced']> = { ...preference };
+    if (hub.advanced && !forceRelay) {
+      const formData = new FormData(form);
+      const host = String(formData.get('stunHost') ?? '').trim() || undefined;
+      const port = Number(formData.get('stunPort')) || undefined;
+      if (host !== savedStun?.host || port !== savedStun?.port)
+        advanced.stun = { ...(host ? { host } : {}), ...(port ? { port } : {}) };
+    }
     token.value = '';
     await save({
       relayUrl,
       ...(hostToken ? { hostToken } : {}),
       ...(enable ? { enabled: true } : {}),
-      ...(typeof hub.forceRelay === 'boolean' && !locked && forceRelay !== hub.forceRelay
-        ? { forceRelay }
-        : {}),
+      ...(hub.advanced && Object.keys(advanced).length ? { advanced } : preference),
     });
   }
   return (
@@ -148,8 +166,10 @@ export function HubSettingsForm({
           {t('settings.devices.hubUrl')}
           <input
             name="relayUrl"
-            type="url"
-            placeholder="https://hub.example.com"
+            type="text"
+            inputMode="url"
+            placeholder="hub.example.com"
+            onInput={(e) => setSameHub(hubOrigin(e.currentTarget.value) === hub.relayUrl)}
             defaultValue={hub.relayUrl}
             required
             maxLength={2048}
@@ -196,6 +216,44 @@ export function HubSettingsForm({
               onClick={() => setRelayDraft(!forceRelay)}
             />
           </div>
+        )}
+        {hub.advanced && !locked && (
+          <details className="multi-device-advanced">
+            <summary>{t('settings.devices.hubAdvanced')}</summary>
+            <div className="multi-device-fields" key={String(sameHub)}>
+              <small>
+                {t(forceRelay ? 'settings.devices.stunDisabled' : 'settings.devices.stunHint')}
+              </small>
+              <div className="multi-device-inline">
+                <label>
+                  {t('settings.devices.stunHost')}
+                  <input
+                    name="stunHost"
+                    placeholder={t('settings.devices.stunAutoHost')}
+                    defaultValue={savedStun?.host}
+                    maxLength={253}
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={busy || forceRelay}
+                  />
+                </label>
+                <label>
+                  {t('settings.devices.stunPort')}
+                  <input
+                    name="stunPort"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={65535}
+                    step={1}
+                    placeholder={t('settings.devices.stunAutoPort')}
+                    defaultValue={savedStun?.port}
+                    disabled={busy || forceRelay}
+                  />
+                </label>
+              </div>
+            </div>
+          </details>
         )}
       </div>
       {feedback}

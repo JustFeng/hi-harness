@@ -88,6 +88,12 @@ export interface PairingTicketView {
   expiresAt: string;
 }
 
+export interface HubAdvancedSettings {
+  forceRelay?: boolean;
+  /** An empty object restores Hub discovery. Omit to retain the current override. */
+  stun?: { host?: string; port?: number };
+}
+
 export interface HubAccessStatusView {
   enabled: boolean;
   relayUrl: string;
@@ -96,6 +102,8 @@ export interface HubAccessStatusView {
   forceRelay?: boolean;
   /** Runtime deployment policy requires relay regardless of the saved preference. */
   forceRelayLocked?: boolean;
+  /** Omitted by older Runtimes and when deployment settings override discovery. */
+  advanced?: Pick<HubAdvancedSettings, 'stun'>;
   state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   hostId?: string;
 }
@@ -103,6 +111,8 @@ export interface HubAccessStatusView {
 export interface HubAccessSettingsUpdate {
   enabled?: boolean;
   relayUrl?: string;
+  advanced?: HubAdvancedSettings;
+  /** For clients that predate the advanced group. */
   forceRelay?: boolean;
   /** Write-only. Omit to retain the token for the same origin. */
   hostToken?: string;

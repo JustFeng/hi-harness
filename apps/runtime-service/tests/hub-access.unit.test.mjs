@@ -486,7 +486,13 @@ test(
       }
       assert.equal((await get()).hub.state, state);
     };
+    const builtin = join(dir, 'auth', 'remote-hosts', 'builtin');
+    const advancedPath = join(builtin, 'hub-advanced.json');
+    const legacySettings = async () =>
+      JSON.parse(await readFile(join(builtin, 'hub.json'), 'utf8'));
+    const advancedSettings = async () => JSON.parse(await readFile(advancedPath, 'utf8'));
     assert.equal((await get()).hub.relayUrl, '');
+    assert.deepEqual((await get()).hub.advanced, {});
     assert.equal((await get()).hub.forceRelay, false);
     for (const body of [{ hub }, { tls: { source: 'self_signed' } }, { serviceName: 'New' }]) {
       await api(host, settings, body, 403);
@@ -500,11 +506,40 @@ test(
     await save({ hub: { ...hub, forceRelay: 'false' } }, 400);
     await save({ hub: { ...hub, forceRelayLocked: true } }, 400);
     await save({ hub: { ...hub, stunUrl: 'stun:example.com' } }, 400);
+    for (const advanced of [
+      null,
+      [],
+      { stun: 1 },
+      { stun: { host: 'stun:other.example' } },
+      { stun: { host: 'bad host' } },
+      { stun: { host: 'stun.example:4444' } },
+      { stun: { port: '3000' } },
+      { stun: { port: 0 } },
+      { stun: { port: 2.4 } },
+      { stun: { port: 65536 } },
+      { forceRelay: 'false' },
+      { stun: { token: 'secret' } },
+    ])
+      await save({ hub: { ...hub, advanced } }, 400);
+    await save({ hub: { ...hub, forceRelay: true, advanced: { forceRelay: false } } }, 400);
     await save({ hub: { ...hub, relayUrl: 'http://invalid.example' } }, 400);
     await save({ hub: { ...hub, hostToken: host } }, 400);
     await save({ hub: { ...hub, hostToken: owner.token } }, 400);
     await save({ hub: { ...hub, relayUrl: relay.url + '?token=private' } }, 400);
     assert.equal((await save({ hub })).hub.tokenConfigured, true);
+    assert.deepEqual(await legacySettings(), { enabled: false, ...hub });
+    await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
+    for (const stun of [{ host: 'ice.example.org' }, { port: 4499 }, { host: '::1', port: 4001 }]) {
+      const result = await save({ hub: { advanced: { stun } } });
+      assert.deepEqual(result.hub.advanced, { stun });
+      assert.deepEqual(await legacySettings(), { enabled: false, ...hub });
+      assert.ok(!JSON.stringify(await advancedSettings()).includes(relay.hostToken));
+      assert.equal((await stat(advancedPath)).mode & 0o777, 0o600);
+    }
+    const changed = await save({ hub: { ...hub, relayUrl: 'https://new.example' } });
+    assert.deepEqual(changed.hub.advanced, {});
+    await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
+    await save({ hub });
     await save({ hub: { relayUrl: 'https://other.example' } }, 400);
     assert.equal((await get()).hub.relayUrl, relay.url);
     await save({ hub: { enabled: true, hostToken: randomBytes(24).toString('hex') } });
@@ -512,7 +547,15 @@ test(
     await api(owner.token, 'devices/pairing', { transport: 'hub' }, 503);
     await save({ hub: { hostToken: relay.hostToken } });
     await waitFor('connected');
-    assert.equal((await save({ hub: { forceRelay: true } })).hub.forceRelay, true);
+    const customStun = { host: 'ice.example.org', port: 4400 };
+    assert.equal(
+      (await save({ hub: { advanced: { stun: customStun, forceRelay: true } } })).hub.forceRelay,
+      true,
+    );
+    assert.deepEqual(await legacySettings(), { enabled: true, ...hub });
+    assert.equal((await advancedSettings()).forceRelay, true);
+    await save({ hub: { enabled: true } });
+    assert.deepEqual((await get()).hub.advanced, { stun: customStun });
     await waitFor('connected');
     const first = await save({
       enabled: true,
@@ -561,6 +604,9 @@ test(
     );
     assert.deepEqual((await get()).customEndpoints, [publicUrl, mistaken]);
     await save({ hub: { ...hub, enabled: true } });
+    assert.deepEqual((await get()).hub.advanced, {});
+    await save({ hub: { advanced: { stun: customStun } } });
+    await save({ hub: { enabled: true } });
     await waitFor('connected');
     await save({ customEndpoints: [] });
     const imported = await save({ tls });
@@ -594,7 +640,11 @@ test(
     const restored = await get();
     // Older clients update URL, credentials and enabled state without sending a relay preference.
     assert.equal(restored.hub.forceRelay, true);
+    assert.deepEqual(restored.hub.advanced, { stun: customStun });
+    assert.deepEqual((await save({ hub: { advanced: { stun: {} } } })).hub.advanced, {});
+    assert.equal((await advancedSettings()).forceRelay, true);
     assert.equal((await save({ hub: { forceRelay: false } })).hub.forceRelay, false);
+    await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
     await waitFor('connected');
     assert.equal(restored.hostName, '家里 Mac');
     assert.equal(restored.tlsSource, 'imported');
@@ -673,12 +723,31 @@ test(
     assert.deepEqual((await get()).selfSignedRoot, first.selfSignedRoot);
     await assert.rejects(stat(importedKey), { code: 'ENOENT' });
     await service.stop();
+    // A previous trial stored forceRelay in hub.json. Migrate only on an explicit save.
+    const baseline = await legacySettings();
+    await writeFile(join(builtin, 'hub.json'), JSON.stringify({ ...baseline, forceRelay: true }));
+    await start();
+    assert.equal((await get()).hub.forceRelay, true);
+    await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
+    await save({ hub: { enabled: false } });
+    assert.deepEqual(await legacySettings(), baseline);
+    assert.deepEqual(await advancedSettings(), { forceRelay: true });
+    await service.stop();
+    const extensions = { futureMode: 'test', futureOptions: { enabled: true } };
+    await writeFile(advancedPath, JSON.stringify({ ...extensions, forceRelay: true }));
+    await start();
+    assert.equal((await get()).hub.forceRelay, true);
+    assert.deepEqual((await get()).hub.advanced, {});
+    await save({ hub: { advanced: { forceRelay: false } } });
+    assert.deepEqual(await advancedSettings(), extensions);
+    await service.stop();
     config.gateway.hubAccess = { ...defaults, forceRelay: true };
     await start();
     const locked = (await get()).hub;
     assert.equal(locked.forceRelay, true);
     assert.equal(locked.forceRelayLocked, true);
     await save({ hub: { forceRelay: false } }, 403);
+    await save({ hub: { advanced: { forceRelay: false } } }, 403);
     await save({ hub: { enabled: false, forceRelay: true } });
     await service.stop();
     config.gateway.hubAccess = defaults;

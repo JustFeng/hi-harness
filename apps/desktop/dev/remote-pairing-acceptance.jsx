@@ -178,6 +178,54 @@ for (const lang of ['zh-CN', 'en']) {
   await wait('Hub relay preference', () => find('input[name=hostToken]'));
   const forceRelay = lang === 'en';
   checkRelaySwitch(!forceRelay);
+  const details = find('dialog details.multi-device-advanced');
+  const stunHost = find('[name=stunHost]');
+  const stunPort = find('[name=stunPort]');
+  if (
+    !details ||
+    details.open ||
+    stunHost.checkVisibility() ||
+    details.querySelector('summary').textContent !== t('settings.devices.hubAdvanced')
+  )
+    throw Error('Hub discovery controls must start collapsed');
+  details.querySelector('summary').click();
+  if (
+    !stunHost.checkVisibility() ||
+    !stunPort.checkVisibility() ||
+    stunHost.disabled !== !forceRelay ||
+    stunPort.disabled !== !forceRelay ||
+    stunHost.placeholder !== t('settings.devices.stunAutoHost') ||
+    stunPort.placeholder !== t('settings.devices.stunAutoPort') ||
+    !stunHost.labels[0].textContent.includes(t('settings.devices.stunHost')) ||
+    !stunPort.labels[0].textContent.includes(t('settings.devices.stunPort'))
+  )
+    throw Error('Invalid localized Hub discovery controls');
+  await switchTo(panel, false);
+  if (stunHost.value || stunPort.value) throw Error('Expected automatic discovery');
+  field('stunHost', 'localhost');
+  field('stunPort', '65536');
+  if (stunPort.checkValidity()) throw Error('Accepted an invalid UDP port');
+  field('stunPort', '4500');
+  button('saveHub').click();
+  await wait('Hub discovery saved', () => !panel());
+  const custom = (await deviceClient.directAccessStatus()).hub.advanced.stun;
+  if (custom.host !== 'localhost' || custom.port !== 4500)
+    throw Error('Hub discovery settings not saved');
+  config(hub).click();
+  await wait(
+    'Hub discovery reopened',
+    () =>
+      find('[name=stunHost]')?.value === 'localhost' && find('[name=stunPort]').value === '4500',
+  );
+  find('dialog .multi-device-advanced summary').click();
+  field('stunHost', '');
+  field('stunPort', '');
+  button('saveHub').click();
+  await wait('automatic Hub discovery restored', () => !panel());
+  if ((await deviceClient.directAccessStatus()).hub.advanced.stun)
+    throw Error('Hub discovery override not cleared');
+  config(hub).click();
+  await wait('Hub settings after reset', () => find('input[name=hostToken]'));
   await switchTo(panel, forceRelay);
   button('saveHub').click();
   await wait('Hub preference saved', () => !panel());
@@ -643,8 +691,33 @@ for (const lang of ['zh-CN', 'en']) {
     else if (toggle(panel)) throw Error('Legacy Runtime offered an unsupported Hub preference');
     button('saveHub').click();
     await wait('Hub compatibility save', () => update);
-    if ('forceRelay' in update) throw Error('Saved an unavailable Hub preference');
+    if ('forceRelay' in update || 'advanced' in update || find('[name=stunHost]'))
+      throw Error('Saved an unavailable Hub preference');
     await closeDialog();
   }
+  let request;
+  root.render(
+    <HubSettingsForm
+      key={lang + '-auto'}
+      hub={{ relayUrl: '', tokenConfigured: false, forceRelay: false, advanced: {} }}
+      save={async (input) => {
+        request = input;
+        return true;
+      }}
+      onClose={() => root.render(null)}
+    />,
+  );
+  await wait('Hub defaults', () => button('saveAndEnable'));
+  field('relayUrl', 'hub.example.com:8443');
+  field('hostToken', 'fixture');
+  button('saveAndEnable').click();
+  await wait('bare Hub domain', () => request);
+  if (
+    request.relayUrl !== 'https://hub.example.com:8443' ||
+    'advanced' in request ||
+    'forceRelay' in request
+  )
+    throw Error('Default Hub setup should only submit legacy fields');
+  await closeDialog();
 }
 await fetch('/done');
