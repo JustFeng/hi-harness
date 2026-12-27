@@ -73,6 +73,6 @@ If a self-hosted Hub uses a different STUN host or UDP port, open **Advanced set
 To skip peer discovery, turn on **Force relay** on either device.
 
 - **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
-- **Phone** — Use the switch on the sign-in screen or in **Settings → General**. This applies to all Hub sign-ins on this phone. Changing the switch reconnects the active Hub session without requiring you to pair again.
+- **Phone** — Use the switch on the sign-in screen or in **Settings → General**. This applies to all Hub sign-ins on this phone. Changing the switch reconnects the active Hub session without requiring you to pair again. If the handshake times out, the phone retries it once.
 
 If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.

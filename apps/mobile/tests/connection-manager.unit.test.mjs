@@ -500,7 +500,31 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       }
       assert.notEqual(attempts[1].iceServers[1].credential, attempts[2].iceServers[1].credential);
       const automatic = state.session;
-      await setForceRelay(true);
+      const send = globalThis.fetch;
+      async function changeMode(failHandshake) {
+        let handshakes = 0;
+        const network = t.mock.method(globalThis, 'fetch', async (url, options) => {
+          if (
+            url === relay.url + '/v1/relay/rpc' &&
+            JSON.parse(options.body).envelope.type === 'client_hello'
+          ) {
+            const failure = failHandshake(++handshakes);
+            if (failure) return failure;
+          }
+          return send(url, options);
+        });
+        try {
+          await setForceRelay(!state.forceHubRelay);
+          return handshakes;
+        } finally {
+          network.mock.restore();
+        }
+      }
+      const recovered = await changeMode((attempt) => {
+        if (attempt === 1) throw new DOMException('Aborted', 'AbortError');
+      });
+      assert.equal(recovered, 2);
+      assert.equal(state.phase, 'connected');
       await assert.rejects(automatic.transport.request('/v1/me'), /transport_closed/);
       assert.equal(state.session.epoch, automatic.epoch);
       assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
@@ -508,6 +532,17 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(state.phase, 'connected');
       assert.equal(attempts.length, 3);
       assert.deepEqual(updates, [{ deviceName: 'iPhone 16 Pro', deviceModel: 'iPhone 16 Pro' }]);
+
+      for (const [status, expected] of [
+        [408, 2],
+        [403, 1],
+      ]) {
+        const count = await changeMode(() => new Response('{}', { status }));
+        assert.equal(state.phase, 'failed');
+        assert.equal(count, expected);
+        await restore();
+        assert.equal(state.phase, 'connected');
+      }
     },
   );
 });

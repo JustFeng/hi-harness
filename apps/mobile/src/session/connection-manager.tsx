@@ -283,6 +283,11 @@ export function isAuthError(error: unknown): error is GatewayClientError {
   return false;
 }
 
+function hubHandshakeTimedOut(error: unknown) {
+  if (error instanceof GatewayClientError) return error.status === 408 || error.status === 504;
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 export function ConnectionProvider({ children }: { children: ReactNode }) {
   const appStateRef = useRef<MobileAppStateStore | null>(null);
   if (!appStateRef.current) {
@@ -868,23 +873,37 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       const current = sessionRef.current;
       if (!current || (!reconnect && current.agentId === agentId)) return;
       const attempt = ++attemptIdRef.current;
+      const isCurrent = () =>
+        attempt === attemptIdRef.current && sessionRef.current?.epoch === current.epoch;
       if (reconnect) current.transport.close?.();
       let nextTransport: MobileAuthenticatedTransport;
       try {
         const credential =
           'hostId' in current.profile ? await loadCredential(current.profile) : current.token;
-        if (attempt !== attemptIdRef.current) return;
+        if (!isCurrent()) return;
         if (!credential) {
           await handleAuthInvalidated({ ...current, attempt });
           return;
         }
-        nextTransport = await scopedTransportFor(current.profile, credential, agentId);
-        if (attempt !== attemptIdRef.current || sessionRef.current?.epoch !== current.epoch) {
+        const open = async () => scopedTransportFor(current.profile, credential, agentId);
+        nextTransport = await open().catch((error: unknown) => {
+          // A mode change starts a fresh Hub handshake without a caller abort signal.
+          // Retry its deadline once, before any application request can be sent.
+          if (
+            reconnect &&
+            current.profile.transportKind === 'hub' &&
+            isCurrent() &&
+            hubHandshakeTimedOut(error)
+          )
+            return open();
+          throw error;
+        });
+        if (!isCurrent()) {
           nextTransport.close?.();
           return;
         }
       } catch (error) {
-        if (attempt !== attemptIdRef.current) return;
+        if (!isCurrent()) return;
         if (isAuthError(error)) await handleAuthInvalidated({ ...current, attempt }, error.message);
         else {
           if (reconnect) setSession(null);
