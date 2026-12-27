@@ -173,14 +173,25 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     // Bound non-trickle gathering so a slow STUN server cannot hold up relay.
     if (peer.iceGatheringState !== 'complete')
       await new Promise<void>((done) => {
+        let settle: ReturnType<typeof setTimeout> | undefined;
+        // A mapped candidate can be ready while unrelated interfaces are still
+        // waiting. Allow late TCP and secondary addresses a short window.
+        const candidate = (event: RTCPeerConnectionIceEvent) => {
+          if (event.candidate?.type !== 'srflx') return;
+          clearTimeout(settle);
+          settle = setTimeout(finish, 200);
+        };
         const finish = () => {
           clearTimeout(wait);
+          clearTimeout(settle);
+          if (discovery) peer.removeEventListener?.('icecandidate', candidate);
           finishGathering = undefined;
           peer.onicegatheringstatechange = null;
           done();
         };
         const wait = setTimeout(finish, 1200);
         finishGathering = finish;
+        if (discovery) peer.addEventListener?.('icecandidate', candidate);
         peer.onicegatheringstatechange = () => {
           if (peer.iceGatheringState === 'complete') finish();
         };
