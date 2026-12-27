@@ -260,9 +260,21 @@ test(
   'encrypted signaling, fragmented RPC and sync over UDP recover after a lost write response',
   { timeout: 10000 },
   async (t) => {
-    const { client, stats, frames, writes } = await setup(t);
+    const { client, ends, stats, frames, writes } = await setup(t);
     const before = await stats();
     assert.equal(before.summary.pathCounts.udp, 1);
+    // A native bridge may not reflect enqueued bytes in bufferedAmount until it yields.
+    for (const { dc } of ends) {
+      const send = dc.send.bind(dc);
+      let buffered = 0;
+      dc.send = (data) => {
+        const size = Buffer.byteLength(data);
+        buffered += size;
+        if (buffered > 64 * 1024) throw new Error('Native send queue full');
+        queueMicrotask(() => (buffered -= size));
+        send(data);
+      };
+    }
     const bytes = randomBytes(1100000).toString('base64');
     const [echo, value] = await Promise.all([
       client.chat.request('/v1/send', 'POST', { bytes }),

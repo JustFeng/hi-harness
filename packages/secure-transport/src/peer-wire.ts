@@ -37,8 +37,9 @@ export function peerWire(
   function flush() {
     drain = undefined;
     try {
-      // Native bridges update bufferedAmount asynchronously. Yield after each burst.
-      for (let n = 0; !closed && queue.length && n < 32; n++) {
+      // Native bridges can report bufferedAmount late. Yield after about 48 KiB
+      // to limit how long attachment data can delay path probes.
+      for (let n = 0; !closed && queue.length && n < 4; n++) {
         if (dc.readyState !== 'open') return fail();
         if (dc.bufferedAmount > 512 * 1024) break;
         const { text } = queue[0]!;
