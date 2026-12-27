@@ -1,13 +1,16 @@
-import { type HubPeerOptions, isHubStunUrl } from './hub-peer.js';
+import { type HubIceServer, type HubPeerOptions, isHubStunUrl } from './hub-peer.js';
 import { monitorPeer } from './peer-quality.js';
 import { peerWire } from './peer-wire.js';
 import type { SecureHost } from './server.js';
 
 type State = 'probing' | 'udp' | 'tcp' | 'p2p' | 'forced' | 'fallback' | 'unsupported' | 'closed';
+type Discovery = { url: string; username: string; credential: string };
 type Signal = {
   type: 'path';
   action: 'start' | 'config' | 'offer' | 'answer' | 'stop' | 'probe' | 'degraded';
   quality?: 1;
+  stunVersion?: 1;
+  discovery?: Discovery;
   sample?: number;
   force?: boolean;
   stunUrl?: string;
@@ -19,12 +22,13 @@ interface Host {
   secureHost: SecureHost;
   deviceId: string;
   stunUrl?: string;
-  report(state: State, reason?: 'quality'): void;
+  discovery?: Discovery;
+  report(state: State, reason?: 'quality', stun?: true): void;
 }
 const label = 'hh-hub-v1';
 
 // A separate authenticated Hub stream owns one attempt and the resulting path.
-// There is no public/default ICE service and no TURN fallback.
+// Discovery credentials stay inside the paired, encrypted signaling channel.
 export function createPeerSession(options: HubPeerOptions, host?: Host) {
   let resolve!: () => void;
   const ready = new Promise<void>((done) => {
@@ -34,6 +38,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   let wire: ReturnType<typeof peerWire> | undefined;
   let monitor: ReturnType<typeof monitorPeer> | undefined;
   let quality = false;
+  let discovery: Discovery | undefined;
   let degraded = false;
   let send: Send | undefined;
   let phase: 'new' | 'waiting' | 'gathering' | 'connecting' | 'active' | 'stopped' | 'closed' =
@@ -44,7 +49,11 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   const timeout = setTimeout(() => stop(), 4500);
   function report(next: State) {
     state = next;
-    host?.report(next, next === 'fallback' && degraded ? 'quality' : undefined);
+    host?.report(
+      next,
+      next === 'fallback' && degraded ? 'quality' : undefined,
+      next === 'probing' && discovery ? true : undefined,
+    );
   }
   function stop(reason: State = 'fallback', notify = true) {
     if (phase === 'closed' || (phase === 'stopped' && reason !== 'closed')) return;
@@ -120,12 +129,29 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   }
   async function negotiate(stunUrl?: string, offer?: string) {
     phase = 'gathering';
-    if (stunUrl !== undefined && !isHubStunUrl(stunUrl)) return fail();
+    const url = discovery?.url ?? stunUrl;
+    if (url !== undefined && !isHubStunUrl(url)) return fail();
+    const servers: HubIceServer[] = url ? [{ urls: url }] : [];
+    if (discovery !== undefined) {
+      if (
+        !discovery ||
+        !url ||
+        typeof discovery.username !== 'string' ||
+        typeof discovery.credential !== 'string' ||
+        !/^[0-9a-f]{24}$/.test(discovery.username) ||
+        !/^[a-zA-Z0-9_-]{43}$/.test(discovery.credential)
+      )
+        return fail();
+      // A STUN URL cannot carry credentials. Authenticate the same UDP socket via TURN.
+      servers.push({
+        urls: 'turn:' + url.slice(5) + '?transport=udp',
+        username: discovery.username,
+        credential: discovery.credential,
+      });
+    }
     let peer: RTCPeerConnection;
     try {
-      peer = (await options.createHubPeer!(
-        stunUrl ? [{ urls: stunUrl }] : [],
-      )) as RTCPeerConnection;
+      peer = (await options.createHubPeer!(servers)) as RTCPeerConnection;
     } catch {
       return stop('unsupported');
     }
@@ -192,11 +218,13 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       if (!options.createHubPeer) return stop('unsupported');
       phase = 'waiting';
       quality = message.quality === 1;
+      if (message.stunVersion === 1) discovery = host.discovery;
       report('probing');
       send?.({
         type: 'path',
         action: 'config',
         ...(quality ? { quality: 1 } : {}),
+        ...(discovery ? { discovery } : {}),
         ...(host.stunUrl ? { stunUrl: host.stunUrl } : {}),
       });
       return;
@@ -204,6 +232,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     if (!host && phase === 'waiting' && message.action === 'config') {
       if (!options.createHubPeer || options.forceHubRelay) return fail();
       quality = message.quality === 1;
+      discovery = message.discovery;
       void negotiate(message.stunUrl).catch(fail);
       return;
     }
@@ -233,7 +262,13 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       send = transmit;
       if (!host && phase === 'new') {
         phase = 'waiting';
-        send({ type: 'path', action: 'start', force: options.forceHubRelay === true, quality: 1 });
+        send({
+          type: 'path',
+          action: 'start',
+          force: options.forceHubRelay === true,
+          quality: 1,
+          stunVersion: 1,
+        });
       }
     },
     receive,

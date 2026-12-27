@@ -17,7 +17,7 @@ import {
 function peers(protocol) {
   const ends = [];
   let label;
-  async function createHubPeer() {
+  async function createHubPeer(iceServers) {
     const index = ends.length;
     const dc = {
       readyState: 'connecting',
@@ -28,6 +28,7 @@ function peers(protocol) {
       },
     };
     const peer = {
+      iceServers,
       dc,
       iceGatheringState: 'complete',
       createDataChannel(name) {
@@ -74,7 +75,10 @@ function peers(protocol) {
   }
   return { createHubPeer, ends };
 }
-async function setup(t, { force, legacy, protocol = 'udp', factory } = {}) {
+async function setup(
+  t,
+  { force, legacy, protocol = 'udp', factory, stun, advertised, stunUrl } = {},
+) {
   const frames = [];
   const { createHubPeer, ends } = peers(protocol);
   const peer = { createHubPeer: factory ?? createHubPeer };
@@ -82,6 +86,7 @@ async function setup(t, { force, legacy, protocol = 'udp', factory } = {}) {
     host: '127.0.0.1',
     port: 0,
     forceRelay: force === 'hub',
+    stun: advertised,
     onWireFrame: (_, text) => frames.push(text),
   });
   const stats = async () =>
@@ -110,6 +115,8 @@ async function setup(t, { force, legacy, protocol = 'udp', factory } = {}) {
     relayAuthToken: relay.hostToken,
     ...(legacy === 'host' ? {} : peer),
     forceHubRelay: force === 'host',
+    stun,
+    stunUrl,
     WebSocketImpl:
       legacy === 'hub'
         ? class extends WebSocket {
@@ -151,7 +158,17 @@ async function setup(t, { force, legacy, protocol = 'udp', factory } = {}) {
     hostSignPublic: invite.hostSignPublic,
     deviceIdentity,
   };
-  return { client, frames, stats, ends, host, agent, saved, writes: () => writes };
+  return {
+    client,
+    frames,
+    stats,
+    ends,
+    host,
+    agent,
+    saved,
+    stunPort: relay.stunPort,
+    writes: () => writes,
+  };
 }
 
 test('a legacy Hub sign-in can still use a saved replacement Hub before negotiation', async (t) => {
@@ -210,6 +227,34 @@ for (const side of ['hub', 'host', 'client']) {
     assert.equal((await stats()).summary.pathCounts.forced, 1);
   });
 }
+
+test('authenticated ICE discovery follows the Hub unless an advanced override is set', async (t) => {
+  for (const { stun, advertised, expected } of [
+    { expected: '127.0.0.1' },
+    { advertised: { host: 'ice.example.org' }, expected: 'ice.example.org' },
+    { advertised: { host: 'ice.example.org' }, stun: { port: 4789 }, expected: 'ice.example.org' },
+    { stun: { host: '::1' }, expected: '[::1]' },
+    { stun: { host: 'ice.example.net', port: 1199 }, expected: 'ice.example.net' },
+  ]) {
+    const { ends, frames, stunPort, stats } = await setup(t, { stun, advertised });
+    const endpoint = expected + ':' + (stun?.port ?? stunPort);
+    assert.equal(ends.length, 2);
+    const [binding, proof] = ends[0].iceServers;
+    assert.deepEqual(binding, { urls: 'stun:' + endpoint });
+    assert.equal(proof.urls, 'turn:' + endpoint + '?transport=udp');
+    assert.match(proof.username, /^[a-f0-9]{24}$/);
+    assert.match(proof.credential, /^[a-zA-Z0-9_-]{43}$/);
+    assert.deepEqual(ends[1].iceServers, ends[0].iceServers);
+    assert.ok(!frames.join('').includes(proof.credential));
+    assert.ok(!JSON.stringify(await stats()).includes(proof.credential));
+  }
+});
+
+test('explicit legacy STUN endpoints do not receive Hub credentials', async (t) => {
+  const stunUrl = 'stun:external.example.org:3478';
+  const { ends } = await setup(t, { stunUrl });
+  for (const peer of ends) assert.deepEqual(peer.iceServers, [{ urls: stunUrl }]);
+});
 
 test(
   'encrypted signaling, fragmented RPC and sync over UDP recover after a lost write response',

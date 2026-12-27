@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createAnalytics, uaHint, validId, validRouteFilters } from './analytics.js';
 import { openHostTokens } from './host-tokens.js';
 import { expirePaths, livePaths, reportPath } from './paths.js';
+import { listenStun, stunSettings } from './stun.js';
 import { WebSocketServer } from 'ws';
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
@@ -51,6 +52,7 @@ export async function startHubRelayServer({
   hostToken,
   adminToken,
   forceRelay = false,
+  stun = {},
   maxRequestsPerMinute = 300,
   heartbeatMs = 20_000,
   onWireFrame,
@@ -60,6 +62,8 @@ export async function startHubRelayServer({
   statsFile,
 } = {}) {
   if (typeof forceRelay !== 'boolean') throw new Error('forceRelay must be a boolean');
+  const discovery = stunSettings(stun, port === 0);
+  let udp;
   const effectiveHostToken = hostToken ?? randomBytes(24).toString('base64url');
   const effectiveAdminToken = adminToken ?? randomBytes(24).toString('base64url');
   if (
@@ -86,6 +90,7 @@ export async function startHubRelayServer({
   });
   function scheduleExpiry(hostId, entry, expiresAt) {
     clearTimeout(entry.expiry);
+    entry.expiresAt = expiresAt;
     if (expiresAt === null || hostEntries.get(hostId) !== entry) return;
     const remaining = expiresAt - Date.now();
     if (remaining <= 0) {
@@ -176,6 +181,7 @@ export async function startHubRelayServer({
       service: 'hh-hub-relay',
       mode: 'zero-knowledge-e2ee-relay',
       forceRelay,
+      ...(udp ? { stun: udp.stats() } : {}),
       uptimeSeconds: Math.floor((now - startedAt) / 1000),
       authPolicy: {
         hostAuthRequired: Boolean(effectiveHostToken),
@@ -510,7 +516,10 @@ export async function startHubRelayServer({
           }
           if (!packet || hostEntries.get(hostId)?.ws !== ws) return;
           if (packet.kind === 'path_state') {
-            if (entry.paths) reportPath(entry.paths, packet);
+            if (entry.paths) {
+              reportPath(entry.paths, packet);
+              udp?.authorize(hostId, entry, packet);
+            }
             return;
           }
           if (packet.kind === 'ping') {
@@ -582,7 +591,11 @@ export async function startHubRelayServer({
           }
         });
         if (grant) scheduleExpiry(hostId, entry, grant.expiresAt);
-        if (entry.paths) send(ws, JSON.stringify({ kind: 'path_policy', forceRelay }));
+        if (entry.paths) {
+          const stun =
+            reqUrl.searchParams.get('stunVersion') === '1' ? udp?.policy(entry) : undefined;
+          send(ws, JSON.stringify({ kind: 'path_policy', forceRelay, stun }));
+        }
       });
       return;
     }
@@ -689,6 +702,7 @@ export async function startHubRelayServer({
     });
   });
   const addr = server.address();
+  if (!forceRelay) udp = await listenStun(discovery, addr.address, hostEntries);
   const scheme = tls ? 'https' : 'http';
   const displayHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   return {
@@ -696,6 +710,7 @@ export async function startHubRelayServer({
     adminUrl: `${scheme}://${displayHost}:${addr.port}/admin`,
     tls: Boolean(tls),
     port: addr.port,
+    stunPort: udp?.port,
     hostToken: effectiveHostToken || null,
     adminToken: effectiveAdminToken || null,
     logHours: analytics.logHours,
@@ -708,7 +723,11 @@ export async function startHubRelayServer({
       }
       pendingRpcs.clear();
       for (const ws of wss.clients) ws.terminate();
-      await Promise.all([new Promise((r) => wss.close(r)), new Promise((r) => server.close(r))]);
+      await Promise.all([
+        udp?.close(),
+        new Promise((r) => wss.close(r)),
+        new Promise((r) => server.close(r)),
+      ]);
       tokens.close();
       await analytics.close();
     },

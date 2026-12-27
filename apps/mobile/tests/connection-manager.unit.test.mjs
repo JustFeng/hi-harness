@@ -436,29 +436,33 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
         },
       });
       const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, tls: localTls(t) });
-      const ready = Promise.withResolvers();
       const stunUrl = 'stun:stun.example:3478';
-      const agent = connectHostToHub({
-        secureHost: host,
-        relayUrl: relay.url,
-        relayAuthToken: relay.hostToken,
-        stunUrl,
-        createHubPeer: async () => {
-          throw new Error('Native peer unavailable');
-        },
-        onState(state) {
-          if (state === 'connected') ready.resolve();
-        },
-        onError(error) {
-          if (error) ready.reject(error);
-        },
-      });
+      async function connect(stunUrl) {
+        const ready = Promise.withResolvers();
+        const agent = connectHostToHub({
+          secureHost: host,
+          relayUrl: relay.url,
+          relayAuthToken: relay.hostToken,
+          stunUrl,
+          createHubPeer: async () => {
+            throw new Error('Native peer unavailable');
+          },
+          onState(state) {
+            if (state === 'connected') ready.resolve();
+          },
+          onError(error) {
+            if (error) ready.reject(error);
+          },
+        });
+        await ready.promise;
+        return agent;
+      }
+      let agent = await connect(stunUrl);
       t.after(async () => {
         agent.close();
         host.closeAll();
         await relay.close();
       });
-      await ready.promise;
       const uri = formatHubPairingUri(host.createPairInvite({ relayUrl: relay.url }));
       await setForceRelay(true);
       await act(async () => state.pairWithUri(uri));
@@ -478,6 +482,8 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(host.registered(profile.keyId).deviceModel, 'iPhone 16 Pro');
       assert.equal(updates.length, 0);
 
+      agent.close();
+      agent = await connect();
       upsertSavedProfile({ ...profile, deviceName: 'iPhone' });
       const restore = () => act(async () => state.switchProfile(loginId(profile)));
       await restore();
@@ -485,6 +491,14 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       await restore();
       assert.equal(state.phase, 'connected');
       assert.equal(attempts.length, 3);
+      const endpoint = '127.0.0.1:' + relay.stunPort;
+      for (const { iceServers } of attempts.slice(1)) {
+        assert.deepEqual(iceServers[0], { urls: 'stun:' + endpoint });
+        assert.equal(iceServers[1].urls, 'turn:' + endpoint + '?transport=udp');
+        assert.match(iceServers[1].username, /^[0-9a-f]{24}$/);
+        assert.match(iceServers[1].credential, /^[a-zA-Z0-9_-]{43}$/);
+      }
+      assert.notEqual(attempts[1].iceServers[1].credential, attempts[2].iceServers[1].credential);
       const automatic = state.session;
       await setForceRelay(true);
       await assert.rejects(automatic.transport.request('/v1/me'), /transport_closed/);

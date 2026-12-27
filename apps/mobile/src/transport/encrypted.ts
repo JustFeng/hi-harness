@@ -15,7 +15,7 @@ const directChannel: NonNullable<MobileEncryptedConnection['directChannel']> = (
 const createHubPeer: HubPeerFactory = async (iceServers) => {
   const { RTCPeerConnection } = await import('react-native-webrtc');
   // The native adapter normalizes each server's URLs in place.
-  return new RTCPeerConnection({ iceServers: iceServers.map(({ urls }) => ({ urls })) });
+  return new RTCPeerConnection({ iceServers: iceServers.map((server) => ({ ...server })) });
 };
 
 export function pairEncryptedMobileDevice(uri: string, options?: Parameters<typeof pair>[1]) {

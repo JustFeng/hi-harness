@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { createPeerSession } from './peer-session.js';
-import type { HubPeerOptions } from './hub-peer.js';
+import { isHubStunHost, type HubPeerOptions } from './hub-peer.js';
 import { isIP } from 'node:net';
 import { WebSocket as Socket } from 'ws';
 import type { SecureHost } from './server.js';
@@ -8,6 +8,7 @@ import { relayOrigin, type RelayPolicy } from './pairing.js';
 export type HubState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 interface HubOptions extends RelayPolicy, HubPeerOptions {
   stunUrl?: string;
+  stun?: { host?: string; port?: number };
   relayUrl: string;
   secureHost: SecureHost;
   relayAuthToken?: string;
@@ -38,6 +39,7 @@ export function connectHostToHub({
   createHubPeer,
   forceHubRelay,
   stunUrl,
+  stun,
   WebSocketImpl = Socket,
   reconnectDelayMs = 1500,
   maxReconnectDelayMs = 10_000,
@@ -51,6 +53,8 @@ export function connectHostToHub({
   const wsBase = relayOrigin(relayUrl, policy).replace(/^http/, 'ws');
   const qs = new URLSearchParams({ role: 'host', hostId: secureHost.hostId });
   if (createHubPeer || forceHubRelay) qs.set('pathVersion', '1');
+  const useDiscovery = createHubPeer && !forceHubRelay && !stunUrl;
+  if (useDiscovery) qs.set('stunVersion', '1');
   const targetUrl = `${wsBase}/v1/relay/host?${qs.toString()}`;
 
   let socket: Socket | null = null;
@@ -137,6 +141,7 @@ export function connectHostToHub({
     let closedThisSocket = false;
     let hubForce: boolean | undefined;
     let pathCount = 0;
+    let issuer: { url: string; secret: string } | undefined;
 
     const cleanupAndReconnect = () => {
       if (closedThisSocket) return;
@@ -225,6 +230,22 @@ export function connectHostToHub({
         (createHubPeer || forceHubRelay)
       ) {
         hubForce = packet.forceRelay;
+        if (useDiscovery && !hubForce && packet.stun) {
+          const { secret } = packet.stun;
+          const host = stun?.host ?? packet.stun.host ?? new URL(wsBase).hostname;
+          const port = stun?.port ?? packet.stun.port;
+          if (
+            typeof secret === 'string' &&
+            /^[a-zA-Z0-9_-]{43}$/.test(secret) &&
+            isHubStunHost(host) &&
+            Number.isInteger(port) &&
+            port >= 1 &&
+            port <= 65535
+          ) {
+            const name = isIP(host) === 6 ? '[' + host + ']' : host;
+            issuer = { url: 'stun:' + name + ':' + port, secret };
+          }
+        }
         return;
       }
       if (packet.kind === 'pong') {
@@ -275,10 +296,21 @@ export function connectHostToHub({
                 deviceId,
                 secureHost,
                 ...(stunUrl ? { stunUrl } : {}),
-                report(state, reason) {
+                ...(issuer
+                  ? {
+                      discovery: {
+                        url: issuer.url,
+                        username: connectionId,
+                        credential: createHmac('sha256', issuer.secret)
+                          .update(connectionId)
+                          .digest('base64url'),
+                      },
+                    }
+                  : {}),
+                report(state, reason, stun) {
                   if (state === 'closed') pathCount--;
                   if (!stopped && socket === ws)
-                    sendJson({ kind: 'path_state', connectionId, deviceId, state, reason });
+                    sendJson({ kind: 'path_state', connectionId, deviceId, state, reason, stun });
                 },
               },
             );
