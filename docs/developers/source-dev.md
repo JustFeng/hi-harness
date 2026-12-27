@@ -78,20 +78,24 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 
 ### Configure Hub peer connections
 
-Pairing and device authentication still go through Hub. When the Hub, Runtime and client all support peer connections, the paired endpoints exchange encrypted connection details through Hub and try a WebRTC data channel. The endpoints keep a Hub control stream open. If the network blocks the attempt or the channel drops, subsequent requests use the relay. Older versions continue to use the relay. A write whose response was lost is never automatically repeated.
+Pairing and device authentication use Hub. When all three components support peer connections, the Runtime and paired device exchange encrypted WebRTC connection details and keep a Hub control stream open. A legacy Hub, Runtime or client continues using the relay.
 
-No public STUN server is configured by default. Peers can still try addresses they can reach directly. To discover addresses across different networks, set `HH_HUB_STUN_URL=stun:stun.example.com:3478` on the Runtime or set `gateway.hubAccess.stunUrl` in `hh.json`. Replace the example with a trusted STUN server reachable from both devices. During negotiation, the peers exchange network addresses and the STUN service can see the source addresses.
+**Default setup.** Enter the Hub domain and Host Token on the desktop. A bare domain uses HTTPS. The Hub starts an authenticated STUN listener on UDP 3478. STUN lets each endpoint learn the public address and port assigned to it. The two endpoints can learn each other's network addresses during the attempt.
 
-Users can turn on **Force relay** in the desktop Hub settings or on their phone. Either switch skips peer discovery for that connection, including STUN requests. A Runtime that requires relay locks the desktop switch and preserves the user's preference for when the requirement is lifted.
+**Self-hosting.** Allow UDP 3478 to reach the same Hub process as the Runtime WebSocket. An HTTP reverse proxy alone does not carry UDP. Use `HUB_STUN_BIND` for the local interface, `HUB_STUN_HOST` for the advertised host and `HUB_STUN_PORT` for the listening and advertised port. Use **Advanced settings** in the desktop Hub form only to override the host or external port for this Runtime. Blank fields follow Hub. Route the override to the same authenticated listener.
 
-To enforce relay across a deployment, use either setting below. Restart the affected service and reconnect the client.
+The Hub issues a short-lived discovery grant for an authenticated Host and a paired connection. WebRTC uses a TURN authentication challenge on the same UDP socket as the STUN request. The listener only returns a mapping after proof and declines TURN allocations. The Host Token stays on the Runtime and its authenticated Hub connection. If discovery is blocked or the two UDP endpoints differ, ICE can still try reachable local addresses.
 
-- **One Runtime** — Set `HH_HUB_FORCE_RELAY=1` or `gateway.hubAccess.forceRelay` to `true`. The Runtime environment variables override the matching file settings.
-- **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` on the Hub or start it with `pnpm hub:start --force-relay`. A relay requirement on either service takes precedence.
+**Automatic fallback.** If negotiation fails or a channel drops, new requests use Hub. During a peer session the client compares slow data-channel echoes with the encrypted Hub stream. Two consecutive slow samples with a clearly faster Hub move the session to the relay. A single spike or an unresponsive Hub does not trigger this change. Pending writes can finish on the existing channel. A lost write response never causes an automatic replay. A reconnect can try P2P again.
 
-For a trial with a possible rollback, use the Runtime environment variables. Older Runtimes ignore these variables but reject unknown fields in `hh.json`. If you edited the file, remove `forceRelay` and `stunUrl` from `gateway.hubAccess` before reverting to an older Runtime.
+**Force relay** on either device skips probing. To enforce it, restart the affected service and reconnect the client.
 
-Sign in to the Hub at `/admin/analysis` and filter by Host ID or device ID. **当前连接路径** lists each reported connection, including separate browser tabs. It distinguishes P2P (UDP or TCP when known), probing, forced relay, fallback and unsupported clients. An unreported path is unknown. Hub byte counts include control traffic and exclude data sent between peers.
+- **One Runtime** — Set `HH_HUB_FORCE_RELAY=1`. This locks the desktop switch while preserving the user's preference.
+- **All connections through a self-hosted Hub** — Set `HUB_FORCE_RELAY=1` or run `pnpm hub:start --force-relay`. The Hub skips the UDP listener in this mode.
+
+The desktop sends optional changes under `hub.advanced` only to Runtimes that advertise support. No new keys are written to `hh.json` or `hub.json`. Only custom settings create `auth/remote-hosts/builtin/hub-advanced.json` under the Runtime data root. Restoring defaults removes the file when no settings remain. Older releases ignore it even when re-saving the Hub. The previous trial's explicit `HH_HUB_STUN_URL` selects a separate, unauthenticated STUN endpoint. Unset it to use Hub discovery. If you manually added `forceRelay` or `stunUrl` to `gateway.hubAccess`, remove those trial keys before starting a release that rejects them.
+
+Open `/admin/analysis` and filter by Host or device ID. **当前连接路径** shows each reported connection, including separate browser tabs. It distinguishes probing, P2P (UDP or TCP when known), forced relay, fallback, **弱网回退中继** for quality changes, and unsupported clients. Unreported paths remain unknown. Traffic totals include Hub control traffic and exclude peer payloads.
 
 ### Set up iPhone notifications
 

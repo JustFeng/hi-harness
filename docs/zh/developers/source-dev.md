@@ -78,20 +78,24 @@ iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「�
 
 ### 配置 Hub 点对点连接
 
-配对和设备认证仍经过 Hub。当 Hub、Runtime 和客户端都支持点对点连接时，配对双方通过 Hub 交换加密的连接信息，尝试建立 WebRTC 数据通道，并保留 Hub 控制流。如果网络阻止连接或通道中断，后续请求会回退到 Hub 中继。使用旧版本时继续走中继。写入请求的响应丢失时，客户端不会自动重发该请求。
+配对和设备认证仍经过 Hub。三方都支持时，Runtime 和配对设备交换加密的 WebRTC 连接信息，同时保留 Hub 控制流。Hub、Runtime 或客户端中任意一方使用原版，连接就继续走中继。
 
-默认没有配置公共 STUN 服务器。双方仍可尝试彼此可达的地址。跨网络探测时，在 Runtime 设置 `HH_HUB_STUN_URL=stun:stun.example.com:3478`，或在 `hh.json` 中设置 `gateway.hubAccess.stunUrl`。请把示例地址换成双方都能访问且值得信任的 STUN 服务器。协商时双方会交换网络地址，STUN 服务也能看到请求的来源地址。
+**默认设置。** 在桌面填写 Hub 域名和 Host Token 即可。只填域名时使用 HTTPS。Hub 默认同时在 UDP 3478 上提供需要鉴权的 STUN 服务，帮助两端获知各自经过地址转换后的公网地址和端口。协商时双方可以获知对方的网络地址。
 
-用户可以在电脑的 Hub 配置或手机上打开 **强制使用中继**。任一端开启后，该连接都会跳过点对点探测，包括 STUN 请求。Runtime 强制中继时，桌面开关会锁定。解除限制后，桌面会恢复用户原先的选择。
+**自建 Hub。** 将 UDP 3478 转发到处理 Runtime WebSocket 的同一个 Hub 进程。仅配置 HTTP 反向代理无法转发 UDP。用 `HUB_STUN_BIND` 指定本地监听地址，`HUB_STUN_HOST` 指定对外公布的主机名，`HUB_STUN_PORT` 指定监听和公布的端口。单台 Runtime 需要覆盖主机名或外部端口时，在桌面 Hub 配置里展开 **高级设置**。留空跟随 Hub，自定义地址也需指向同一套鉴权服务。
 
-如需在部署时强制中继，请按作用范围选择以下设置，重启对应服务后让客户端重新连接。
+Hub 为通过 Host Token 验证的主机和已配对连接签发短时探测授权。WebRTC 在发送 STUN 请求的同一 UDP 套接字上完成 TURN 鉴权挑战。服务验证通过才返回映射地址，拒绝分配 TURN 中继。Host Token 只用于 Runtime 向 Hub 注册。UDP 不通或鉴权与探测使用不同的源地址或端口时，ICE 仍可尝试可达的本地地址。
 
-- **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`，或将 `gateway.hubAccess.forceRelay` 设为 `true`。Runtime 环境变量优先于对应的文件配置。
-- **自建 Hub 的所有连接** — 在 Hub 设置 `HUB_FORCE_RELAY=1`，或用 `pnpm hub:start --force-relay` 启动。Hub 和 Runtime 中任一方要求强制中继，连接就会使用中继。
+**自动回退。** 协商失败或通道中断后，新请求走 Hub。点对点连接变慢时，客户端通过数据通道和加密的 Hub 控制流分别测量往返耗时。连续两次都慢且 Hub 明显更快时，本次会话转至中继。单次抖动或 Hub 无响应不会触发该切换。已发出的写请求可以在原通道完成，丢失响应也不会自动重发。重新连接时可以再次尝试点对点。
 
-如果需要回退到旧版 Runtime，试用时建议使用环境变量。旧版会忽略这两个新环境变量，但会拒绝包含新字段的配置文件。如已修改 `hh.json`，回退前请从 `gateway.hubAccess` 中移除 `forceRelay` 和 `stunUrl`。
+任一端开启 **强制使用中继** 都会跳过探测。管理员也可以统一设置，修改后重启相应服务并重新连接客户端。
 
-登录 Hub 的 `/admin/analysis`，按 Host ID 或设备 ID 筛选。「当前连接路径」逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分 P2P（已知时显示 UDP 或 TCP）、探测中、强制中继、回退中继和不支持 P2P 的客户端。未上报的路径未知。Hub 的流量统计包含控制流量，不包含两端直接传输的数据。
+- **单个 Runtime** — 设置 `HH_HUB_FORCE_RELAY=1`。桌面开关会锁定，用户原先的选择会保留。
+- **自建 Hub 的所有连接** — 设置 `HUB_FORCE_RELAY=1` 或运行 `pnpm hub:start --force-relay`。此时 Hub 不启动 UDP 监听。
+
+桌面只向声明支持的 Runtime 发送 `hub.advanced` 下的变更。默认不会向 `hh.json` 或 `hub.json` 新增字段。仅手动修改偏好后，Runtime 才在数据目录下创建 `auth/remote-hosts/builtin/hub-advanced.json`。恢复全部默认值会移除该文件。旧版会忽略它，重新保存 Hub 设置也会保留它。上一试验版的 `HH_HUB_STUN_URL` 会显式选用独立的免鉴权 STUN 服务，清除后才能跟随 Hub。曾在 `gateway.hubAccess` 手动添加 `forceRelay` 或 `stunUrl` 的用户，回退到严格校验的旧版前需移除这两个试验字段。
+
+登录 `/admin/analysis`，按 Host ID 或设备 ID 筛选。**当前连接路径** 逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分探测中、P2P（已知时显示 UDP 或 TCP）、强制中继、回退中继、**弱网回退中继**和不支持 P2P 的客户端。未上报的路径未知。流量统计包含 Hub 控制流量，不包含两端点对点传输的数据。
 
 ### 配置 iPhone 通知
 

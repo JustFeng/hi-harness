@@ -10,9 +10,11 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 桌面端在 Hub 配置中开启「强制使用中继」后，Runtime 保存该选择并重新连接已启用的 Hub。旧版客户端保存其他设置时保留此选择。仅设置传输策略不会开启 Hub 访问。
 
-在 `hh.json` 的 `gateway.hubAccess` 下设置 `forceRelay: true`，或在启动 Runtime 前设置环境变量 `HH_HUB_FORCE_RELAY=1`，可以锁定强制中继。部署限制解除后，Runtime 恢复此前保存的选择。Hub 运营方也可以独立强制中继。
+Runtime 用 Host Token 连接 Hub。默认使用 Hub 提供的 STUN 地址和 UDP 端口（通常为 3478）。配对端通过加密信令获取短时探测凭据。协商时双方可获知对方的候选地址。点对点通道持续变慢且 Hub 明显更快时，客户端将本次会话转到中继。已提交的写请求不会自动重发。
 
-默认仅尝试本机地址，不会向第三方 STUN 服务发起请求。需要在 NAT 后发现公网映射时，在同一配置下设置 `stunUrl`，或使用进程环境变量 `HH_HUB_STUN_URL=stun:stun.example.com:3478`，把示例地址换成你信任的 STUN 服务。双方会向该服务发送探测请求，协商时双方可获知对方的候选地址。以上环境变量优先于配置文件。
+在桌面 Hub 的「高级设置」中可以单独覆盖 STUN 地址或端口，留空跟随 Hub。更新请求将非默认偏好放在 `hub.advanced` 下。Runtime 把偏好保存到数据目录下的 `auth/remote-hosts/builtin/hub-advanced.json`，旧版重新保存 `hub.json` 也会保留它。默认不创建该文件，也不改动 `hh.json`。更换 Hub 后，原地址的 STUN 覆盖不再生效。
+
+启动前设置 `HH_HUB_FORCE_RELAY=1` 可以锁定强制中继。部署限制解除后，Runtime 恢复用户此前的选择。Hub 运营方也可以独立强制中继。上一试验版的 `HH_HUB_STUN_URL` 仍可显式选择独立的免鉴权 STUN 服务，此时桌面不显示地址覆盖项。清除该变量后使用 Hub 鉴权探测。
 
 ## 已配对的浏览器
 
