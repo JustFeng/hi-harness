@@ -7,37 +7,14 @@ import { z } from 'zod';
 import { ApplicationError } from '@hi-harness/contracts';
 import type { PluginHostContext } from './api.js';
 
-const settings = z.strictObject({
-  enabled: z.boolean(),
-  language: z.enum(['default', 'auto', 'zh', 'en', 'zh+en', 'ja', 'ko']).default('default'),
-  realtimeModel: z.string().trim().max(256).default(''),
-  voice: z.string().trim().max(256).default(''),
-  model: z.string().trim().min(1).max(256),
-  baseUrl: z.url().refine((value) => {
-    const url = new URL(value);
-    return (
-      ['https:', 'http:'].includes(url.protocol) &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash
-    );
-  }),
-});
-const stored = settings.extend({
-  models: z.array(z.string()).optional(),
-  secretRef: z.uuid().optional(),
-  verified: z.boolean().optional(),
-});
-const speechRecord = z.strictObject({
-  enabled: z.boolean(),
-  active: z.enum(['online', 'sherpa', 'macos']),
-  online: z.array(stored),
-  devices: z.array(deviceSpeech),
-});
-type Profile = z.infer<typeof stored>;
-type RecordValue = z.infer<typeof speechRecord>;
-const endpoint = (url: string) => url.replace(/\/+$/, '');
+import {
+  endpoint,
+  mediaModelRecords,
+  settings,
+  type Profile,
+  type Row,
+} from './media-model-records.js';
+
 const update = settings.extend({
   expectedRevision: z.number().int().positive().nullable(),
   apiKey: z
@@ -73,22 +50,7 @@ export function registerMediaModelSettings(
   const recordId = () => api.request.principalId;
   const speech = kind !== 'image' && options.deviceSpeech === true;
   let cancelOnline: ((owner: string) => void) | undefined;
-  type Row = RecordValue & { revision: number };
-  async function read(): Promise<Row | null> {
-    const row = await api.storage.get(recordId());
-    if (!row) return null;
-    if (speech && typeof row.value === 'object' && row.value && 'active' in row.value)
-      return { ...speechRecord.parse(row.value), revision: row.revision };
-    // Legacy speech and image records contain one online connection.
-    const profile = stored.parse(row.value);
-    return {
-      enabled: profile.enabled,
-      active: 'online',
-      online: [profile],
-      devices: [],
-      revision: row.revision,
-    };
-  }
+  const { read, put } = mediaModelRecords(api, kind, speech);
   function profileFor(row: Row | null, baseUrl: string) {
     return row?.online.find((item) => endpoint(item.baseUrl) === endpoint(baseUrl));
   }
@@ -109,16 +71,9 @@ export function registerMediaModelSettings(
       ...online,
       enabled: row.enabled,
       revision: row.revision,
+      ...(row.configurationError && { configurationError: row.configurationError }),
       ...(speech && { profiles, devices: row.devices, active: row.active }),
     };
-  }
-  async function put(value: RecordValue, expectedRevision: number | null) {
-    const row = await api.storage.put({
-      id: recordId(),
-      expectedRevision,
-      value: z.json().parse(speech ? value : value.online[0]!),
-    });
-    return { ...value, revision: row.revision };
   }
   const discovery = z.strictObject({
     baseUrl: settings.shape.baseUrl,
@@ -226,7 +181,11 @@ export function registerMediaModelSettings(
       const input = update.pick({ expectedRevision: true }).safeParse(body);
       if (!input.success) throw new ApplicationError('invalid_request', 'Invalid catalog refresh');
       const previous = await read();
-      if (!previous || previous.revision !== input.data.expectedRevision)
+      if (
+        !previous ||
+        previous.configurationError ||
+        previous.revision !== input.data.expectedRevision
+      )
         throw new ApplicationError('conflict', 'Model settings changed');
       const { revision, ...value } = previous;
       const profile = value.online[0];
@@ -334,7 +293,11 @@ export function registerMediaModelSettings(
         if (fresh) await api.secrets.delete(fresh);
         throw error;
       }
-      if (previous?.secretRef && previous.secretRef !== secretRef)
+      if (
+        previous?.secretRef &&
+        previous.secretRef !== secretRef &&
+        !row.online.some((profile) => profile.secretRef === previous.secretRef)
+      )
         await api.secrets.delete(previous.secretRef);
       return { body: await view(row) };
     },

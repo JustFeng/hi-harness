@@ -33,6 +33,8 @@ export function deviceSpeechError(error: unknown, device?: DeviceSpeech) {
       return t('desktop.speech.macVersion');
     case 'speech_translation_missing':
       return t('desktop.speech.translationMissing');
+    case 'speech_sandbox_failed':
+      return t('desktop.speech.sandboxFailed');
     case 'speech_resources_missing':
       if (device?.provider === 'macos' && 'language' in device)
         return t('desktop.speech.macLanguageUnavailable', {

@@ -9,7 +9,10 @@ struct SherpaModel {
     let name: String
     let arguments: [String]
 
-    init(_ device: [String: Any], tts: Bool) throws {
+    private let engines: SpeechEngines?
+
+    init(_ device: [String: Any], tts: Bool, engines: SpeechEngines? = nil) throws {
+        self.engines = engines
         guard let name = device["model"] as? String, let path = device["path"] as? String,
               path.hasPrefix("/"), !path.contains("\0"), !path.contains("\n"),
               tts == ["vits", "kokoro"].contains(name) else { throw modelError }
@@ -51,6 +54,8 @@ struct SherpaModel {
                 ? "-epoch-99-avg-1" : ""
             func component(_ role: String) throws -> String {
                 let base = role + stem
+                // The bilingual Small int8 decoder drops words mid-stream on the release's own recordings.
+                if role == "decoder", exists(base + ".onnx") { return try require(base + ".onnx") }
                 return try require(base + (exists(base + ".int8.onnx") ? ".int8.onnx" : ".onnx"))
             }
             arguments = try [component("encoder"), component("decoder"), component("joiner"), require("tokens.txt")]
@@ -83,12 +88,22 @@ struct SherpaModel {
         }
     }
 
+    var module: String? {
+        if let engines, engines.hasStream { return engines.module }
+        return prefixes.map({ $0 + "/lib/node_modules/sherpa-onnx-node" }).first(where: {
+            FileManager.default.isReadableFile(atPath: $0 + "/package.json")
+        })
+    }
+
     func executable() throws -> String {
+        if name == "zipformer", let node = SpeechEngines.node { return node }
         let command = switch name {
         case "zipformer": "node"
         case "vits", "kokoro": "sherpa-onnx-offline-tts"
         default: "sherpa-onnx-offline"
         }
+        if let binary = engines?.cli.appendingPathComponent("bin/" + command).path,
+           name != "zipformer", FileManager.default.isExecutableFile(atPath: binary) { return binary }
         guard let binary = prefixes.map({ $0 + "/bin/" + command }).first(where: FileManager.default.isExecutableFile)
         else { throw engineError }
         return binary
@@ -126,12 +141,11 @@ struct SherpaModel {
 @MainActor final class ZipformerTranscription: DeviceTranscription {
     private let process = Process()
     private let input = Pipe(), output = Pipe()
+    private let sandboxFailure: Task<Bool, Never>
     private var pending = false
 
     convenience init(_ model: SherpaModel) throws {
-        guard let module = prefixes.map({ $0 + "/lib/node_modules/sherpa-onnx-node" }).first(where: {
-            FileManager.default.isReadableFile(atPath: $0 + "/package.json")
-        }) else { throw engineError }
+        guard let module = model.module else { throw engineError }
         try self.init(model, node: model.executable(), module: module)
     }
 
@@ -140,19 +154,30 @@ struct SherpaModel {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         process.arguments = ["-p", "(version 1)(allow default)(deny network*)", node, adapter, module] + model.arguments
         process.environment = ["PATH": "/usr/bin:/bin", "TMPDIR": try DesktopTemporaryDirectory.resolve().path]
-        process.standardError = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
         process.standardInput = input
         process.standardOutput = output
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
+        // Keep diagnostics out of the JSON stream. Drain stderr without retaining model logs.
+        sandboxFailure = Task.detached { [reader = errors.fileHandleForReading] in
+            let marker = Data(speechSandboxDiagnostic.utf8)
+            var prefix = Data()
+            while true {
+                let bytes = reader.availableData
+                if bytes.isEmpty { return prefix == marker }
+                prefix.append(bytes.prefix(marker.count - prefix.count))
+            }
+        }
     }
 
     func push(_ pcm: Data) async throws -> String {
-        guard !pending, process.isRunning else { throw modelError }
+        guard !pending else { throw modelError }
         pending = true
         defer { pending = false }
         let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
-        return try await Task.detached {
+        let result = await Task.detached {
             try writer.write(contentsOf: Data((pcm.base64EncodedString() + "\n").utf8))
             var data = Data()
             repeat {
@@ -161,7 +186,15 @@ struct SherpaModel {
                 data.append(bytes)
             } while data.last != 10
             return try JSONDecoder().decode(String.self, from: data)
-        }.value
+        }.result
+        if case .failure = result {
+            if process.isRunning { process.terminate() }
+            if await sandboxFailure.value {
+                await Task.detached { [process] in process.waitUntilExit() }.value
+                if process.terminationStatus == EX_OSERR { throw speechSandboxFailure }
+            }
+        }
+        return try result.get()
     }
 
     func finish() async throws -> String { try await push(Data()) }

@@ -42,6 +42,7 @@ import type {
 import type { PluginHost, PluginHostContext, PluginLifecycle, PluginRegistration } from './api.js';
 import type { PluginHostDependencies } from './ports.js';
 import { createPluginRegistry } from './registry.js';
+import { speechSettingsStorage } from './speech-settings-storage.js';
 
 const promptTransformResult = z.strictObject({
   text: z.string().max(1_048_576),
@@ -475,6 +476,23 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         },
       },
       storage: {
+        ...(!entry.trial &&
+          speechSettingsStorage(
+            manifest.id,
+            'plugin:' + dataId,
+            digest,
+            json,
+            (write, operation) => {
+              granted('storage:read');
+              if (write) granted('storage:write');
+              const context = caller(entry);
+              return tracked(entry, () =>
+                host
+                  .wrapStorage(deps.storage)
+                  .transaction(context, (tx) => operation(tx, context.principalId)),
+              );
+            },
+          )),
         list(query) {
           granted('storage:read');
           return tracked(entry, () =>

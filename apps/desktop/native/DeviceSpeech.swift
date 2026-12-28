@@ -116,12 +116,20 @@ private let invalid = HarnessSetupError(code: "speech_session_invalid")
 }
 #endif
 
+let speechSandboxDiagnostic = "sandbox-exec: sandbox_apply:"
+let speechSandboxFailure = HarnessSetupError(code: "speech_sandbox_failed")
+
 // Reuse the desktop's cancellable command runner. No executable path comes from the renderer.
 private func runSpeech(_ executable: String, _ arguments: [String], stdin: Data? = nil) async throws -> String {
+    let systemVoice = executable == "/usr/bin/say"
     let result = try await DesktopCommand.command("/usr/bin/sandbox-exec",
         ["-p", "(version 1)(allow default)(deny network*)", executable] + arguments,
         env: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": try DesktopTemporaryDirectory.resolve().path],
-        input: stdin, mergeError: arguments == ["--help"], cancellable: true, timeoutSeconds: 150)
+        input: stdin, mergeError: systemVoice || arguments == ["--help"], cancellable: true, timeoutSeconds: 150)
+    // EX_OSERR alone can also come from the command after the sandbox was applied.
+    if result.code == EX_OSERR, result.output.hasPrefix(speechSandboxDiagnostic) {
+        throw speechSandboxFailure
+    }
     guard result.code == 0, !result.timedOut else { throw missing }
     return result.output
 }
@@ -176,7 +184,7 @@ private func systemVoices() async throws -> [String] {
     }
 }
 
-private func synthesize(_ device: [String: Any], text: String) async throws -> Data {
+private func synthesize(_ device: [String: Any], text: String, engines: SpeechEngines?) async throws -> Data {
     try await withWave { url in
         switch device["provider"] as? String {
         case "macos":
@@ -186,7 +194,7 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
             _ = try await runSpeech("/usr/bin/say", ["-v", voice, "-o", url.path, "--file-format=WAVE",
                 "--data-format=LEI16@22050", "-f", "-"], stdin: Data(text.utf8))
         case "sherpa":
-            let engine = try SherpaModel(device, tts: true)
+            let engine = try SherpaModel(device, tts: true, engines: engines)
             let executable = try engine.executable()
             if engine.arguments.contains(where: { $0.hasPrefix("--vits-data-dir=") }) {
                 try engine.validateVitsFrontend(help: await runSpeech(executable, ["--help"]))
@@ -202,6 +210,14 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
 }
 
 @MainActor final class DeviceSpeech {
+    private let engines: SpeechEngines?
+    private let resources: SpeechResources?
+
+    init(root: URL? = nil) {
+        engines = root.map { SpeechEngines(root: $0) }
+        resources = root.map { SpeechResources(root: $0) }
+    }
+
     private var capture: (id: String, stream: any DeviceTranscription, bytes: Int, sequence: Int)?
     private var finishing: Task<String, Error>?
     private var output: (id: String, task: Task<Data, Error>)?
@@ -224,6 +240,7 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
         capture = nil
     }
     func stop() {
+        resources?.stop()
         cancelCapture()
         output?.task.cancel()
         output = nil
@@ -234,6 +251,15 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
         let device = (input["device"] as? [String: Any]) ?? (body["device"] as? [String: Any]) ?? [:]
         let id = body["id"] as? String
         switch input["path"] as? String {
+        case "/providers":
+            var dictation = false
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) { dictation = true }
+            #endif
+            return ["sherpa": resources != nil, "dictation": dictation, "voices": true]
+        case "/resources/status", "/resources/install", "/resources/choose":
+            guard let resources, let path = input["path"] as? String else { throw invalid }
+            return try await resources.request(path, body: body)
         case "/voices": return try await systemVoices()
         case "/capture/start":
             cancelCapture()
@@ -248,7 +274,7 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
                 throw HarnessSetupError(code: "speech_requires_macos26")
                 #endif
             case "sherpa":
-                let model = try SherpaModel(device, tts: false)
+                let model = try SherpaModel(device, tts: false, engines: engines)
                 if model.name == "zipformer" { stream = try ZipformerTranscription(model) }
                 else { stream = try SherpaTranscription(model) }
             default: throw invalid
@@ -286,7 +312,7 @@ private func synthesize(_ device: [String: Any], text: String) async throws -> D
             guard let id, UUID(uuidString: id) != nil, let text = body["text"] as? String,
                   !text.isEmpty, text.utf16.count <= 4096, !text.contains("\0") else { throw invalid }
             output?.task.cancel()
-            let task = Task { try await synthesize(device, text: text) }
+            let task = Task { try await synthesize(device, text: text, engines: self.engines) }
             output = (id, task)
             defer { if output?.task == task { output = nil } }
             let audio = try await task.value

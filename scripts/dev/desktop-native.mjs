@@ -38,6 +38,7 @@ const nativeSources = [
   'apps/desktop/native/DesktopWindow.swift',
   'apps/desktop/native/DeviceSpeech.swift',
   'apps/desktop/native/SherpaSpeech.swift',
+  'apps/desktop/native/SpeechResources.swift',
   'apps/desktop/native/zipformer.cjs',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
