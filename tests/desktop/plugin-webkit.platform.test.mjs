@@ -76,7 +76,7 @@ try {
 );
 
 test(
-  'WebKit speech forms restore custom provider details and reject invalid offline paths locally',
+  'WebKit speech tabs preserve credentials and require ready resources on a capable host',
   { skip: process.platform !== 'darwin', timeout: 60_000 },
   async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'hh-speech-webkit-'));
@@ -91,20 +91,41 @@ test(
       `const report = value => window.webkit.messageHandlers.result.postMessage(value);
 try {
   const page = document.querySelector('main');
+  // Yield to the next task without relying on throttled timers in an offscreen WebView.
+  const tick = () => new Promise(resolve => {
+    const {port1, port2} = new MessageChannel();
+    port1.onmessage = () => { port1.close(); port2.close(); resolve(); };
+    port2.postMessage(null);
+  });
   for (const kind of ['asr', 'tts']) {
     const field = kind === 'asr' ? 'realtimeModel' : 'voice';
     const profile = { baseUrl: 'https://example.org/v1', model: 'alias', [field]: 'custom',
       enabled: true, hasApiKey: true, verified: true };
+    const openai = {baseUrl:'https://api.openai.com/v1', model:'gpt-transcribe',
+      models:['gpt-transcribe','gpt-live-transcribe','gpt-live-transcribe-alt'], realtimeModel:'gpt-live-transcribe',language:'zh',
+      enabled:true,hasApiKey:true,verified:true};
     const plugin = await import('./' + kind + '.js');
     const requests = [];
+    let installs = 0;
     const instance = plugin.mount(page, {
+      async deviceSpeech(path,body) {
+        if (path==='/providers') return {sherpa:true,dictation:true,voices:true};
+        if (path==='/resources/install') {
+          installs++;
+          return {state:'failed',error:'verification'};
+        }
+        if (path==='/resources/choose') return {state:'ready',path:'/'+'a'.repeat(4096)};
+        if (path==='/resources/status') return {state:'missing',bytes:1234567};
+        return ['Samantha'];
+      },
       locale: 'en', signal: new AbortController().signal,
       client: { async request(method, path) {
         requests.push(method + path);
-        return { ...profile, active: 'online', profiles: [profile], revision: 1 };
+        return { ...profile, active: 'online', profiles: kind==='asr' ? [profile,openai] : [profile], revision: 1 };
       } },
     });
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await tick();
+    if(page.querySelector('[data-source], [role=tablist]')) throw Error('Speech tabs belong inside configuration only');
     page.querySelector('[data-edit]').click();
     const dialog = document.querySelector('dialog');
     const control = name => dialog.querySelector('[name=' + name + ']');
@@ -117,14 +138,100 @@ try {
     change('endpoint', profile.baseUrl, 'input');
     if (control(field).value !== profile[field] || !control('key').placeholder.includes('saved'))
       throw Error('Lost custom ' + field);
-    change('speechSource', 'sherpa');
-    change('modelPath', '/' + 'a'.repeat(4096), 'input');
+    change('key','draft-one','input');
+    change('provider','https://api.openai.com/v1');
+    if(control('key').value)throw Error('Key crossed providers');
+    if(kind==='asr'){
+      if(control('model').value!==openai.model || control('model').options.length!==2 ||
+        control('realtimeModelChoice').value!==openai.realtimeModel || control('realtimeModelChoice').options.length!==3)
+        throw Error('File and live model lists must be independent');
+      change('realtimeModelChoice','gpt-live-transcribe-alt');
+      change('language','en');
+      change('provider','custom');
+      change('provider',openai.baseUrl);
+      if(control('realtimeModelChoice').value!=='gpt-live-transcribe-alt' || control('language').value!=='en')
+        throw Error('Lost live model or language draft');
+    }
+    change('key','draft-two','input');
+    change('provider','custom');
+    if(control('key').value!=='draft-one')throw Error('Lost custom draft');
+    const tab = source => dialog.querySelector('[role=tab][data-source='+source+']').click();
+    tab('offline');
+    await tick();
+    if(installs || control('modelPath') || control('speechSource') || !dialog.querySelector('[type=submit]').disabled)
+      throw Error('Expected a click-to-install flow');
+    const download=dialog.querySelector('.speech-resources button');
+    download.click();
+    await tick();
+    if(installs!==1 || !dialog.innerText.includes('Verification failed'))throw Error('Missing download error');
+    dialog.querySelector('.speech-resources .account-link').click();
+    await tick();
     dialog.querySelector('[type=submit]').click();
-    if (!dialog.innerText.includes('4096') || requests.join() !== 'GET/settings')
+    if (!dialog.innerText.includes('valid local files') || requests.join() !== 'GET/settings')
       throw Error('Invalid path was not rejected locally');
-    change('speechSource', 'macos');
-    if (dialog.innerText.includes('4096')) throw Error('Stale path error');
+    change('offlineProvider','macos');
+    if (dialog.innerText.includes('valid local files') || dialog.innerText.includes('Mac only')) throw Error('Stale path error or platform label');
+    tab('online');
+    if(control('key').value!=='draft-one')throw Error('Lost key switching sources');
+    change('provider',openai.baseUrl);
+    if(control('key').value!=='draft-two')throw Error('Lost second provider draft');
     instance.unmount();
+    const noDevice=plugin.mount(page,{
+      locale:'en',signal:new AbortController().signal,
+      client:{async request(){return {...profile,active:'macos',devices:[{provider:'macos',model:kind==='asr'?'dictation':'say',voice:'Samantha'}],profiles:[profile],revision:2}}}
+    });
+    await tick();
+    page.querySelector('[data-edit]').click();
+    if(document.querySelector('[data-source=offline],[name=macModel],[name=macVoice],option[value=macos]') || page.innerText.includes('Mac'))
+      throw Error('Unsupported host shows device speech');
+    noDevice.unmount();
+    for (const locale of ['en', 'zh-CN']) {
+      if (kind === 'tts') {
+        const blocked = plugin.mount(page, {
+          locale, signal: new AbortController().signal,
+          client: { async request() { return {enabled:true,baseUrl:'',model:'',hasApiKey:false,verified:false,active:'macos',devices:[{provider:'macos',model:'say',voice:'Samantha'}],profiles:[],revision:1}; } },
+          async deviceSpeech(path) {
+            if (path === '/providers') return { voices: true };
+            if (path === '/voices' || path === '/speech/start') throw new Error('speech_sandbox_failed');
+            if (path === '/speech/cancel') return null;
+            throw new Error('Unexpected device request');
+          },
+        });
+        await tick();
+        page.querySelector('[data-edit]').click();
+        await tick();
+        const form = document.querySelector('dialog');
+        const message = locale === 'en' ? 'required sandbox' : '安全沙箱';
+        if (!form.innerText.includes(message)) throw Error('Missing sandbox warning for voices');
+        form.querySelector('[data-preview]').click();
+        await tick();
+        if (!form.querySelector('[data-preview-status]').textContent.includes(message))
+          throw Error('Misleading sandbox warning for preview');
+        blocked.unmount();
+      }
+      const broken = plugin.mount(page, {
+        locale, signal: new AbortController().signal,
+        client: { async request() { return { enabled:false, baseUrl:'', model:'', hasApiKey:false,
+          revision:3, active:'online', devices:[], profiles:[], configurationError:'invalid_speech_settings' }; } },
+      });
+      await tick();
+      const warning = page.querySelector('[role=status]').textContent;
+      if (!warning.includes(locale === 'en' ? 'Disabled because the saved settings are invalid' : '配置损坏，已停用') ||
+          page.querySelector('[data-model-toggle]').checked) throw Error('Expected disabled speech warning');
+      page.querySelector('[data-edit]').click();
+      if (!document.querySelector('dialog[open]')) throw Error('Cannot repair speech settings');
+      broken.unmount();
+      const unreadable = plugin.mount(page, {
+        locale, signal: new AbortController().signal,
+        client: { async request() { return { enabled:false, baseUrl:'', model:'', hasApiKey:false,
+          revision:0, active:'online', devices:[], profiles:[], configurationError:'unreadable_speech_settings' }; } },
+      });
+      await tick();
+      if (!page.querySelector('[role=status]').textContent.includes(locale === 'en' ? 'Restore from a backup' : '请从备份恢复') ||
+          !page.querySelector('[data-model-toggle]').disabled || !page.querySelector('[data-edit]').disabled)
+        throw Error('Unreadable speech records must not be overwritten');
+      unreadable.unmount();
+    }
   }
   report('Plugin ready');
 } catch (error) { report(String(error)); }`,

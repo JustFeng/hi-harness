@@ -1,3 +1,4 @@
+import { speechResources } from './speech-resources.js';
 import type { PluginUiContext } from './browser.js';
 import type { DeviceProvider, DeviceSpeech } from './device-speech.js';
 
@@ -17,43 +18,55 @@ export function deviceLabel(device: DeviceSpeech) {
   return device.model === 'say' ? device.voice : device.model;
 }
 
-function requirements(model: LocalModel, en: boolean) {
-  const bin = '/opt/homebrew/bin ' + (en ? 'or' : '或') + ' /usr/local/bin';
-  if (model === 'zipformer')
-    return en
-      ? 'Streaming Chinese + English. Install Node and sherpa-onnx-node globally under /opt/homebrew or /usr/local. Select a folder with encoder, decoder and joiner ONNX files and tokens.txt.'
-      : '中英流式识别。在 /opt/homebrew 或 /usr/local 全局安装 Node 和 sherpa-onnx-node。请选择含 encoder、decoder、joiner 三个 ONNX 文件及 tokens.txt 的目录。';
-  const cli =
-    model === 'vits' || model === 'kokoro' ? 'sherpa-onnx-offline-tts' : 'sherpa-onnx-offline';
-  const install = en ? `Requires ${cli} in ${bin}. ` : `需在 ${bin} 安装 ${cli}。`;
-  if (model === 'whisper-base' || model === 'whisper-small') {
-    const name = model.slice('whisper-'.length);
-    return (
-      install +
-      (en
-        ? `Multilingual, on stop. Select a folder with ${name}-encoder[.int8].onnx, ${name}-decoder[.int8].onnx and ${name}-tokens.txt.`
-        : `多语言，停止后转写。请选择含 ${name}-encoder[.int8].onnx、${name}-decoder[.int8].onnx 和 ${name}-tokens.txt 的目录。`)
-    );
-  }
-  if (model === 'kokoro')
-    return (
-      install +
-      (en
-        ? 'Select the Kokoro v1.1 folder with model.int8.onnx or model.onnx, voices.bin, tokens.txt, lexicon-zh.txt, lexicon-us-en.txt and espeak-ng-data.'
-        : '请选择 Kokoro v1.1 目录，含 model.int8.onnx 或 model.onnx，另需 voices.bin、tokens.txt、lexicon-zh.txt、lexicon-us-en.txt 和 espeak-ng-data。')
-    );
-  return (
-    install +
-    (en
-      ? 'Requires tokens.txt beside the model. Select a file if several ONNX files exist. ' +
-        (model === 'sense-voice'
-          ? 'Transcribes on stop.'
-          : 'Include lexicon.txt. Only sherpa-onnx 1.x with eSpeak support can use espeak-ng-data instead.')
-      : '需同目录的 tokens.txt。多个 ONNX 文件时请指定文件。' +
-        (model === 'sense-voice'
-          ? '停止后转写。'
-          : '还需 lexicon.txt。仅支持 eSpeak 的 sherpa-onnx 1.x 可改用 espeak-ng-data。'))
-  );
+export type SpeechProviders = { sherpa?: boolean; dictation?: boolean; voices?: boolean };
+export function speechSandboxMessage(en: boolean) {
+  return en
+    ? 'Offline speech stopped because macOS could not apply the required sandbox.'
+    : 'macOS 无法启动离线语音所需的安全沙箱，已停止处理。';
+}
+export function supportsDevice(providers: SpeechProviders, provider: DeviceProvider, asr: boolean) {
+  return provider === 'sherpa' ? providers.sherpa : asr ? providers.dictation : providers.voices;
+}
+
+function sourceTabs(en: boolean, select: (offline: boolean) => void, panel: HTMLElement) {
+  const group = document.createElement('div');
+  group.className = 'speech-source-tabs';
+  group.setAttribute('role', 'tablist');
+  group.setAttribute('aria-label', en ? 'Speech source' : '语音来源');
+  panel.id = 'speech-panel-' + crypto.randomUUID();
+  panel.setAttribute('role', 'tabpanel');
+  const tabs = [false, true].map((offline) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = offline ? (en ? 'Offline' : '离线') : en ? 'Online' : '在线';
+    button.dataset.source = offline ? 'offline' : 'online';
+    button.onclick = () => select(offline);
+    button.id = panel.id + '-' + button.dataset.source;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', panel.id);
+    button.onkeydown = (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : offline ? 0 : 1;
+      tabs[next]!.click();
+      tabs[next]!.focus();
+    };
+
+    group.append(button);
+    return button;
+  });
+  return {
+    group,
+    update(offline: boolean, disabled: boolean) {
+      tabs.forEach((button, index) => {
+        const selected = index === Number(offline);
+        button.setAttribute('aria-selected', String(selected));
+        button.disabled = disabled;
+        button.tabIndex = selected ? 0 : -1;
+        if (selected) panel.setAttribute('aria-labelledby', button.id);
+      });
+    },
+  };
 }
 
 export type SpeechSelection = {
@@ -71,6 +84,7 @@ export function deviceSpeechForm(
   asr: boolean,
   saved: SpeechSelection | null,
   refresh: () => void,
+  providers: SpeechProviders,
 ) {
   const en = ctx.locale === 'en';
   const box = form.querySelector<HTMLElement>('.settings-form-body')!;
@@ -104,19 +118,32 @@ export function deviceSpeechForm(
     if (item.provider === 'sherpa') paths.set(item.model, item.path);
     else if ('language' in item) systemOptions.set(item.model, item);
   }
+  const systemAvailable = supportsDevice(providers, 'macos', asr);
+  const choices: string[][] = [];
+  if (providers.sherpa) choices.push(['sherpa', 'sherpa-onnx']);
+  if (systemAvailable) choices.push(['macos', en ? 'System speech' : '系统语音']);
+  if (!choices.length) return;
+  const preferred = saved?.devices?.find((item) => supportsDevice(providers, item.provider, asr));
   const source = select(
-    'speechSource',
-    en ? 'Speech provider' : '语音来源',
-    [
-      ['online', en ? 'Online · API' : '在线 · API'],
-      [
-        'sherpa',
-        en ? 'Offline · sherpa-onnx (cross-platform models)' : '离线 · sherpa-onnx（通用模型）',
-      ],
-      ['macos', en ? 'Offline · System (Mac only)' : '离线 · 系统语音（仅 Mac）'],
-    ],
-    saved?.active,
+    'offlineProvider',
+    en ? 'Offline provider' : '离线来源',
+    choices,
+    preferred?.provider,
   );
+  let offline = Boolean(
+    saved?.active && saved.active !== 'online' && supportsDevice(providers, saved.active, asr),
+  );
+  const tabs = sourceTabs(
+    en,
+    (value) => {
+      if (offline === value) return;
+      offline = value;
+      form.dispatchEvent(new Event('change', { bubbles: true }));
+      refresh();
+    },
+    box,
+  );
+  box.before(tabs.group);
   const engine = select(
     'localModel',
     en ? 'Local model' : '本地模型',
@@ -133,56 +160,54 @@ export function deviceSpeechForm(
         ],
     sherpa?.model,
   );
-  const path = field(
-    'modelPath',
-    en ? 'Local model path' : '本地模型路径',
-    document.createElement('input'),
-  );
-  path.placeholder = '/…/sherpa-onnx-model/';
-  path.value = sherpa?.path ?? '';
-  path.spellcheck = false;
-  const model = asr
-    ? select(
-        'macModel',
-        en ? 'System model' : '系统模型',
-        [
-          ['dictation', 'DictationTranscriber'],
-          ['transcription', 'SpeechTranscriber'],
-        ],
-        mac?.model,
-      )
-    : undefined;
-  const language = asr
-    ? select(
-        'macLanguage',
-        en ? 'Spoken language' : '听写语言',
-        [
-          ['zh-CN', '简体中文'],
-          ['en-US', 'English (US)'],
-        ],
-        mac && 'language' in mac ? mac.language : en ? 'en-US' : 'zh-CN',
-      )
-    : undefined;
-  const translate = asr
-    ? select(
-        'translation',
-        en ? 'After dictation' : '听写结束后',
-        [
-          ['off', en ? 'Keep original text' : '保留原文'],
-          ['on', en ? 'Translate Chinese ↔ English' : '中英互译'],
-        ],
-        mac && 'translate' in mac && mac.translate ? 'on' : 'off',
-      )
-    : undefined;
+  const resources = speechResources(ctx, paths, refresh);
+  fields.append(resources.box);
+  const model =
+    systemAvailable && asr
+      ? select(
+          'macModel',
+          en ? 'System model' : '系统模型',
+          [
+            ['dictation', 'DictationTranscriber'],
+            ['transcription', 'SpeechTranscriber'],
+          ],
+          mac?.model,
+        )
+      : undefined;
+  const language =
+    systemAvailable && asr
+      ? select(
+          'macLanguage',
+          en ? 'Spoken language' : '听写语言',
+          [
+            ['zh-CN', '简体中文'],
+            ['en-US', 'English (US)'],
+          ],
+          mac && 'language' in mac ? mac.language : en ? 'en-US' : 'zh-CN',
+        )
+      : undefined;
+  const translate =
+    systemAvailable && asr
+      ? select(
+          'translation',
+          en ? 'After dictation' : '听写结束后',
+          [
+            ['off', en ? 'Keep original text' : '保留原文'],
+            ['on', en ? 'Translate Chinese ↔ English' : '中英互译'],
+          ],
+          mac && 'translate' in mac && mac.translate ? 'on' : 'off',
+        )
+      : undefined;
   const initial = mac && 'voice' in mac ? mac.voice : en ? 'Samantha' : 'Tingting';
-  const voice = !asr
-    ? select('macVoice', en ? 'System voice' : '系统音色', [[initial, initial]])
-    : undefined;
+  const voice =
+    systemAvailable && !asr
+      ? select('macVoice', en ? 'System voice' : '系统音色', [[initial, initial]])
+      : undefined;
   const hint = document.createElement('small');
   fields.append(hint);
   box.prepend(fields);
   let requested = false,
-    voiceError = false;
+    voiceError = '';
   function loadVoices() {
     if (!voice || !ctx.deviceSpeech || requested) return;
     requested = true;
@@ -195,21 +220,20 @@ export function deviceSpeechForm(
         voice.replaceChildren(...names.map((name) => new Option(name, name)));
         voice.value = initial;
       })
-      .catch(() => {
-        voiceError = true;
+      .catch((error) => {
+        const code = error instanceof Error ? error.message : error;
+        voiceError =
+          code === 'speech_sandbox_failed'
+            ? speechSandboxMessage(en)
+            : en
+              ? 'Could not read system voices.'
+              : '无法读取系统音色。';
       })
       .finally(() => {
         if (form.isConnected) refresh();
       });
   }
-  source.onchange = path.oninput = refresh;
-  let currentModel = engine.value;
-  engine.onchange = () => {
-    paths.set(currentModel, path.value);
-    currentModel = engine.value;
-    path.value = paths.get(currentModel) ?? '';
-    refresh();
-  };
+  source.onchange = engine.onchange = refresh;
   if (model && language && translate) {
     let currentSystem = model.value;
     model.onchange = () => {
@@ -225,13 +249,14 @@ export function deviceSpeechForm(
     };
   }
   return {
-    offline: () => source.value !== 'online',
+    offline: () => offline,
+    ready: () => !offline || source.value !== 'sherpa' || resources.ready(),
     value(): DeviceSpeech {
       if (source.value === 'sherpa')
         return {
           provider: 'sherpa',
           model: engine.value as LocalModel,
-          path: path.value.trim(),
+          path: paths.get(engine.value) ?? '',
         };
       if (voice) return { provider: 'macos', model: 'say', voice: voice.value };
       return {
@@ -242,37 +267,42 @@ export function deviceSpeechForm(
       };
     },
     refresh(busy: boolean) {
-      const system = source.value === 'macos',
-        common = source.value === 'sherpa';
+      const system = offline && source.value === 'macos',
+        common = offline && source.value === 'sherpa';
+      tabs.update(offline, busy);
+      resources.show(common ? engine.value : '');
       if (system) loadVoices();
-      for (const control of [source, model, language, translate, voice, engine, path]) {
+      for (const control of [source, model, language, translate, voice, engine]) {
         if (!control) continue;
         control.disabled = busy;
         const visible =
-          control === source || (control === engine || control === path ? common : system);
+          control === source ? offline && choices.length > 1 : control === engine ? common : system;
         control.parentElement!.style.display = visible ? '' : 'none';
       }
       hint.style.display = system || common ? '' : 'none';
-      if (!ctx.deviceSpeech)
-        hint.textContent = en
-          ? 'Offline execution currently requires the Mac desktop app. Windows is not supported yet.'
-          : '离线执行目前需要 Mac 桌面应用，Windows 暂未实现。';
-      else if (common) hint.textContent = requirements(engine.value as LocalModel, en);
-      else if (asr)
+      if (common) {
+        hint.textContent = asr
+          ? engine.value === 'zipformer'
+            ? en
+              ? 'Chinese and English. Text appears while you speak.'
+              : '支持中英文，录音时实时显示文字。'
+            : en
+              ? 'Transcribes after you stop recording.'
+              : '停止录音后显示转写结果。'
+          : en
+            ? 'Read aloud using the downloaded voice.'
+            : '使用下载的音色离线朗读。';
+      } else if (asr)
         hint.textContent = en
           ? 'macOS 26+ with installed speech resources. Live text stays in the spoken language. Translation requires both offline language packs.'
           : '需 macOS 26 及已安装的识别资源。实时显示原文，结束后翻译需已安装中英离线语言包。';
       else
-        hint.textContent = voiceError
-          ? en
-            ? 'Could not read system voices.'
-            : '无法读取系统音色。'
-          : en
-            ? 'Uses installed voices on this Mac.'
-            : '使用此 Mac 上已安装的音色。';
+        hint.textContent =
+          voiceError || (en ? 'Uses installed voices on this Mac.' : '使用此 Mac 上已安装的音色。');
       selects.forEach((select) => select.update());
     },
     unmount() {
+      resources.unmount();
       selects.forEach((select) => select.unmount());
     },
   };

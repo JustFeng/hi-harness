@@ -2,6 +2,9 @@ import {
   deviceLabel,
   deviceSpeechForm,
   selectedDevice,
+  speechSandboxMessage,
+  supportsDevice,
+  type SpeechProviders,
   type SpeechSelection,
 } from './device-speech-form.js';
 import { mediaServices, type MediaKind, type MediaService } from './media-providers.js';
@@ -67,6 +70,7 @@ export type MediaModelFormDefinition = {
   deviceSpeech?: boolean;
 };
 type Saved = SpeechSelection & {
+  configurationError?: 'invalid_speech_settings' | 'unreadable_speech_settings';
   profiles?: Saved[];
   enabled: boolean;
   realtimeModel?: string;
@@ -86,6 +90,14 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       [title, description] = definition[locale];
     const services = mediaServices(definition.kind, definition.services);
     const image = definition.kind === 'image';
+    const speech = definition.deviceSpeech && !image;
+    const asr = definition.kind === 'asr';
+    const en = locale === 'en';
+    let providers: SpeechProviders = {};
+    const supported = (saved: Saved | null) => {
+      const device = selectedDevice(saved);
+      return device && supportsDevice(providers, device.provider, asr) ? device : undefined;
+    };
     const speechChanged = () =>
       window.dispatchEvent(
         new CustomEvent('hh-speech-settings-changed', { detail: definition.kind }),
@@ -149,9 +161,22 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       dialog: HTMLDialogElement | undefined;
     function render(value: JsonValue) {
       current = value as Saved | null;
-      const device = selectedDevice(current);
-      if (device && current) {
-        const source = device.provider === 'macos' ? 'Mac' : 'sherpa-onnx';
+      const device = supported(current);
+      if (speech && current?.configurationError === 'unreadable_speech_settings') {
+        summary.textContent = en
+          ? 'Disabled because the saved settings cannot be read. Restore from a backup.'
+          : '配置无法读取，已停用。请从备份恢复。';
+      } else if (speech && current?.configurationError === 'invalid_speech_settings') {
+        summary.textContent = en
+          ? 'Disabled because the saved settings are invalid. Configure again.'
+          : '配置损坏，已停用。请重新配置。';
+      } else if (speech && selectedDevice(current) && !device) {
+        summary.textContent = en
+          ? 'Offline speech is unavailable here. Configure an online provider.'
+          : '此设备暂不支持已选的离线语音，请配置在线服务。';
+      } else if (device && current) {
+        const source =
+          device.provider === 'macos' ? (en ? 'System speech' : '系统语音') : 'sherpa-onnx';
         summary.textContent = [
           locale === 'en' ? 'Offline' : '离线',
           source,
@@ -172,8 +197,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       }
       loaded = true;
       if (modelToggle) {
-        modelToggle.checked = Boolean(current?.enabled);
-        modelToggle.disabled = toggling;
+        modelToggle.checked = Boolean(
+          current?.enabled && (!selectedDevice(current) || supported(current)),
+        );
+        modelToggle.disabled =
+          toggling || current?.configurationError === 'unreadable_speech_settings';
         outsideSwitch?.update();
       }
     }
@@ -183,8 +211,13 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       modelToggle.onchange = async () => {
         if (toggling) return;
         const next = modelToggle.checked;
-        const device = selectedDevice(current);
-        if (!current || (!current.hasApiKey && !device)) {
+        const device = supported(current);
+        if (
+          !current ||
+          current.configurationError ||
+          (selectedDevice(current) && !device) ||
+          (!current.hasApiKey && !device)
+        ) {
           modelToggle.checked = false;
           outsideSwitch?.update();
           if (loaded && !dialog) open();
@@ -210,7 +243,9 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           render(value);
           speechChanged();
         } catch {
-          modelToggle.checked = Boolean(current?.enabled);
+          modelToggle.checked = Boolean(
+            current?.enabled && (!selectedDevice(current) || supported(current)),
+          );
           notify(summary, t.saveFailed, 'danger', true);
         } finally {
           toggling = false;
@@ -223,20 +258,31 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       edit.disabled = true;
       summary.textContent = t.loading;
       try {
-        const [value, available] = await Promise.all([
+        const [value, available, capabilities] = await Promise.all([
           ctx.client.request('GET', '/settings'),
           image ? ctx.canUseNativeGptImages?.().catch(() => false) : false,
+          speech ? ctx.deviceSpeech?.('/providers', {}).catch(() => null) : null,
         ]);
+        const flags = capabilities as SpeechProviders | null;
+        providers = {
+          sherpa: flags?.sherpa === true,
+          dictation: flags?.dictation === true,
+          voices: flags?.voices === true,
+        };
         nativeAvailable = available === true;
         render(value);
       } catch {
         loaded = false;
         notify(summary, t.loadFailed, 'danger', true);
       } finally {
-        edit.disabled = false;
+        edit.disabled = current?.configurationError === 'unreadable_speech_settings';
       }
     }
     function open() {
+      const modelLabel = asr ? (en ? 'Dictation model' : '听写模型') : t.select;
+      const liveHint = en
+        ? 'Choose Live beside the microphone to see text while recording.'
+        : '在麦克风旁选择「实时」，录音时同步显示文字。';
       const modal = document.createElement('dialog');
       dialog = modal;
       modal.className = 'settings-form-dialog media-model-dialog';
@@ -245,8 +291,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
 
         <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
-        <div class="settings-form-field" data-choice><span class="settings-key-heading"><label for="media-model-choice">${t.select}</label><button type="button" class="account-link" data-reload>${locale === 'en' ? 'Refresh' : '刷新'}</button></span><select id="media-model-choice" name="model"></select></div>
-        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-realtime>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<input name="realtimeModel" spellcheck="false"></label><label class="settings-form-field" data-realtime-choice>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<select name="realtimeModelChoice"></select></label>` : ''}
+        <div class="settings-form-field" data-choice><span class="settings-key-heading"><label for="media-model-choice">${modelLabel}</label><button type="button" class="account-link" data-reload>${locale === 'en' ? 'Refresh' : '刷新'}</button></span><select id="media-model-choice" name="model"></select>${asr ? '<small data-dictation-hint></small>' : ''}</div>
+        ${definition.kind === 'asr' ? `<label class="settings-form-field" data-realtime>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<input name="realtimeModel" spellcheck="false"><small>${en ? 'Optional. Enter the streaming model ID for Live. Leave blank for dictation only.' : '选填服务商的实时模型 ID，录音时同步显示文字。留空仅支持听写。'}</small></label><label class="settings-form-field" data-realtime-choice>${locale === 'en' ? 'Realtime transcription model' : '实时转写模型'}<select name="realtimeModelChoice"></select><small>${liveHint}</small></label>` : ''}
         ${definition.kind === 'tts' ? `<div class="media-model-voice-row"><label class="settings-form-field">${locale === 'en' ? 'Voice ID' : '音色 ID'}<input name="voice" spellcheck="false"></label><label class="settings-form-field" data-voice-choice>${locale === 'en' ? 'Voice' : '音色'}<select name="voiceChoice"></select></label><div class="media-model-preview"><button type="button" class="media-model-text-action" data-preview>${locale === 'en' ? 'Preview voice' : '试听音色'}</button><small class="media-preview-status" data-preview-status role="status" aria-live="polite"></small></div></div>` : ''}
         ${definition.kind === 'asr' ? `<label class="settings-form-field" data-language>${locale === 'en' ? 'Common languages' : '常用语言'}<select name="language"></select></label>` : ''}
         <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
@@ -275,6 +321,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       }
       provider.add(new Option(custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
+      if (speech) key.parentElement!.before(url.parentElement!);
       const profile = () =>
         current?.profiles
           ? current.profiles.find(
@@ -374,7 +421,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         busy = false;
       const local =
         definition.deviceSpeech && !image
-          ? deviceSpeechForm(ctx, form, definition.kind === 'asr', current, refresh)
+          ? deviceSpeechForm(ctx, form, asr, current, refresh, providers)
           : undefined;
       url.value = current?.baseUrl || 'https://api.openai.com/v1';
       provider.value =
@@ -392,9 +439,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       const reusableKey = () => Boolean(profile()?.hasApiKey && !key.value.trim());
       function fillModels(ids: readonly string[], selected: string, restoreSavedRealtime = false) {
         const splitTranscription = definition.kind === 'asr' && officialOpenAi();
-        const mainIds = splitTranscription
-          ? ids.filter((id) => !/^gpt-live-transcribe(?:-|$)/.test(id))
-          : ids;
+        const mainIds = asr ? ids.filter((id) => !/^gpt-live-transcribe(?:-|$)/.test(id)) : ids;
         model.replaceChildren(new Option(t.select, ''));
         for (const id of mainIds) model.add(new Option(id, id));
         model.value = mainIds.includes(selected) ? selected : mainIds[0] || '';
@@ -567,6 +612,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               previewCache.delete(cacheKey);
               stopPreview();
               const code = error instanceof Error ? error.message : error;
+              if (device && code === 'speech_sandbox_failed') {
+                notify(previewStatus!, speechSandboxMessage(en), 'danger', true);
+                return;
+              }
               if (device && code === 'speech_vits_lexicon_required') {
                 notify(
                   previewStatus!,
@@ -604,7 +653,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           ? [ctx.mountSelect?.(language, locale === 'en' ? 'Common languages' : '常用语言')]
           : []),
         ctx.mountSelect?.(provider, providerLabel),
-        ctx.mountSelect?.(model, t.select),
+        ctx.mountSelect?.(model, modelLabel),
         ...(realtimeChoice
           ? [
               ctx.mountSelect?.(
@@ -620,6 +669,20 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
         const builtin = builtinChoice?.checked === true;
+        const dictationHint = form.querySelector<HTMLElement>('[data-dictation-hint]');
+        if (dictationHint) {
+          const shared = [
+            'https://openspeech.bytedance.com/api/v3',
+            'https://dashscope.aliyuncs.com',
+          ].includes(provider.value);
+          dictationHint.textContent = shared
+            ? en
+              ? 'This model supports both Live and Dictation.'
+              : '听写和实时转写共用此模型。'
+            : en
+              ? 'Dictation shows the full text after you stop recording. Also used for audio files.'
+              : '选择「听写」后，停止录音时显示全文。音频文件也用此模型转写。';
+        }
         if (language) {
           language.parentElement!.style.display = officialOpenAi() ? '' : 'none';
           language.disabled = busy;
@@ -642,7 +705,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           realtimeModel.disabled = busy;
         }
         if (realtimeChoice) {
-          realtimeChoice.parentElement!.style.display = officialOpenAi() && verified ? '' : 'none';
+          realtimeChoice.parentElement!.style.display =
+            officialOpenAi() && verified && realtimeChoice.options.length > 1 ? '' : 'none';
           realtimeChoice.disabled = busy || !verified;
         }
         if (voice) {
@@ -702,7 +766,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           clear.hidden = true;
           enableRow.style.display = '';
           if (voiceRow) voiceRow.style.display = '';
-          if (previewButton) previewButton.disabled = busy;
+          if (previewButton) previewButton.disabled = busy || !local?.ready();
         }
         enabledSwitch?.update();
         selects.forEach((select) => select?.update());
@@ -723,6 +787,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         const reuse = profile()?.hasApiKey;
         submit.disabled =
           busy ||
+          (offline && !local?.ready()) ||
           (!builtin &&
             !offline &&
             (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse)));
@@ -735,7 +800,57 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         status.textContent = '';
         refresh();
       }
+      // Keep unsaved fields in this editor only, scoped to the exact provider endpoint.
+      type Draft = {
+        key: string;
+        model: string;
+        ids: string[];
+        verified: boolean;
+        live: string;
+        voice: string;
+        language: string;
+      };
+      const drafts = new Map<string, Draft>();
+      let previousUrl = url.value,
+        customUrl = provider.value === 'custom' ? url.value : '';
+      function rememberDraft() {
+        if (!speech || (!previousUrl && !key.value)) return;
+        drafts.set(previousUrl, {
+          key: key.value,
+          model: model.value,
+          ids: [
+            ...Array.from(model.options, (o) => o.value),
+            ...Array.from(realtimeChoice?.options ?? [], (o) => o.value),
+          ].filter(Boolean),
+          verified,
+          live: realtimeModel?.value ?? '',
+          voice: voice?.value ?? '',
+          language: language?.value ?? 'default',
+        });
+      }
+      function restoreDraft() {
+        previousUrl = url.value;
+        const draft = drafts.get(previousUrl);
+        key.value = draft?.key ?? '';
+        speechDefaults();
+        key.placeholder = profile()?.hasApiKey ? t.savedKey : 'API Key';
+        invalidate();
+        if (!draft) return;
+        if (realtimeModel) realtimeModel.value = draft.live;
+        if (voice) voice.value = draft.voice;
+        if (language) language.value = draft.language;
+        verified = draft.verified;
+        fillModels(draft.ids, draft.model, true);
+        refresh();
+      }
       provider.onchange = () => {
+        if (speech) {
+          rememberDraft();
+          url.required = provider.value === 'custom';
+          url.value = url.required ? customUrl : provider.value;
+          restoreDraft();
+          return;
+        }
         key.value = '';
         url.value =
           provider.value === 'custom'
@@ -754,11 +869,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       });
       key.oninput = invalidate;
       url.oninput = () => {
-        if (local) {
-          speechDefaults();
-          key.placeholder = profile()?.hasApiKey ? t.savedKey : 'API Key';
-        }
-        invalidate();
+        if (speech) {
+          rememberDraft();
+          customUrl = url.value;
+          restoreDraft();
+        } else invalidate();
       };
       model.onchange = refresh;
       cancel.onclick = end;
@@ -771,6 +886,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       modal.onclose = () => {
         stopPreview();
         key.value = '';
+        drafts.clear();
         local?.unmount();
         enabledSwitch?.unmount();
         selects.forEach((select) => select?.unmount());
@@ -825,8 +941,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           notify(
             status,
             locale === 'en'
-              ? 'Enter an absolute path to a local model directory or ONNX file (up to 4096 characters).'
-              : '请填写本地模型目录或 ONNX 文件的绝对路径，最多 4096 个字符。',
+              ? 'Download the model or choose valid local files.'
+              : '请下载模型或选择有效的本地文件。',
             'danger',
             true,
           );
@@ -903,7 +1019,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       refresh();
       modal.showModal();
       (
-        form.querySelector<HTMLSelectElement>('[name=speechSource]') ??
+        form.querySelector<HTMLButtonElement>('[role=tab][aria-selected=true]') ??
         (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider))
       ).focus();
     }

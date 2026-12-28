@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { requestDeviceSpeech } from '../../host/device-speech.js';
-import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopBridge, windowsHost } from '../../host/desktop-bridge.js';
 import { Tabs } from '@heroui/react/tabs';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -284,11 +284,22 @@ export function PluginSurface({
         const instance = await module.mount(element, {
           mountSelect: mountPluginSelect,
           mountSwitch: mountPluginSwitch,
-          ...(desktopBridge() &&
+          ...(!windowsHost() &&
+            desktopBridge() &&
             speechPlugin && {
               deviceSpeech: async (path, body) => {
                 assertActive();
-                if (!['/voices', '/speech/start', '/speech/cancel'].includes(path))
+                if (
+                  ![
+                    '/providers',
+                    '/voices',
+                    '/speech/start',
+                    '/speech/cancel',
+                    '/resources/status',
+                    '/resources/choose',
+                    '/resources/install',
+                  ].includes(path)
+                )
                   throw new Error('unsupported');
                 return requestDeviceSpeech(path, body);
               },

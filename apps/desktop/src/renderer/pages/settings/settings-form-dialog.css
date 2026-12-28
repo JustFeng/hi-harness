@@ -403,3 +403,62 @@ dialog.speech-model-dialog > [data-slot='toast-region'] [data-slot='toast'] {
   font-size: var(--hh-font-size-sm);
   line-height: 1.5;
 }
+
+.speech-source-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--navigation);
+  border-radius: var(--hh-control-radius, 12px);
+}
+.speech-model-dialog .speech-source-tabs {
+  flex: none;
+  margin: 0 22px 12px;
+}
+.speech-source-tabs button {
+  border: 0;
+  padding: 5px 14px;
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.speech-source-tabs button[aria-selected='true'] {
+  color: var(--ink-selected);
+  background: var(--field-background);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  font-weight: 500;
+}
+.speech-model-dialog .settings-form-body small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-weight: 400;
+}
+.speech-resources:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.speech-resources progress {
+  width: 100%;
+  grid-column: 1/-1;
+  accent-color: var(--hh-primary-background);
+}
+.speech-resources [data-error='true'] {
+  color: var(--danger);
+}
+.speech-resources .account-link {
+  grid-column: 1/-1;
+  justify-self: start;
+}
+.speech-resources button:not(.account-link) {
+  padding: 7px 12px;
+  background: var(--hh-primary-background);
+  color: var(--hh-primary-foreground);
+  border-radius: 24px;
+}

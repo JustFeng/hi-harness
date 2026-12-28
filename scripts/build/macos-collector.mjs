@@ -40,6 +40,13 @@ await cp(
   join(root, 'apps/desktop/native/zipformer.cjs'),
   join(contents, 'Resources/zipformer.cjs'),
 );
+// The combined installer adds its own bin directory with the Runtime. A development
+// shell launched directly needs the build's Node alongside the Zipformer adapter.
+const assemblingRuntime = devMode === '--combined' && process.env.HH_PACKAGED_DESKTOP_VERSION;
+if (development && !assemblingRuntime) {
+  await mkdir(join(contents, 'Resources/bin'), { recursive: true });
+  await cp(process.execPath, join(contents, 'Resources/bin/node'));
+}
 const run = (command, args) => {
   const result = spawnSync(command, args, { stdio: 'pipe' });
   if (result.error) throw result.error;
@@ -109,6 +116,7 @@ const sources = [
   'apps/desktop/native/DesktopWindow.swift',
   'apps/desktop/native/DeviceSpeech.swift',
   'apps/desktop/native/SherpaSpeech.swift',
+  'apps/desktop/native/SpeechResources.swift',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',

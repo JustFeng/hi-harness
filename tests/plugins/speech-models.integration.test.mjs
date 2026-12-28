@@ -3,56 +3,204 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { registerMediaModelSettings } from '@hi-harness/plugin-sdk';
+import { join } from 'node:path';
+import { testDirectory } from '../support/test-directory.mjs';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { createPluginHost, registerMediaModelSettings } from '@hi-harness/plugin-sdk';
 import { runtime } from '../support/npm-runtime.mjs';
 
-test('an existing single-provider speech record keeps its key reference through an offline switch', async () => {
-  const ref = randomUUID();
-  const secret = randomUUID();
-  const original = {
-    enabled: true,
-    baseUrl: 'https://example.org/v1',
-    model: 'whisper-1',
-    language: 'en',
-    realtimeModel: 'live',
-    voice: '',
-    secretRef: ref,
-    verified: true,
-    models: ['whisper-1'],
-  };
-  let row = { revision: 1, value: original };
-  const routes = new Map();
-  const api = {
-    request: { principalId: 'owner' },
-    storage: {
-      get: async () => row,
-      put: async ({ expectedRevision, value }) => {
-        assert.equal(expectedRevision, row.revision);
-        row = { revision: row.revision + 1, value };
-        return row;
-      },
-    },
-    secrets: {
-      read: async (id) => (id === ref ? secret : null),
+const owner = {
+  scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
+  principalId: 'owner',
+  requestId: 'request',
+  traceId: 'trace',
+};
+const device = { provider: 'macos', model: 'dictation', language: 'en-US', translate: false };
+const ref = randomUUID();
+const secret = randomUUID();
+const original = {
+  enabled: true,
+  baseUrl: 'https://example.org/v1',
+  model: 'whisper-1',
+  language: 'en',
+  realtimeModel: 'live',
+  voice: '',
+  secretRef: ref,
+  verified: true,
+  models: ['whisper-1'],
+};
+
+// Exercise the real private collection, host capabilities and SQLite transaction.
+async function fixture(t, inputs, readKey = async (id) => (id === ref ? secret : null)) {
+  const storage = await openSqliteStorage(join(await testDirectory('speech-'), 'store.sqlite'));
+  const host = createPluginHost({
+    storage,
+    secrets: () => ({
+      read: readKey,
       write: assert.fail,
       delete: assert.fail,
-    },
-    http: { register: (route) => routes.set(route.method + route.path, route.handle) },
-  };
-  const settings = registerMediaModelSettings(api, /whisper/, 'asr', { deviceSpeech: true });
-  assert.equal(await settings.available(), true);
-  const post = routes.get('POST/settings');
-  const device = { provider: 'macos', model: 'dictation', language: 'en-US', translate: false };
-  const response = await post({ body: { enabled: true, expectedRevision: 1, device } });
-  assert.equal(await settings.available(), false);
-  await assert.rejects(settings.connection(), { code: 'unavailable' });
+    }),
+  });
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+  });
+  const result = {};
+  const grants = [
+    'storage:read',
+    'storage:write',
+    'http:register',
+    'secrets:manage',
+    'tools:register',
+  ];
+  for (const kind of Object.keys(inputs)) {
+    const id = 'openai-' + kind;
+    host.register({
+      grants,
+      definition: {
+        manifest: {
+          id,
+          kind: 'extension',
+          version: '1.0.0',
+          contractVersion: 1,
+          implementation: 'implemented',
+          capabilities: grants,
+        },
+        async create(api) {
+          const settings = registerMediaModelSettings(api, /whisper/, kind, {
+            deviceSpeech: kind !== 'image',
+          });
+          api.tools.register(
+            { name: kind, description: kind, inputSchema: { type: 'object' } },
+            assert.fail,
+            settings.available,
+          );
+          result[kind] = {
+            settings,
+            records: api.storage,
+            original: () => api.storage.get(owner.principalId),
+            request: async (body) =>
+              (
+                await host.handleHttp(owner, id, body ? 'POST' : 'GET', '/settings', {
+                  query: {},
+                  body: body ?? null,
+                })
+              ).body,
+          };
+        },
+      },
+    });
+  }
+  for (const [kind, value] of Object.entries(inputs)) {
+    await host.enable(owner, 'openai-' + kind);
+    await result[kind].records.put({ id: owner.principalId, expectedRevision: null, value });
+  }
+  return { ...result, tools: async () => (await host.tools.list(owner)).map((tool) => tool.name) };
+}
+
+test('an existing single-provider speech record keeps its key reference through an offline switch', async (t) => {
+  const { asr } = await fixture(t, { asr: original });
+  assert.equal(await asr.settings.available(), true);
+  const response = await asr.request({ enabled: true, expectedRevision: 1, device });
+  assert.equal(await asr.settings.available(), false);
+  await assert.rejects(asr.settings.connection(), { code: 'unavailable' });
   assert.ok(!JSON.stringify(response).includes(ref) && !JSON.stringify(response).includes(secret));
-  assert.deepEqual(row.value.online, [original]);
+  assert.equal((await asr.records.list({ limit: 10 })).items.length, 2);
+  assert.deepEqual((await asr.original()).value, original);
+  assert.equal((await asr.original()).revision, 1);
   const { secretRef, models, verified, ...online } = original;
-  await post({ body: { ...online, expectedRevision: 2 } });
-  const connection = await settings.connection();
+  await assert.rejects(asr.request({ ...online, expectedRevision: 1 }), { code: 'conflict' });
+  await asr.request({ ...online, expectedRevision: response.revision });
+  const connection = await asr.settings.connection();
   assert.ok(connection.headers.authorization === 'Bearer ' + secret);
   assert.equal(connection.realtimeModel, 'live');
+  const changed = { ...original, model: 'edited-in-1.3.0' };
+  await asr.records.put({ id: owner.principalId, expectedRevision: 1, value: changed });
+  const next = await asr.request();
+  assert.equal(next.model, changed.model);
+  assert.deepEqual(next.devices, [device]);
+});
+
+test('development speech rows migrate once, keeping the usable provider and the device selection', async (t) => {
+  const inactive = { ...original, baseUrl: 'https://other.example.org', enabled: false };
+  const missingKey = {
+    ...original,
+    baseUrl: 'https://missing.example.org',
+    secretRef: randomUUID(),
+  };
+  const ttsProfile = { ...original, model: 'tts-1', voice: 'alloy' };
+  const voice = { provider: 'macos', model: 'say', voice: 'Samantha' };
+  const { asr, tts } = await fixture(t, {
+    asr: {
+      enabled: true,
+      active: 'online',
+      devices: [device],
+      online: [inactive, missingKey, original],
+    },
+    tts: {
+      enabled: true,
+      active: 'macos',
+      devices: [voice],
+      online: [{ baseUrl: 'broken' }, ttsProfile],
+    },
+  });
+  const [first, second] = await Promise.all([asr.request(), asr.request()]);
+  assert.deepEqual(first, second);
+  assert.equal(first.active, 'online');
+  assert.equal(first.profiles.length, 3);
+  assert.deepEqual((await asr.original()).value, original);
+  assert.equal((await asr.original()).revision, 2);
+  assert.equal(await asr.settings.available(), true);
+  assert.deepEqual(await tts.settings.device(), voice);
+  assert.deepEqual((await tts.original()).value, ttsProfile);
+  assert.equal((await tts.request()).hasApiKey, true);
+  assert.equal((await tts.original()).revision, 2);
+});
+
+test('device-only development rows leave 1.3.0 unconfigured', async (t) => {
+  const { asr } = await fixture(t, {
+    asr: { enabled: true, active: 'macos', devices: [device], online: [] },
+  });
+  assert.deepEqual(await asr.settings.device(), device);
+  assert.equal(await asr.original(), null);
+  assert.deepEqual(await asr.settings.device(), device);
+});
+
+for (const kind of ['asr', 'tts']) {
+  test('invalid ' + kind + ' settings disable only that tool and remain repairable', async (t) => {
+    const invalid = { enabled: true, baseUrl: 'invalid', model: 42 };
+    const other = kind === 'asr' ? 'tts' : 'asr';
+    const fixtureHost = await fixture(t, { [kind]: invalid, [other]: original });
+    const item = fixtureHost[kind];
+    assert.deepEqual(await fixtureHost.tools(), [other]);
+    const warning = await item.request();
+    assert.equal(warning.configurationError, 'invalid_speech_settings');
+    assert.equal(warning.enabled, false);
+    assert.deepEqual((await item.original()).value, invalid);
+    await assert.rejects(item.settings.connection(), { code: 'unavailable' });
+    const selected =
+      kind === 'asr' ? device : { provider: 'macos', model: 'say', voice: 'Samantha' };
+    const repaired = await item.request({
+      enabled: true,
+      expectedRevision: warning.revision,
+      device: selected,
+    });
+    assert.equal(repaired.configurationError, undefined);
+    assert.deepEqual(await item.settings.device(), selected);
+    assert.deepEqual(await fixtureHost.tools(), [other]);
+  });
+}
+test('the speech recovery policy does not suppress unrelated model configuration errors', async (t) => {
+  const { tools } = await fixture(t, { image: { enabled: true } });
+  await assert.rejects(tools(), { name: 'ZodError' });
+});
+
+test('a secret store failure is not classified as invalid speech settings', async (t) => {
+  const failure = new Error('Secret store unavailable');
+  const { tools } = await fixture(t, { asr: original }, async () => {
+    throw failure;
+  });
+  await assert.rejects(tools(), failure);
 });
 
 test('speech providers preserve isolated credentials and device settings across service restarts', async (t) => {

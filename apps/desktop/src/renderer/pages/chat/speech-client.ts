@@ -57,13 +57,25 @@ async function refresh() {
           }))
         : { available: false },
     ]);
+    const inputDevice = 'device' in asr ? asr.device : undefined;
+    const outputDevice = 'device' in tts ? tts.device : undefined;
+    const providers = (
+      inputDevice || outputDevice
+        ? await requestDeviceSpeech('/providers', {}).catch(() => null)
+        : null
+    ) as { sherpa?: boolean; dictation?: boolean; voices?: boolean } | null;
+    const canInput =
+      !inputDevice ||
+      (inputDevice.provider === 'sherpa' ? providers?.sherpa : providers?.dictation);
+    const canOutput =
+      !outputDevice || (outputDevice.provider === 'sherpa' ? providers?.sherpa : providers?.voices);
     if (revision === generation && identity === desktopIdentity())
       publish({
-        dictation: asr.dictation,
-        realtime: asr.realtime,
-        tts: tts.available,
-        ...('device' in asr && asr.device && { inputDevice: asr.device }),
-        ...('device' in tts && tts.device && { outputDevice: tts.device }),
+        dictation: !!canInput && asr.dictation,
+        realtime: !!canInput && asr.realtime,
+        tts: !!canOutput && tts.available,
+        ...(canInput && inputDevice && { inputDevice }),
+        ...(canOutput && outputDevice && { outputDevice }),
       });
   } catch {
     if (revision === generation) publish(empty);
