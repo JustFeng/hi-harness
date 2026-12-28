@@ -14,6 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
 import { PushSettings } from './PushSettings';
+import { speechInput, speechOutput } from '@hi-harness/client-sdk';
+import { useSpeech } from '../chat/speech-context';
 import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
@@ -59,26 +61,72 @@ function DictationSetting() {
   const { theme } = useTheme();
   const setting = dictationPreference;
   const [allowed, setAllowed] = useState(() => setting?.get() ?? false);
-  if (!setting) return null;
+  const controls = useSpeech();
+  const client = controls?.runtime;
+  const runtime = client !== undefined;
+  const [input, setInput] = useState<string>();
+  const [output, setOutput] = useState<string>();
+  const offline = client === null;
+  useEffect(() => {
+    setInput(undefined);
+    setOutput(undefined);
+    if (!client) return;
+    let active = true;
+    void speechInput(client).then(
+      (value) =>
+        active &&
+        setInput(value.model || t(value.realtime ? 'settings.speech.live' : 'settings.dictation')),
+      () => active && setInput(t('settings.speech.unavailable')),
+    );
+    void speechOutput(client).then(
+      (value) => active && setOutput(value.model || t('chat.speak')),
+      () => active && setOutput(t('settings.speech.unavailable')),
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, t]);
+  if (!setting || !controls) return null;
   return (
     <>
-      <SectionHeader label={t('settings.dictation')} />
+      <SectionHeader label={t('settings.speech')} />
       <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
         <Text style={[styles.switchLabel, styles.flexOne, { color: theme.colors.inkStrong }]}>
-          {t('settings.dictation.online')}
+          {t('settings.speech.runtime')}
         </Text>
         <Switch
-          accessibilityLabel={t('settings.dictation.online')}
-          value={allowed}
-          onValueChange={(value) => {
-            setting.set(value);
-            setAllowed(setting.get());
-          }}
+          accessibilityLabel={t('settings.speech.runtime')}
+          value={runtime}
+          onValueChange={controls.selectRuntime}
         />
       </View>
       <Text style={[styles.hintText, { color: theme.colors.inkSecondary }]}>
-        {t(allowed ? 'settings.dictation.automatic' : 'settings.dictation.local')}
+        {!runtime
+          ? t('settings.speech.device')
+          : offline
+            ? t('settings.speech.offline')
+            : t('settings.speech.models', { input: input ?? '…', output: output ?? '…' })}
       </Text>
+      {!runtime && (
+        <>
+          <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
+            <Text style={[styles.switchLabel, styles.flexOne, { color: theme.colors.inkStrong }]}>
+              {t('settings.dictation.online')}
+            </Text>
+            <Switch
+              accessibilityLabel={t('settings.dictation.online')}
+              value={allowed}
+              onValueChange={(value) => {
+                setting.set(value);
+                setAllowed(setting.get());
+              }}
+            />
+          </View>
+          <Text style={[styles.hintText, { color: theme.colors.inkSecondary }]}>
+            {t(allowed ? 'settings.dictation.automatic' : 'settings.dictation.local')}
+          </Text>
+        </>
+      )}
     </>
   );
 }

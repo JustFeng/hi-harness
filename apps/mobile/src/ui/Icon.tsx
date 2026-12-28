@@ -55,6 +55,7 @@ export type MobileIconName =
   | 'share'
   | 'download'
   | 'keyboard'
+  | 'speaker'
   | 'microphone'
   | 'rectangle'
   | 'undo'
@@ -498,6 +499,12 @@ export function MobileIcon({
             d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8"
             {...stroke}
           />
+        </Svg>
+      );
+    case 'speaker':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12" {...stroke} />
         </Svg>
       );
     case 'microphone':

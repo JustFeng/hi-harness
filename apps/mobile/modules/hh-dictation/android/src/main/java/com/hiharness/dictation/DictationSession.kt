@@ -17,18 +17,18 @@ import java.util.Locale
 
 // Commands, permission results and recognition callbacks all run on the main thread.
 internal class DictationSession(
-  val id: String,
+  override val id: String,
   private val context: Context,
   private val language: String,
   private val emit: (Map<String, Any>) -> Unit
-) {
+) : CaptureSession {
   private val main = Handler(Looper.getMainLooper())
   private val take = DictationTake()
   private var engine: SpeechRecognizer? = null
   private var localOnly = false
   private var capturing = false
   private var closed = false
-  val isListening get() = capturing && !take.finishing && !closed
+  override val isListening get() = capturing && !take.finishing && !closed
   private var waitingForResult = false
   private var lastMeterAt = 0L
   private val timeout = Runnable { fail("timeout") }
@@ -94,7 +94,7 @@ internal class DictationSession(
     emit(mapOf("id" to id, "kind" to kind, "text" to text, "reason" to reason, "online" to !localOnly))
   }
 
-  fun start(allowOnline: Boolean) {
+  override fun start(allowOnline: Boolean) {
     if (closed || capturing) return
     if (!allowOnline && !localOnly) return fail("unsupported")
     capturing = true
@@ -202,7 +202,7 @@ internal class DictationSession(
     main.postDelayed(timeout, 3000)
   }
 
-  fun finish() {
+  override fun finish() {
     if (closed || !capturing || take.finishing) return
     take.finish()
     val recognizer = engine ?: return completeSegment("")
@@ -218,11 +218,11 @@ internal class DictationSession(
     }
   }
 
-  fun interrupt() {
+  override fun interrupt() {
     if (isListening) fail("interrupted")
   }
 
-  fun fail(reason: String) {
+  override fun fail(reason: String) {
     if (closed) return
     cancel()
     event("error", take.partial, reason)
@@ -234,7 +234,7 @@ internal class DictationSession(
     current?.destroy()
   }
 
-  fun cancel() {
+  override fun cancel() {
     closed = true
     main.removeCallbacksAndMessages(null)
     releaseEngine()

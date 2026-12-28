@@ -13,6 +13,7 @@ import { HaiAvatar, IconButton, MobileIcon, StatusLabel } from '../../ui';
 import type { FailedSendItem } from '../../state/app-state';
 import { ApprovalCard, UserInputCard } from './ApprovalCard';
 import { MessageAttachmentsRow } from './AttachmentView';
+import { useSpeech } from './speech-context';
 import { ChatMarkdown } from './ChatMarkdown';
 import type { ChatImageScope } from './image-viewport';
 import { formatShortTime } from './chat-projection';
@@ -167,6 +168,7 @@ export function AssistantMessage({
   onCopy?: (() => void) | undefined;
   onLongPressMessage?: ((message: ChatMessage) => void) | undefined;
 }) {
+  const speech = useSpeech();
   const showActions = useCallback(
     () => onLongPressMessage?.(message),
     [message, onLongPressMessage],
@@ -264,15 +266,28 @@ export function AssistantMessage({
             </Pressable>
           ) : null}
         </View>
-        {onCopy ? (
-          <IconButton
-            icon="copy"
-            size={16}
-            color={theme.colors.inkMuted}
-            accessibilityLabel={t('chat.sheet.copyText')}
-            onPress={onCopy}
-          />
-        ) : null}
+        <View style={[styles.assistantFooterLeft, { gap: theme.spacing.xs }]}>
+          {speech && message.text.trim() ? (
+            <IconButton
+              icon={speech.playing === message.id ? 'stop' : 'speaker'}
+              size={16}
+              color={theme.colors.inkMuted}
+              accessibilityLabel={t(
+                speech.playing === message.id ? 'chat.stopSpeech' : 'chat.speak',
+              )}
+              onPress={() => speech.toggle(message.id, message.text)}
+            />
+          ) : null}
+          {onCopy ? (
+            <IconButton
+              icon="copy"
+              size={16}
+              color={theme.colors.inkMuted}
+              accessibilityLabel={t('chat.sheet.copyText')}
+              onPress={onCopy}
+            />
+          ) : null}
+        </View>
       </View>
     </View>
   );

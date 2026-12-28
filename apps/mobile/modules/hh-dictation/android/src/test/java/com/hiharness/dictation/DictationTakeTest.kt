@@ -7,6 +7,16 @@ import org.junit.Test
 
 class DictationTakeTest {
   @Test
+  fun runtimeRecordingKeepsOnlyValidSamplesInLittleEndianOrder() {
+    val samples = shortArrayOf(0, 32767, -32768, -1, 24)
+    val bytes = pcmBytes(samples, 4)
+    assertEquals(listOf(0, 0, 255, 127, 0, 128, 255, 255), bytes.map { it.toInt() and 255 })
+    assertEquals(0f, pcmLevel(samples, 1))
+    assertEquals(1f, pcmLevel(samples, 4))
+    assertTrue(pcmLevel(shortArrayOf(1000), 1) in 0.4f..0.7f)
+  }
+
+  @Test
   fun commitsEachUtteranceOnceAndRevisesOnlyItsTail() {
     val take = DictationTake()
     assertTrue(take.update("第一"))

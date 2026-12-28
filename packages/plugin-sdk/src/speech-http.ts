@@ -125,13 +125,20 @@ export function registerSpeechInput(
       const localModel = await settings.localModel();
       if (localModel)
         return {
-          body: { dictation: true, realtime: localModel === 'zipformer', sampleRate: 16000 },
+          body: {
+            dictation: true,
+            realtime: localModel === 'zipformer',
+            sampleRate: 16000,
+            model: localModel,
+          },
         };
       const config = await settings.connection();
+      const realtime = supportsRealtime(config);
       return {
         body: {
           dictation: true,
-          realtime: supportsRealtime(config),
+          realtime,
+          model: (realtime && config.realtimeModel) || config.model,
           sampleRate: sampleRate(config),
         },
       };
@@ -343,7 +350,9 @@ export function registerSpeechOutput(
     async handle() {
       const device = await settings.device();
       if (device) return { body: { available: true, device } };
-      return { body: { available: await settings.available() } };
+      if (!(await settings.available())) return { body: { available: false } };
+      const model = (await settings.localModel()) ?? (await settings.connection()).model;
+      return { body: { available: true, model } };
     },
   });
   registerRoute(api, {

@@ -1776,6 +1776,26 @@ export class PluginController {
   async disable(@Req() request: GatewayRequest, @Param('id') id: string) {
     return this.toggle(request, id, 'disable');
   }
+}
+
+export function isDeviceSpeechRoute(method: string, pathname: string) {
+  if (method === 'GET')
+    return /^\/v1\/plugins\/openai-(?:asr|tts)\/http\/capabilities$/.test(pathname);
+  return (
+    method === 'POST' &&
+    /^\/v1\/plugins\/(?:openai-asr\/http\/capture\/(?:start|push|finish|cancel)|openai-tts\/http\/speech\/(?:start|read|cancel))$/.test(
+      pathname,
+    )
+  );
+}
+
+// Direct and Hub never register the plugin management controller. Also enforce
+// the same limits for a paired device using the main listener.
+@Controller('v1/plugins')
+@UseGuards(AuthGuard)
+export class PluginHttpController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+
   @All(':id/http/*path') async pluginRoute(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
@@ -1783,16 +1803,37 @@ export class PluginController {
   ) {
     const url = new URL(request.url!, 'http://localhost');
     const prefix = '/v1/plugins/' + id + '/http';
-    const result = await this.host().handleHttp(
-      request.context,
-      id,
-      request.method!,
-      url.pathname.slice(prefix.length),
-      {
-        query: Object.fromEntries(url.searchParams),
-        body: request.method === 'POST' ? await body(request) : null,
-      },
-    );
+    const deps = this.gateway.dependencies!;
+    const payload = request.method === 'POST' ? await body(request) : null;
+    const path = url.pathname.slice(prefix.length);
+    if (request.deviceSession) {
+      // A settings preview can supply a different endpoint and credentials.
+      if (!isDeviceSpeechRoute(request.method!, url.pathname) || (payload && 'preview' in payload))
+        throw new ApplicationError('forbidden', 'Device speech requires the configured model');
+      if (!deps.deviceSpeech)
+        throw new ApplicationError('not_implemented', 'Device speech is unavailable');
+      const result = await deps.deviceSpeech(request.context, id, request.method!, path, {
+        query: {},
+        body: payload,
+      });
+      const value = result.body;
+      if (path === '/capabilities' && value && typeof value === 'object' && 'device' in value) {
+        respond(
+          response,
+          200,
+          id === 'openai-asr' ? { dictation: false, realtime: false } : { available: false },
+        );
+        return;
+      }
+      respond(response, result.status ?? 200, value);
+      return;
+    }
+    if (!deps.plugins)
+      throw new ApplicationError('not_implemented', 'Plugin host is not configured');
+    const result = await deps.plugins.handleHttp(request.context, id, request.method!, path, {
+      query: Object.fromEntries(url.searchParams),
+      body: payload,
+    });
     respond(response, result.status ?? 200, result.body);
   }
 }

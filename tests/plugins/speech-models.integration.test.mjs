@@ -340,6 +340,10 @@ test('speech providers preserve isolated credentials and device settings across 
       assert.deepEqual(await call('/models', { baseUrl: online(index).baseUrl }), [model]);
     }
     assert.equal(requests, before + 2);
+    const connected = await call('/capabilities');
+    assert.equal(connected.model, asr ? 'live-2' : model);
+    assert.equal(connected.baseUrl, undefined);
+    assert.equal(connected.headers, undefined);
     if (asr) {
       const active = await call('/capture/start', { mode: 'dictation' });
       await call('/capture/push', { id: active.id, sequence: 0, audio: 'AAA=' });

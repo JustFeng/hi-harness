@@ -1,4 +1,12 @@
 export type * from './api.js';
+export {
+  speechInput,
+  speechOutput,
+  startRuntimeDictation,
+  runtimeSpeechAudio,
+  speechSegments,
+  type SpeechClient,
+} from './speech.js';
 export { createMemoryClient, type MemoryClient } from './memory.js';
 export { createGatewayClient, GatewayClientError } from './client.js';
 export type { GatewayClient, GatewayClientOptions, SyncOptions, SyncConnection } from './client.js';

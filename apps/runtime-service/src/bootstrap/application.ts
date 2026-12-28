@@ -3274,6 +3274,8 @@ async function startWithProvider(
           }
         : {}),
       plugins: ideaPlugins,
+      deviceSpeech: (context, id, method, path, input) =>
+        plugins.handleHttp(context, id, method, path, input),
       canManageInstallations,
       async runPluginCommandFromChat(context, input, action) {
         await runPluginCommandFromChat(

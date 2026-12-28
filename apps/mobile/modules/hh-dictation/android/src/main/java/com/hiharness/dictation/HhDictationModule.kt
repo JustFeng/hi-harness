@@ -9,17 +9,20 @@ import android.os.Looper
 import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
 import expo.modules.interfaces.permissions.PermissionsStatus
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
+import java.util.UUID
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class HhDictationModule : Module() {
   private val main = Handler(Looper.getMainLooper())
-  private var active: DictationSession? = null
+  private var active: CaptureSession? = null
+  private var playback: SpeechPlayback? = null
   private val context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
   private val settings get() = context.getSharedPreferences("hh.dictation", Context.MODE_PRIVATE)
-  private val allowOnline get() = settings.getBoolean("allowOnline", true)
+  private val allowOnline get() = settings.getBoolean("allowOnline", false)
 
   override fun definition() = ModuleDefinition {
     Name("HhDictation")
@@ -44,26 +47,36 @@ class HhDictationModule : Module() {
           sendEvent("onDictation", event)
         }
       }
-      active = session
-      val permission = Manifest.permission.RECORD_AUDIO
-      if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
-        session.prepare(local, system)
-      } else {
-        val manager = appContext.permissions ?: throw Exceptions.PermissionsModuleNotFound()
-        manager.askForPermissions({ response ->
-          main.post {
-            if (active === session) {
-              if (response[permission]?.status == PermissionsStatus.GRANTED) {
-                session.prepare(local, system)
-              } else session.fail("micDenied")
-            }
-          }
-        }, permission)
+      prepare(session) { session.prepare(local, system) }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("prepareRecording") { id: String, rate: Int ->
+      cancel()
+      val session = RuntimeRecording(id, rate) { event ->
+        if (active?.id == id) {
+          if (event["kind"] == "error" || event["kind"] == "recorded") active = null
+          sendEvent("onDictation", event)
+        }
       }
+      prepare(session) { sendEvent("onDictation", mapOf("id" to id, "kind" to "ready", "text" to "")) }
+    }.runOnQueue(Queues.MAIN)
+
+    Function("speechId") { UUID.randomUUID().toString() }
+    AsyncFunction("speak") { id: String, text: String, locale: String, promise: Promise ->
+      output(id, promise)?.speak(text, locale)
+      Unit
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("play") { id: String, audio: String, promise: Promise ->
+      output(id, promise)?.play(audio)
+      Unit
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopPlayback") { id: String ->
+      if (playback?.id == id) playback?.stop()
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("start") { id: String ->
       val session = active?.takeIf { it.id == id } ?: return@AsyncFunction
+      playback?.stop()
       if (appContext.currentActivity?.hasWindowFocus() != true) session.fail("interrupted")
       else session.start(allowOnline)
     }.runOnQueue(Queues.MAIN)
@@ -83,9 +96,49 @@ class HhDictationModule : Module() {
       if (active?.id == id) cancel()
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersBackground { active?.interrupt() }
-    OnActivityDestroys { cancel() }
-    OnDestroy { main.post { cancel() } }
+    OnActivityEntersBackground {
+      active?.interrupt()
+      playback?.stop()
+    }
+    OnActivityDestroys { close() }
+    OnDestroy { main.post { close() } }
+  }
+
+  private fun prepare(session: CaptureSession, ready: () -> Unit) {
+    active = session
+    val permission = Manifest.permission.RECORD_AUDIO
+    if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+      ready()
+    } else {
+      val manager = appContext.permissions ?: throw Exceptions.PermissionsModuleNotFound()
+      manager.askForPermissions({ response ->
+        main.post {
+          if (active === session) {
+            if (response[permission]?.status == PermissionsStatus.GRANTED) ready()
+            else session.fail("micDenied")
+          }
+        }
+      }, permission)
+    }
+  }
+
+  private fun output(id: String, promise: Promise): SpeechPlayback? {
+    if (active?.isListening == true) {
+      promise.resolve(false)
+      return null
+    }
+    playback?.stop()
+    val next = SpeechPlayback(id, context) { ok ->
+      if (playback?.id == id) playback = null
+      promise.resolve(ok)
+    }
+    playback = next
+    return next
+  }
+
+  private fun close() {
+    cancel()
+    playback?.stop()
   }
 
   private fun cancel() {

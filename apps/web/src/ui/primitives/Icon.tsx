@@ -3,6 +3,13 @@ import { useTheme } from '../theme/index.js';
 // Keep the 24-unit paths in sync with the mobile client's Icon.tsx.
 const shield = <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />;
 const shapes = {
+  speaker: <path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12" />,
+  microphone: (
+    <>
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" />
+    </>
+  ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   plus: <path d="M12 5v14M5 12h14" />,
   send: <path d="M12 19V6m-5.5 5.5L12 6l5.5 5.5" />,

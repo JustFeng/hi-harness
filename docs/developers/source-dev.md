@@ -34,6 +34,8 @@ For setup in the desktop app, including [requesting access to the official Relay
 
 The mobile app follows the device language by default. It displays Simplified Chinese for Chinese language settings and English otherwise. Under **Settings → General → Language**, select **Simplified Chinese**, **English**, or **Follow System**. Manual choices persist across restarts and updates.
 
+On iOS and Android, **Settings → General → Speech → Use Runtime speech** switches both dictation and read-aloud from the device to the connected Runtime. On the Web, choose **Settings → Speech**. Device mode needs installed speech support. Web requires a browser that supports on-device recognition. When using Runtime speech, audio goes to the Runtime during dictation and text goes to it when you tap the speaker under a reply. The Runtime can use offline models or cloud APIs. Live results depend on the selected transcription model. You still send the draft yourself. If one service is unavailable, the other remains usable.
+
 In the mobile app, open **Privacy Policy** on the sign-in screen to read it offline. After connecting, **Settings → General → About** shows the same policy and the installed app version and build number.
 
 On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Click the name at the top to save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.

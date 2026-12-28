@@ -146,6 +146,7 @@ export function runtime(connection: Connection, agentId: string) {
   const ingestion = createIngestionClient(scoped);
   return {
     attachments: attachmentClient(scoped),
+    speech: chat,
     async conversations(): Promise<Conversation[]> {
       return (await chat.conversations()).items
         .filter((c) => !c.sidechatArchived)
@@ -209,6 +210,7 @@ export function runtime(connection: Connection, agentId: string) {
     },
   };
 }
-export type Runtime = Omit<ReturnType<typeof runtime>, 'attachments'> & {
+export type Runtime = Omit<ReturnType<typeof runtime>, 'attachments' | 'speech'> & {
+  speech?: ReturnType<typeof createChatClient>;
   attachments?: ReturnType<typeof attachmentClient>;
 };

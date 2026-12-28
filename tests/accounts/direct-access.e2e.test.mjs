@@ -465,6 +465,48 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
       expectedFp: ticket.tlsFingerprintSha256,
       headers: { authorization: 'Bearer ' + device1Token },
     });
+  const speech = '/v1/plugins/openai-tts/http';
+  const asr = '/v1/plugins/openai-asr/http';
+  assert.deepEqual((await readAsDevice(asr + '/capabilities')).json, {
+    dictation: false,
+    realtime: false,
+  });
+  const selected = await localApi(speech + '/settings', {
+    method: 'POST',
+    bearer: desktopSessionToken,
+    body: {
+      enabled: true,
+      expectedRevision: null,
+      device: { provider: 'macos', model: 'say', voice: 'Samantha' },
+    },
+  });
+  assert.equal(selected.status, 200);
+  // A Mac voice is not a Runtime endpoint. Neither its name nor a preview
+  // override should cross the paired-device boundary.
+  assert.deepEqual((await readAsDevice(speech + '/capabilities')).json, { available: false });
+  const preview = { text: 'test', preview: { local: true, model: 'vits' } };
+  assert.equal(
+    (
+      await pinnedHttpsRequest(activeDirectUrl, speech + '/speech/start', {
+        ca: certPem,
+        expectedFp: ticket.tlsFingerprintSha256,
+        headers: { authorization: 'Bearer ' + device1Token },
+        method: 'POST',
+        body: preview,
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await localApi(speech + '/speech/start', {
+        method: 'POST',
+        bearer: device1Token,
+        body: preview,
+      })
+    ).status,
+    403,
+  );
   const activity = await readAsDevice('/v1/events?limit=50');
   assert.equal(activity.status, 200);
   assert.ok(Array.isArray(activity.json.items));
@@ -536,6 +578,13 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
 
   // 6. Route allowlist: non-business and host-management routes return 404 on direct listener.
   const disallowedRoutes = [
+    ['GET', speech + '/settings'],
+    ['POST', asr + '/settings'],
+    ['POST', speech + '/resources/install'],
+    ['POST', speech + '/capture/start'],
+    ['POST', asr + '/speech/start'],
+    ['GET', asr + '/capture/push'],
+    ['GET', '/v1/plugins/other/http/capabilities'],
     ['GET', '/healthz'],
     ['POST', '/v1/auth/register'],
     ['POST', '/v1/auth/login'],

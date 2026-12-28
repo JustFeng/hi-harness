@@ -12,6 +12,8 @@ Deploy the contents of `apps/web/dist/site/` to a trusted HTTPS origin. Serve th
 
 Assistant replies preserve spaces in inline code and render standalone `<br>` lines as breaks. Numbered tasks keep their list numbers alongside read-only checkboxes. Footnote references and return links stay within their reply, including repeated references and labels ending in a number.
 
+In **Settings → Speech**, choose **This device** or **Use Runtime speech**. Device mode requires a browser with on-device recognition and an installed local voice for the selected language. Runtime mode sends audio while recording and text when reading a reply, using the same paired connection as chat. The Runtime may use a cloud provider. Tap the microphone again to add the transcript to your draft, or cancel to leave the draft unchanged.
+
 ## Pair and reconnect
 
 Sign in to the managing desktop and open Settings → Multi-device. Generate an encrypted Direct or Hub invitation per browser. In the Web client, choose **Scan QR code**, allow camera access and frame the pairing code. The browser decodes the image locally and starts pairing. Use HTTPS or localhost for camera access. You can also paste the fresh `hhpair://v1?d=…` link or open the Web URL with `#/pair?d=…` appended. The client removes the fragment before connecting. Demo Mode uses only in-memory examples.
@@ -21,6 +23,8 @@ Direct requires a certificate chain trusted by the browser. Add the exact Web or
 Only the Runtime identifies the account and grant. IndexedDB keys profiles by Runtime and account. Disconnect keeps the profile. Remove deletes one profile. Sign out clears local profiles and keys. Revoke the device on the managing desktop to invalidate both paths. Pre-integration Web trial records do not carry verified account bindings and require a new invitation.
 
 After a root `pnpm build`, run `pnpm --filter @hi-harness/web test`. The integration tests use the workspace Relay and an isolated Runtime.
+
+在「设置 → 语音」选择「本机语音」或「使用 Runtime 配置」。本机语音需要浏览器支持离线识别，并安装对应语言的本机音色。使用 Runtime 时，录音过程中会发送音频，点朗读时会发送回答文本，均沿用聊天的配对连接。Runtime 可能调用云端服务。再次点麦克风将转写结果写进草稿，点取消保留原草稿。
 
 ## 配对与重连
 

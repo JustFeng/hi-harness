@@ -10,6 +10,7 @@ private final class AudioFeed {
   private var destination: SFSpeechAudioBufferRecognitionRequest?
 
   private var pauseHandler: (() -> Void)?
+  private var pcm: SpeechPCM?
   private var silence: TimeInterval = 0
   private var meter: DictationMeter?
   private var levelTimer: Timer?
@@ -21,7 +22,8 @@ private final class AudioFeed {
 
   // Pace bridge events independently of the tap. Never wait for the audio
   // thread on the main queue, or replay a burst of callbacks after a stall.
-  func startMetering(sampleRate: Double) {
+  func startMetering(sampleRate: Double, pcm: SpeechPCM?) {
+    self.pcm = pcm
     meter = DictationMeter(sampleRate: sampleRate)
     let timer = Timer(timeInterval: DictationMeter.interval, repeats: true) { [weak self] _ in
       guard let self, self.lock.try() else { return }
@@ -42,8 +44,9 @@ private final class AudioFeed {
   func append(_ buffer: AVAudioPCMBuffer) {
     lock.lock()
     defer { lock.unlock() }
-    guard let destination else { return }
-    destination.append(buffer)
+    guard destination != nil || pcm != nil else { return }
+    destination?.append(buffer)
+    pcm?.append(buffer)
     guard let channel = buffer.floatChannelData?[0],
           buffer.frameLength > 0 else { return }
     meter?.append(channel, count: Int(buffer.frameLength), stride: buffer.stride)
@@ -67,6 +70,7 @@ private final class AudioFeed {
     lock.lock()
     let previous = destination
     destination = next
+    if next == nil { pcm = nil }
     silence = 0
     pauseHandler = nil
     lock.unlock()
@@ -75,9 +79,10 @@ private final class AudioFeed {
 }
 
 /// Session state and all Speech callbacks are serialized on the main queue.
-/// The bridge receives text, status and a normalized level, never raw audio.
+/// Only an explicitly selected Runtime session sends PCM to the bridge.
 final class DictationSession {
   let id: String
+  var isRecording: Bool { engine != nil }
   private let emit: (String, String, String) -> Void
   private let audio = AVAudioSession.sharedInstance()
   private let cancelFeedback = UIImpactFeedbackGenerator(style: .light)
@@ -92,6 +97,8 @@ final class DictationSession {
   private var deadline: DispatchWorkItem?
   private var idle: DispatchWorkItem?
   private var observers: [NSObjectProtocol] = []
+  private var recordingRate: Int?
+  private var recording: SpeechPCM?
   private var requiresLocal = true
   private var transcript = DictationTranscript()
   private var stopping = false
@@ -101,6 +108,12 @@ final class DictationSession {
     self.id = id
     self.feed = AudioFeed(onLevel: onLevel)
     self.emit = emit
+  }
+
+  func prepareRecording(_ rate: Int) {
+    guard rate == 16000 || rate == 24000 else { return fail("unsupported") }
+    recordingRate = rate
+    requestMicrophone()
   }
 
   func prepare(_ locale: String, allowOnline: Bool) {
@@ -156,11 +169,12 @@ final class DictationSession {
   func beginCapture(allowOnline: Bool) {
     guard !closed, !stopping, engine == nil else { return }
     guard UIApplication.shared.applicationState == .active else { return fail("interrupted") }
-    guard let recognizer, recognizer.isAvailable else { return fail("unavailable") }
-    // Recheck immediately before opening the microphone. Never downgrade a
-    // local session to server recognition partway through a long utterance.
-    requiresLocal = requiresLocal || !allowOnline || recognizer.supportsOnDeviceRecognition
-    guard !requiresLocal || recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
+    if recordingRate == nil {
+      guard let recognizer, recognizer.isAvailable else { return fail("unavailable") }
+      // Never downgrade a local session to server recognition.
+      requiresLocal = requiresLocal || !allowOnline || recognizer.supportsOnDeviceRecognition
+      guard !requiresLocal || recognizer.supportsOnDeviceRecognition else { return fail("unsupported") }
+    }
     do {
       previousAudio = (audio.category, audio.mode, audio.categoryOptions)
       try audio.setCategory(.record, mode: .measurement)
@@ -175,9 +189,21 @@ final class DictationSession {
       let input = engine.inputNode
       let format = input.outputFormat(forBus: 0)
       guard format.sampleRate > 0, format.channelCount > 0 else { return fail("noInput") }
-      let first = newRequest()
-      feed.switchTo(first)
-      feed.startMetering(sampleRate: format.sampleRate)
+      var first: SFSpeechAudioBufferRecognitionRequest?
+      if let rate = recordingRate {
+        recording = SpeechPCM(inputRate: format.sampleRate, rate: rate) { [weak self] audio in
+          DispatchQueue.main.async {
+            guard let self, !self.closed else { return }
+            guard let audio else { return self.fail("noInput") }
+            self.emit("audio", audio, "")
+          }
+        }
+        guard recording != nil else { return fail("noInput") }
+      } else {
+        first = newRequest()
+        feed.switchTo(first)
+      }
+      feed.startMetering(sampleRate: format.sampleRate, pcm: recording)
       let tapFrames = AVAudioFrameCount(max(1, format.sampleRate * DictationMeter.interval / 2))
       input.installTap(onBus: 0, bufferSize: tapFrames, format: format) { [feed] buffer, _ in
         feed.append(buffer)
@@ -189,12 +215,25 @@ final class DictationSession {
       observe(UIApplication.willResignActiveNotification) { $0.interrupt() }
       observe(AVAudioSession.interruptionNotification) { $0.interrupt() }
       observe(AVAudioSession.mediaServicesWereResetNotification) { $0.interrupt() }
+      observers.append(NotificationCenter.default.addObserver(
+        forName: AVAudioSession.routeChangeNotification, object: audio, queue: .main
+      ) { [weak self] note in
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+        if [.oldDeviceUnavailable, .newDeviceAvailable, .noSuitableRouteForCategory].contains(reason) {
+          self?.interrupt()
+        }
+      })
       observe(.AVAudioEngineConfigurationChange) { session in
         if session.engine?.isRunning == false { session.interrupt() }
       }
       emit("started", "", "")
-      resetIdleTimeout()
-      recognize(first)
+      if let first {
+        resetIdleTimeout()
+        recognize(first)
+      } else {
+        schedule(after: 295) { $0.fail("timeout") }
+      }
     } catch {
       fail("noInput")
     }
@@ -314,7 +353,18 @@ final class DictationSession {
     stopping = true
     idle?.cancel()
     releaseMicrophone()
-    waitForFinal()
+    if let recording {
+      deadline?.cancel()
+      recording.finish { [weak self] in
+        DispatchQueue.main.async {
+          guard let self, !self.closed else { return }
+          self.cancel()
+          self.emit("recorded", "", "")
+        }
+      }
+    } else {
+      waitForFinal()
+    }
   }
 
   private func releaseMicrophone() {
@@ -359,5 +409,6 @@ final class DictationSession {
     request = nil
     queued = nil
     recognizer = nil
+    recording = nil
   }
 }

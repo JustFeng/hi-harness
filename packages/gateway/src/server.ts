@@ -25,6 +25,8 @@ import {
   DrainInterceptor,
   HealthController,
   PluginController,
+  PluginHttpController,
+  isDeviceSpeechRoute,
   PetController,
   ThemeController,
   publicError,
@@ -40,6 +42,7 @@ import type { GatewayServices } from './ports.js';
 export const directRootPath = '/v1/direct-access/root-ca.cer';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
+  if (isDeviceSpeechRoute(method, pathname)) return true;
   if (method === 'GET') {
     if (isChatInlineImagePath(pathname)) return true;
     if (/^\/v1\/goal-updates\/v2\/items\/[^/]+$/.test(pathname)) return true;
@@ -286,6 +289,7 @@ async function startListener(
   const controllers = isDirectAccess
     ? [
         ConversationController,
+        PluginHttpController,
         AccountController,
         ...(encryptedTransport ? [] : [DeviceOnboardingController]),
       ]
@@ -296,6 +300,7 @@ async function startListener(
         DeviceManagementController,
         ConversationController,
         PluginController,
+        PluginHttpController,
         PetController,
         ThemeController,
       ];

@@ -16,6 +16,7 @@ import {
 import { chatAttachmentUploadPath } from '@hi-harness/client-sdk';
 import { ActivityScreen } from './features/activity/ActivityScreen';
 import { ArtifactPreviewScreen } from './features/artifacts/ArtifactPreviewScreen';
+import { SpeechProvider } from './features/chat/Speech';
 import { ImageReferenceContext } from './features/chat/ChatImage';
 import { withImageFile, type ChatImageSource } from './features/chat/image-file';
 import { cacheImage, cachedImage } from './features/chat/image-preview-cache';
@@ -85,9 +86,11 @@ function AuthenticatedWorkspace({
   devRouteRequest?: string | null;
   onClearDevRoute?: () => void;
 }) {
-  const { session, isOfflineBrowsing, isNetworkOnline, handleAuthInvalidated } = useConnection();
+  const { session, activeProfile, isOfflineBrowsing, isNetworkOnline, handleAuthInvalidated } =
+    useConnection();
   const { t } = useLocale();
   const {
+    client,
     target,
     snapshot,
     sidechats,
@@ -425,7 +428,7 @@ function AuthenticatedWorkspace({
     );
   }
 
-  return (
+  const workspace = (
     <View style={styles.root}>
       {stack.map((route, index) => (
         <NavigationPage
@@ -491,6 +494,18 @@ function AuthenticatedWorkspace({
         }}
       />
     </View>
+  );
+  // Settings covers the chat without unmounting it. Both pages must observe the
+  // same source immediately, including when a previously hidden chat reappears.
+  return (
+    <SpeechProvider
+      key={activeProfile?.profileId}
+      profileId={activeProfile?.profileId}
+      client={isOfflineBrowsing || !isNetworkOnline ? null : client}
+      scope={stack.at(-1)?.kind === 'main-chat' ? snapshot?.conversationId : undefined}
+    >
+      {workspace}
+    </SpeechProvider>
   );
 }
 

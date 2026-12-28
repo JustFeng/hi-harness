@@ -76,6 +76,10 @@ async function verifyDictation(t, platform) {
       id = token;
       calls.push(['prepare', locale]);
     },
+    async prepareRecording(token, sampleRate) {
+      id = token;
+      calls.push(['prepareRecording', sampleRate]);
+    },
     async start(token) {
       calls.push(['start', token]);
     },
@@ -135,6 +139,7 @@ async function verifyDictation(t, platform) {
   const mocks = {
     expo: `export const requireOptionalNativeModule=name=>name==='HhDictation'?globalThis.dictationHost.speech:null`,
     'react-native': `export const {TextInput,View,Button:Pressable}=globalThis.dictationHost,
+      AppState={addEventListener(){return {remove(){}}}},
       Platform={OS:'${platform}'},Keyboard={dismiss(){}}, Alert={alert:globalThis.dictationHost.alert},Linking={},StyleSheet={create:v=>v},
       useWindowDimensions=()=>({width:402,height:874}),
       {Text,ScrollView}=globalThis.dictationHost,Image=Text,ActivityIndicator=Text;`,
@@ -147,6 +152,7 @@ async function verifyDictation(t, platform) {
         };`,
     'react-native-svg': `export default ()=>null;
       export const Defs=()=>null,LinearGradient=Defs,Path=Defs,Rect=Defs,Stop=Defs;`,
+    '../../storage/profiles': `const store = new Map(); export const readPreference=k=>store.get(k),writePreference=(k,v)=>store.set(k,v)`,
     '../../ui': 'export const IconButton=globalThis.dictationHost.Button,MobileIcon=()=>null',
     '../../i18n/locale': 'export const {useLocale}=globalThis.dictationHost',
     '../../theme/theme':
@@ -457,5 +463,71 @@ async function verifyDictation(t, platform) {
   await render('Covered', null);
   assert.equal(actions.has('chat.dictate'), false);
   assert.deepEqual(changes, [draft, more, 'Hello world', '530', 'Another message']);
+  assert.deepEqual(sends, ['Hello world', 'steer']);
+
+  // Only a Runtime take uses microphone-only capture, and releasing the hold
+  // must include any final audio arriving after the native finish command.
+  const { SpeechProvider } = await import('../dist/features/chat/Speech.js?' + platform);
+  const { useSpeech } = await import('../dist/features/chat/speech-context.js?' + platform);
+  let controls;
+  function SourceSwitch() {
+    controls = useSpeech();
+    return null;
+  }
+  const requests = [];
+  const runtime = {
+    async pluginRequest(plugin, method, path, body) {
+      assert.equal(plugin, 'openai-asr');
+      requests.push([method, path, body]);
+      if (path === '/capabilities') return { dictation: true, realtime: true, sampleRate: 16000 };
+      if (path === '/capture/start') return { id: 'capture', sampleRate: 16000 };
+      if (path === '/capture/push') return { text: 'partial' };
+      if (path === '/capture/finish') return { text: 'result' };
+      if (path === '/capture/cancel') return null;
+      assert.fail(path);
+    },
+  };
+  const remote = (client) =>
+    act(async () => {
+      root.render(
+        createElement(
+          SpeechProvider,
+          { client, scope: 'speech', profileId: 'profile' },
+          createElement(SourceSwitch),
+          composer('Draft', 'speech'),
+        ),
+      );
+    });
+  await remote(runtime);
+  assert.equal(controls.runtime, undefined);
+  await act(async () => controls.selectRuntime(true));
+  await press('dictate');
+  assert.deepEqual(calls.at(-1), ['prepareRecording', 16000]);
+  await begin();
+  const audio = () => act(async () => listener({ id, kind: 'audio', audio: 'AAA=' }));
+  await audio();
+  assert.ok(displayed.has('partial'));
+  await act(async () => hold.onResponderRelease(finger(790)));
+  await audio();
+  await event('recorded');
+  assert.deepEqual(requests, [
+    ['GET', '/capabilities', undefined],
+    ['POST', '/capture/start', { mode: 'realtime', locale: 'en-US' }],
+    ['POST', '/capture/push', { id: 'capture', sequence: 0, audio: 'AAA=' }],
+    ['POST', '/capture/push', { id: 'capture', sequence: 1, audio: 'AAA=' }],
+    ['POST', '/capture/finish', { id: 'capture' }],
+  ]);
+  assert.equal(changes.at(-1), 'Draft result');
+  await remote(runtime);
+  await press('dictate');
+  await begin();
+  await act(async () => hold.onResponderTerminate());
+  assert.ok(requests.some(([, path]) => path === '/capture/cancel'));
+  await remote(null);
+  assert.equal(alerts.at(-1)[1], 'chat.dictation.runtime');
+  await act(async () => controls.selectRuntime(false));
+  await press('dictate');
+  assert.deepEqual(calls.at(-1), ['prepare', 'en-US']);
+  assert.equal(changes.at(-1), 'Draft result');
   assert.deepEqual(sends, ['Hello world', 'steer']);
 }

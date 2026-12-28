@@ -162,11 +162,10 @@ export function DictationOverlay({
           )}
         </View>
       </View>
-      <View style={[styles.cancelBand, finishing && styles.invisible]} pointerEvents="box-none">
+      <View style={styles.cancelBand} pointerEvents="box-none">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('chat.dictation.cancel')}
-          disabled={finishing}
           onPress={onCancel}
           hitSlop={12}
         >
@@ -175,7 +174,13 @@ export function DictationOverlay({
           </Animated.View>
         </Pressable>
         <Text style={[theme.typography.subtext, styles.cancelHint]}>
-          {t(cancelling ? 'chat.dictation.cancelOnRelease' : 'chat.dictation.hint')}
+          {t(
+            finishing
+              ? 'chat.dictation.cancel'
+              : cancelling
+                ? 'chat.dictation.cancelOnRelease'
+                : 'chat.dictation.hint',
+          )}
         </Text>
       </View>
       <View style={[styles.base, { height: baseHeight + bottom }, cancelling && styles.quiet]}>

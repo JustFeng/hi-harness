@@ -348,6 +348,8 @@ Runtime 按需在 `127.0.0.1` 随机端口启动一个需要鉴权的语音服�
 
 [引擎许可](https://github.com/k2-fsa/sherpa-onnx/blob/v1.12.40/LICENSE)为 Apache-2.0。[eSpeak NG](https://github.com/espeak-ng/espeak-ng#license-information) 和各数据文件的条款需另行核查。系统语音适用 [Apple 的 macOS 许可](https://www.apple.com/legal/sla/)，其中对系统音色的使用有限制。在线服务遵循相应供应商的条款。
 
+配对设备可以读取两个语音插件的 `/capabilities`，并调用对应的录音或朗读接口。服务就绪后会返回当前 Runtime 使用的 `model`。ASR 还会返回 `sampleRate` 和 `realtime`。配对设备不能访问供应商配置、安装模型或调用试听。仅供桌面本机使用的识别服务和音色会显示为不可用。
+
 只有选择「本机 Apple」时，`/capabilities` 才会返回端侧配置，音频仅在本机处理。「Runtime 本地」与「云端 API」均通过已认证的语音插件传输音频，连接远程 Runtime 时也一样。Runtime 工具 `transcribe_audio` 和 `read_aloud` 无需打开桌面应用即可使用已就绪的本地模型。发送听写后的草稿仍需用户触发聊天提交。
 
 转写插件和模型设置启用后展示语音输入，在线模型还需已保存的密钥。听写模式在停止后插入最终文字；实时转写模式在录音时持续更新临时文字，停止后替换为最终文字。取消恢复录音前的草稿；发送等待最终转写后走正常聊天提交流程。两种模式均不启动语音对语音问答。每次录音最多五分钟，不作为聊天附件保存。

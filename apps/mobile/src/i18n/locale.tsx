@@ -401,6 +401,21 @@ const enMessages = {
   'push.copyFailed': 'Could not copy the fingerprint.',
   'push.accepted': 'Test accepted. Check this iPhone for delivery.',
   'push.sendFailed': 'Could not send a test. Check the connection and notification settings.',
+  'chat.dictation.runtime':
+    'Runtime dictation is unavailable. Reconnect or switch to this device in Settings → General.',
+  'chat.speak': 'Read aloud',
+  'chat.stopSpeech': 'Stop reading',
+  'chat.speech.runtimeError':
+    'Runtime playback failed. Reconnect or switch to this device in Settings → General.',
+  'chat.speech.deviceError': 'Unable to read aloud. Check the installed voices and audio output.',
+  'settings.speech': 'Speech',
+  'settings.speech.runtime': 'Use Runtime speech',
+  'settings.speech.device': 'Dictation and read-aloud use this device’s speech services.',
+  'settings.speech.models':
+    'Dictation · {input}   Read aloud · {output}\nAudio and text go to the Runtime and may reach its provider.',
+  'settings.speech.offline': 'Runtime disconnected. Turn this off to use this device.',
+  'settings.speech.live': 'Live',
+  'settings.speech.unavailable': 'Unavailable',
   'settings.dictation': 'Dictation',
   'settings.dictation.online':
     Platform.OS === 'android'
@@ -850,6 +865,19 @@ const zhMessages: Record<MobileMessageKey, string> = {
   'push.copyFailed': '无法复制推送指纹。',
   'push.accepted': '推送服务已受理，请在本机确认是否收到提醒。',
   'push.sendFailed': '发送失败，请检查网络和通知设置。',
+  'chat.dictation.runtime': 'Runtime 听写不可用。请重新连接，或在「设置 → 通用」切换到本机。',
+  'chat.speak': '朗读',
+  'chat.stopSpeech': '停止朗读',
+  'chat.speech.runtimeError': 'Runtime 朗读失败。请重新连接，或在「设置 → 通用」切换到本机。',
+  'chat.speech.deviceError': '无法朗读，请检查本机语音和音频输出。',
+  'settings.speech': '语音',
+  'settings.speech.runtime': '使用 Runtime 语音配置',
+  'settings.speech.device': '听写和朗读使用本机系统语音。',
+  'settings.speech.models':
+    '听写 · {input}   朗读 · {output}\n音频和朗读文本将发送给 Runtime，可能由其配置的服务商处理。',
+  'settings.speech.offline': 'Runtime 未连接。关闭此项可使用本机语音。',
+  'settings.speech.live': '实时',
+  'settings.speech.unavailable': '不可用',
   'settings.dictation': '听写',
   'settings.dictation.online':
     Platform.OS === 'android' ? '允许在线语音识别' : '允许 Apple 在线识别',

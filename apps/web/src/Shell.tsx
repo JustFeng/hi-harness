@@ -26,6 +26,7 @@ import { DeviceField, StatusPill } from './Connection';
 import { deviceProfile, syncProfile } from './device-info';
 import { AttachmentView, InlineImage } from './AttachmentView';
 import { demo } from './demo';
+import { useSpeech } from './speech';
 
 export function Brand({ welcomeSize }: { welcomeSize?: number }) {
   return (
@@ -131,6 +132,10 @@ function Workspace(
     [page, setPage] = useState<Page>('chat'),
     [active, setActive] = useState(''),
     [drawer, setDrawer] = useState(false);
+  const preference = session === 'demo' ? null : 'speech.source.' + session.host.profileId;
+  const [remote, setRemote] = useState(
+    () => preference !== null && localStorage.getItem(preference) === 'runtime',
+  );
   const [version, setVersion] = useState(0);
   const [catalogVersion, refreshCatalog] = useState(0);
   useEffect(() => {
@@ -283,7 +288,7 @@ function Workspace(
         )}
         {page === 'chat' ? (
           chatId ? (
-            <Chat key={chatId} api={api} id={chatId} version={version} />
+            <Chat key={chatId} api={api} id={chatId} version={version} remote={remote} />
           ) : (
             <section className="content">
               <Feedback {...list} loading={!list.data} />
@@ -298,7 +303,14 @@ function Workspace(
               ) : page === 'feed' ? (
                 <Feed api={api} version={version} open={open} />
               ) : (
-                <Settings {...props} />
+                <Settings
+                  {...props}
+                  remote={remote}
+                  onSource={(next) => {
+                    if (preference) localStorage.setItem(preference, next ? 'runtime' : 'device');
+                    setRemote(next);
+                  }}
+                />
               )}
             </div>
           </section>
@@ -307,7 +319,15 @@ function Workspace(
     </div>
   );
 }
-function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) {
+function Settings({
+  mode,
+  toggleTheme,
+  toggleLanguage,
+  session,
+  leave,
+  remote,
+  onSource,
+}: Props & { remote: boolean; onSource: (remote: boolean) => void }) {
   const t = useCopy();
   const [name, setName] = useState(() => deviceProfile().deviceName);
   const [saving, setSaving] = useState(false);
@@ -339,6 +359,25 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
         {t('语言', 'Language')}
         <button onClick={toggleLanguage}>{t('English', '简体中文')}</button>
       </div>
+      <label className="setting">
+        {t('语音', 'Speech')}
+        <select
+          aria-label={t('语音', 'Speech')}
+          value={remote ? 'runtime' : 'device'}
+          onChange={(event) => onSource(event.target.value === 'runtime')}
+        >
+          <option value="device">{t('本机语音', 'This device')}</option>
+          <option value="runtime">{t('使用 Runtime 配置', 'Use Runtime speech')}</option>
+        </select>
+      </label>
+      {remote && (
+        <small>
+          {t(
+            '音频和朗读文本将发送给 Runtime，可能由其配置的服务商处理。',
+            'Audio and text go to the Runtime and may reach its provider.',
+          )}
+        </small>
+      )}
       <h2>{session === 'demo' ? t('离线演示', 'Demo Mode') : session.host.hostName}</h2>
       {session !== 'demo' && (
         <>
@@ -462,7 +501,7 @@ function Feed({ api, version, open }: DataProps & { open: (id: string) => void }
   );
 }
 
-function Chat({ id, api, version }: DataProps & { id: string }) {
+function Chat({ id, api, version, remote }: DataProps & { id: string; remote: boolean }) {
   const t = useCopy(),
     result = useRead(() => api.snapshot(id), version);
   const [text, setText] = useState(''),
@@ -472,6 +511,15 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
   const picker = useRef<HTMLInputElement>(null);
   const pending = useRef<{ text: string; key: string } | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const speech = useSpeech(remote ? (api.speech ?? null) : undefined, (spoken) => {
+    const start = editor.current?.selectionStart ?? text.length;
+    const end = editor.current?.selectionEnd ?? start;
+    setText(text.slice(0, start) + spoken + text.slice(end));
+    requestAnimationFrame(() =>
+      editor.current?.setSelectionRange(start + spoken.length, start + spoken.length),
+    );
+  });
   const chat = result.data;
   useEffect(() => {
     const viewport = scroll.current;
@@ -505,7 +553,14 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
     }
   }
   function send() {
-    if ((!text.trim() && !files.length) || busy || running || chat?.canSend === false) return;
+    if (
+      speech.phase ||
+      (!text.trim() && !files.length) ||
+      busy ||
+      running ||
+      chat?.canSend === false
+    )
+      return;
     if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() };
     const key = pending.current.key;
     void act(async () => {
@@ -534,6 +589,20 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                 key={m.id}
                 role={m.role}
                 text={media.text}
+                {...(m.role === 'assistant' &&
+                  media.text.trim() && {
+                    actions: [
+                      {
+                        icon: speech.playing === m.id ? ('stop' as const) : ('speaker' as const),
+                        label:
+                          speech.playing === m.id
+                            ? t('停止朗读', 'Stop reading')
+                            : t('朗读', 'Read aloud'),
+                        disabled: !!speech.phase,
+                        onPress: () => void speech.toggle(m.id, media.text),
+                      },
+                    ],
+                  })}
                 inlineImages={
                   read && m.role === 'assistant'
                     ? {
@@ -586,6 +655,17 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
       </div>
       <div className="content compose">
         {error && <p role="alert">{error}</p>}
+        {speech.error && <p role="alert">{speech.error}</p>}
+        {speech.phase && (
+          <div className="row">
+            <span role="status">
+              {speech.phase === 'finishing'
+                ? t('正在整理文字…', 'Finishing…')
+                : speech.partial || t('正在听写…', 'Listening…')}
+            </span>
+            <button onClick={speech.cancel}>{t('取消', 'Cancel')}</button>
+          </div>
+        )}
         {files.map((file) => (
           <button
             key={file.id}
@@ -600,6 +680,8 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
         ))}
         <div className="editor">
           <textarea
+            ref={editor}
+            readOnly={!!speech.phase}
             value={text}
             disabled={busy}
             placeholder={t('输入消息…', 'Message…')}
@@ -640,6 +722,14 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
             </>
           )}
           <div className={chat.permission === 'full' ? 'permission danger' : 'permission'}>
+            <button
+              className="add"
+              disabled={busy || speech.phase === 'finishing'}
+              aria-label={speech.phase ? t('结束听写', 'Finish dictation') : t('听写', 'Dictate')}
+              onClick={() => void speech.dictate()}
+            >
+              <Icon name={speech.phase ? 'stop' : 'microphone'} size={18} />
+            </button>
             <Icon
               name={
                 chat.permission === 'full'
@@ -679,7 +769,9 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
               className="primary send"
               aria-label={t('发送', 'Send')}
               title={t('发送', 'Send')}
-              disabled={busy || (!text.trim() && !files.length) || chat.canSend === false}
+              disabled={
+                busy || !!speech.phase || (!text.trim() && !files.length) || chat.canSend === false
+              }
               onClick={send}
             >
               <Icon name="send" size={17} />

@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Alert, Keyboard, Linking, Platform, type TextInput } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
+import { speechInput, startRuntimeDictation } from '@hi-harness/client-sdk';
+import { useSpeech } from './speech-context';
 import { useLocale } from '../../i18n/locale';
 
 type Selection = { start: number; end: number };
 type Failure =
+  | 'runtime'
   | 'unsupported'
   | 'unavailable'
   | 'noInput'
@@ -16,6 +19,8 @@ type Failure =
 export type DictationPhase = 'preparing' | 'ready' | 'listening' | 'finishing' | 'review';
 export type LevelListener = RefObject<((level: number) => void) | null>;
 type DictationEvent =
+  | { id: string; kind: 'audio'; audio: string }
+  | { id: string; kind: 'recorded' }
   | { id: string; kind: 'level'; level: number }
   | {
       id: string;
@@ -28,6 +33,7 @@ interface DictationModule {
   allowsOnlineRecognition(): boolean;
   setOnlineRecognition(enabled: boolean): void;
   prepare(id: string, locale: string): Promise<void>;
+  prepareRecording(id: string, sampleRate: number): Promise<void>;
   start(id: string): Promise<void>;
   enteredCancelTarget(id: string): Promise<void>;
   finish(id: string): Promise<void>;
@@ -41,6 +47,8 @@ interface Session {
   phase: DictationPhase;
   committed: string;
   partial: string;
+  beginRuntime?: () => ReturnType<typeof startRuntimeDictation>;
+  capture?: ReturnType<typeof startRuntimeDictation>;
   subscription?: { remove(): void };
 }
 
@@ -77,6 +85,7 @@ function preview(original: string, session: Session) {
 
 function release(session: Session) {
   if (!session.subscription) return;
+  session.capture?.cancel();
   session.subscription.remove();
   delete session.subscription;
   // Both the listener and the native commands are scoped by ID. Old callbacks
@@ -92,6 +101,8 @@ export function useDictation(
   paused: boolean,
 ) {
   const { t, language } = useLocale();
+  const controls = useSpeech();
+  const runtime = controls?.runtime;
   const input = useRef<TextInput>(null);
   const focusWhenReady = useRef(false);
   const selection = useRef<{ value: string; range: Selection } | null>(null);
@@ -170,7 +181,10 @@ export function useDictation(
       }
       close(
         false,
-        session.phase === 'preparing' || reason === 'micDenied' || reason === 'speechDenied',
+        session.phase === 'preparing' ||
+          reason === 'runtime' ||
+          reason === 'micDenied' ||
+          reason === 'speechDenied',
       );
       const message = t(`chat.dictation.${reason}`);
       if (reason === 'micDenied' || reason === 'speechDenied') {
@@ -180,10 +194,24 @@ export function useDictation(
         ]);
       } else Alert.alert(t('chat.dictate'), message);
     };
+    const locale = language === 'zh-CN' ? 'zh-CN' : 'en-US';
     update('preparing');
     session.subscription = speech.addListener('onDictation', (event) => {
       if (current.current !== session || event.id !== session.id || session.phase === 'review')
         return;
+      if (event.kind === 'audio') {
+        session.capture?.push(event.audio);
+        return;
+      }
+      if (event.kind === 'recorded') {
+        void session.capture?.finish().then((text) => {
+          if (current.current !== session || text === undefined) return;
+          if (!text.trim()) return fail('noSpeech');
+          session.partial = text;
+          close(true);
+        });
+        return;
+      }
       if (event.kind === 'level') {
         if (session.phase === 'listening') meter.current?.(event.level);
         return;
@@ -205,18 +233,41 @@ export function useDictation(
       }
       update(session.phase === 'finishing' ? 'finishing' : 'listening');
     });
-    void speech
-      .prepare(session.id, language === 'zh-CN' ? 'zh-CN' : 'en-US')
-      .catch(() => fail('unavailable'));
+    if (runtime === undefined) {
+      void speech.prepare(session.id, locale).catch(() => fail('unavailable'));
+    } else if (!runtime) {
+      fail('runtime');
+    } else {
+      void speechInput(runtime)
+        .then((capabilities) => {
+          if (current.current !== session) return;
+          session.beginRuntime = () =>
+            startRuntimeDictation(
+              runtime,
+              capabilities,
+              locale,
+              (text) => {
+                if (current.current !== session || session.phase === 'review') return;
+                session.partial = text;
+                update(session.phase);
+              },
+              () => fail('runtime'),
+            );
+          return speech.prepareRecording(session.id, capabilities.sampleRate);
+        })
+        .catch(() => fail('runtime'));
+    }
     return () => {
       current.current = null;
       release(session);
     };
-  }, [scope, voiceScope, active, take, value, language]);
+  }, [scope, voiceScope, active, take, value, language, runtime]);
 
   const start = () => {
     const session = current.current;
     if (!session || !speech || session.phase !== 'ready') return;
+    controls?.stop();
+    if (session.beginRuntime) session.capture = session.beginRuntime();
     session.phase = 'listening';
     setState({ phase: 'listening', text: '' });
     void speech.start(session.id).catch(() => {

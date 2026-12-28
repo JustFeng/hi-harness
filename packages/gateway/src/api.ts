@@ -72,6 +72,8 @@ export interface GatewayDependencies {
   status: GatewayStatus;
   debug?: boolean;
   plugins?: PluginHost;
+  /** Paired devices may invoke only the configured speech services. */
+  deviceSpeech?: PluginHost['handleHttp'];
   canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
   /** Verifies a host-management credential independently of any account session. */
   canManageHost?(credential: string): Promise<boolean>;

@@ -46,9 +46,11 @@ In the iOS and Android image preview, double-tap or pinch to zoom. The toolbar s
 
 Tap the microphone to switch to voice input. Hold to talk and follow the audio level, timer and live transcript above the composer. Release to insert text at the cursor or replace the selection. Slide up and release to cancel just this recording. You can dictate more or send the draft yourself. Voice input stays selected after sending. Tap the draft or keyboard icon to type again. Model, permission and attachment controls remain available between recordings.
 
-iOS tries on-device recognition first. By default, audio may be sent to Apple if the app language is unavailable locally. Turn off **Allow Apple online recognition** in Settings → General to keep audio on this device. In that mode, dictation needs a supported language installed on this iPhone.
+Under **Settings → General → Speech**, enable **Use Runtime speech** to use the connected Runtime’s transcription and read-aloud models. The choice is saved for this Runtime and account. The microphone sends audio while recording. The speaker under a reply sends its text for synthesis. Tap Stop to cancel playback. Either service may use a local model or a cloud provider. If one is unavailable, the other remains usable. A Mac-only Apple selection is unavailable to a paired phone.
 
-Android uses the system speech service. Live text and audio levels depend on the installed service. Holding through a pause keeps completed phrases, but restarting recognition can miss speech between phrases. By default, the service may send audio to its provider. Turn off **Allow online speech recognition** in Settings → General to require on-device recognition (Android 12 or later with a compatible service and language). If no suitable service is available, use the keyboard.
+With Runtime speech off, iOS uses Apple Speech and installed voices. Android uses the system recognizer and offline TextToSpeech voices. Local recognition requires a supported language and an on-device service (Android 12 or later on Android). The existing online recognition permission is off by default and retains explicit choices. If enabled, the system speech provider may receive audio.
+
+Rebuild the native app after changing the module. Run `xcodebuild -scheme HhSpeech -destination 'platform=iOS Simulator,name=iPhone 16' test` in `modules/hh-dictation` with an installed simulator. Run `./gradlew :hh-dictation:testDebugUnitTest` in the generated Android project.
 
 Filter side chats by project. Expand folders to see their subfolders and chats across Harnesses. Each chat shows its Harness and status. Use the folder menu to add a subfolder, rename, move or delete the folder. Deleting a folder moves its contents up one level. Restoring an archived chat keeps its folder. Tap + to choose a project, Harness and model. The first send creates the thread. Repository filters only affect the list. To use another Harness, start a new side chat from the title menu.
 
@@ -68,9 +70,9 @@ Tap the account in the drawer footer or go to Settings → Accounts & connection
 
 点麦克风切到语音输入，按住说话时可在输入框上方查看音量、时长和实时文字。松手将文字插入光标位置或替换选区，上滑松手只取消本次听写。可以继续按住补充，也可以手动发送。发送后仍保持语音模式，点草稿或键盘图标可切回打字。未录音时仍可切换模型、权限或添加附件。
 
-iOS 优先在本机识别。应用当前语言无法在本机识别时，默认允许将音频发送给 Apple 在线识别。在「设置 → 通用」关闭「允许 Apple 在线识别」后，听写音频只在本机处理，需要本机支持并已下载相应语言。
+在「设置 → 通用 → 语音」打开「使用 Runtime 语音配置」，听写和朗读会跟随当前 Runtime 的模型。选择按 Runtime 和账号保存。录音时向 Runtime 发送音频，点击回答下方的扬声器会发送朗读文本，再次点击可停止。两项服务可分别使用离线模型或云端 API，某项不可用时仍能使用另一项。仅限 Mac 本机的 Apple 语音无法供手机远程调用。
 
-Android 使用系统语音服务，实时文字和音量反馈取决于服务支持。按住说话时会保留已完成的句子，服务在句间重启时可能漏掉短暂的语音。默认允许系统语音服务将音频发送给服务提供方。在「设置 → 通用」关闭「允许在线语音识别」后，仅使用本机识别，需要 Android 12 或更高版本、兼容的语音服务和已安装的对应语言。没有可用服务时可继续使用键盘输入。
+关闭后，iOS 使用 Apple 语音识别和已安装的音色，Android 使用系统识别服务和离线朗读音色。本机识别需要设备支持并安装对应语言，Android 还需要 12 或更高版本。系统在线识别权限默认关闭，保留之前手动设置的选项。允许在线识别后，系统语音服务商可能收到音频。
 
 旁聊可按项目筛选。展开文件夹可查看子文件夹和不同 Harness 的旁聊，每行显示执行器和状态。点文件夹的「…」可新建子文件夹、重命名、移动或删除文件夹。删除文件夹会将其中的内容移到上一级，恢复归档旁聊会保留文件夹归属。点「＋」选择项目、Harness 和模型，首次发送时创建会话。仓库筛选仅影响列表。要改用其他 Harness，请从标题菜单新建旁聊。
 
