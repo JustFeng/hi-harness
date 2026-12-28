@@ -440,7 +440,7 @@ export async function createSecureTransport({
       control.close();
     }
   } else if (channel.kind === 'hub_relay') {
-    hubPeer?.onHubPathChange?.('relay');
+    hubPeer?.onHubPathChange?.('relay', hubPeer.forceHubRelay ? 'forced' : undefined);
   }
   const { chat, sync } = forAgent(agentId);
   return {

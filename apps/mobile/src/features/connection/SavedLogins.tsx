@@ -35,13 +35,6 @@ export function SavedLogins({ syncState }: { syncState?: SyncState }) {
   return (
     <View>
       <SectionHeader label={t('connect.savedRuntimes')} />
-      {profiles.some((profile) => profile.transportKind === 'hub') && (
-        <Text
-          style={[theme.typography.meta, { color: theme.colors.inkMuted, paddingHorizontal: 4 }]}
-        >
-          {t('connect.runtimeRelayHint')}
-        </Text>
-      )}
       {[...accounts].map(([id, methods]) => {
         const account = methods[0]!;
         const name = account.hostName || account.endpoint;
@@ -164,7 +157,7 @@ function SavedMethod({
           <ListRow
             leading={<RemoteStatusDot state={state} path={hub && selected ? hubPath : undefined} />}
             title={title}
-            subtitle={hub ? status + '\n' + profile.endpoint : profile.endpoint}
+            subtitle={hub && selected ? status + '\n' + profile.endpoint : profile.endpoint}
             selected={selected}
             showChevron={!selected && !hub}
             onPress={select}

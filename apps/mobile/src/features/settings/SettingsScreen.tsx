@@ -25,6 +25,7 @@ import {
   shareHubDiagnostics,
 } from '../../transport/hub-diagnostics';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
+import { RemoteStatusDot, hubPathKey } from '../connection/RemoteStatusDot';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import {
@@ -105,14 +106,25 @@ export function SettingsScreen({
   const { theme, preference, setPreference } = useTheme();
   const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const { session, activeProfile, selectAgent, signOut, iosPush } = useConnection();
+  const {
+    session,
+    activeProfile,
+    selectAgent,
+    signOut,
+    iosPush,
+    hubPath,
+    isNetworkOnline,
+    isOfflineBrowsing,
+  } = useConnection();
   const profile = session?.profile ?? activeProfile;
   const { client, syncState } = useChatCoordinator();
+  const remoteState = session && isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected';
 
   const [showHubDebug, setShowHubDebug] = useState(false);
   useEffect(() => {
+    if (view !== 'about') return;
     void Promise.resolve(hubDebugEnabled()).then(setShowHubDebug);
-  }, []);
+  }, [view]);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
   const [appearanceSheetOpen, setAppearanceSheetOpen] = useState(false);
   const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
@@ -193,6 +205,32 @@ export function SettingsScreen({
   if (view === 'about') {
     const version = nativeApplicationVersion;
     const build = nativeBuildVersion;
+    const openDiagnostics = () =>
+      Alert.alert(t('connect.iceDiagnostics'), t('connect.icePrivacy'), [
+        {
+          text: t('connect.exportIce'),
+          onPress: async () => {
+            try {
+              if (!(await shareHubDiagnostics())) Alert.alert(t('connect.noIce'));
+            } catch {
+              Alert.alert(t('connect.iceError'));
+            }
+          },
+        },
+        {
+          text: t('connect.clearIce'),
+          style: 'destructive',
+          onPress: () => {
+            try {
+              clearHubDiagnostics();
+              Alert.alert(t('connect.clearedIce'));
+            } catch {
+              Alert.alert(t('connect.iceError'));
+            }
+          },
+        },
+        { text: t('common.cancel'), style: 'cancel' },
+      ]);
     return (
       <SafeAreaView
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
@@ -203,7 +241,11 @@ export function SettingsScreen({
           <HaiAvatar size={64} />
           <Text style={[styles.aboutBrand, { color: theme.colors.inkStrong }]}>{t('brand')}</Text>
           {version && (
-            <Text selectable style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}>
+            <Text
+              selectable={!showHubDebug}
+              onLongPress={showHubDebug ? openDiagnostics : undefined}
+              style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}
+            >
               {t('settings.version', { version: build ? `${version} (${build})` : version })}
             </Text>
           )}
@@ -244,6 +286,19 @@ export function SettingsScreen({
                 {profile?.hostName || profile?.endpoint || '—'}
               </Text>
             </View>
+            {profile?.transportKind === 'hub' && (
+              <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
+                <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
+                  {t('settings.activePath')}
+                </Text>
+                <View style={styles.pathValue}>
+                  <RemoteStatusDot state={remoteState} path={hubPath} />
+                  <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
+                    {t(hubPathKey(remoteState, hubPath))}
+                  </Text>
+                </View>
+              </View>
+            )}
             <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
               <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
                 {t('settings.trust')}
@@ -275,36 +330,6 @@ export function SettingsScreen({
             showDivider
             onPress={onAddConnection}
           />
-
-          {showHubDebug && (
-            <>
-              <ListRow
-                title={t('connect.exportIce')}
-                subtitle={t('connect.icePrivacy')}
-                icon="share"
-                showDivider
-                onPress={async () => {
-                  try {
-                    if (!(await shareHubDiagnostics())) Alert.alert(t('connect.noIce'));
-                  } catch {
-                    Alert.alert(t('connect.iceError'));
-                  }
-                }}
-              />
-              <ListRow
-                title={t('connect.clearIce')}
-                icon="trash"
-                onPress={() => {
-                  try {
-                    clearHubDiagnostics();
-                    Alert.alert(t('connect.clearedIce'));
-                  } catch {
-                    Alert.alert(t('connect.iceError'));
-                  }
-                }}
-              />
-            </>
-          )}
 
           <Pressable
             onPress={() => setSignOutSheetOpen(true)}
@@ -809,6 +834,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   metaKey: { fontSize: 14 },
+  pathValue: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 6 },
   metaVal: { fontSize: 14, fontWeight: '500', flexShrink: 1, textAlign: 'right' },
   signOutButton: {
     alignItems: 'center',

@@ -75,6 +75,8 @@ To skip peer discovery, turn on **Force relay** on either device.
 - **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.
 - **Phone** — In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay for that Runtime. Turn it off for automatic selection. Changing the active Hub connection reconnects it without pairing again. Other Runtimes keep their settings. The sign-in screen sets the default for new pairings. Existing pairings retain the previous device preference after an upgrade.
 
-The current sign-in and the sidebar show the actual path. In automatic mode you might see UDP, TCP, a peer connection with no protocol information, or Hub relay. **Hub relay · Slow peer** means the app switched to a faster relay.
+Check **Active path** at the top of **Accounts & connections**, on the current sign-in or in the sidebar. **P2P · UDP** and **P2P · TCP** show the protocol in use. A LAN connection can also use P2P. **Forced relay** means the phone requested relay. **Server-enforced relay** means the Runtime or Hub requires it even with the phone switch off. Older Runtimes may show only **Hub relay**.
+
+**Switched to Hub relay** means the peer connection failed to open or was interrupted. **Hub relay · Slow peer** means the app switched to a faster relay.
 
 If an administrator [requires relay](../developers/source-dev.md#configure-hub-peer-connections), turning off the switch on your device still leaves the relay in use.

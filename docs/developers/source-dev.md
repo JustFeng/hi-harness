@@ -99,7 +99,7 @@ Open `/admin/analysis` and filter by Host or device ID. **当前连接路径** s
 
 #### Diagnose Hub ICE on iPhone
 
-Set `EXPO_PUBLIC_HH_ICE_DEBUG=1` when bundling a development build, then reconnect to the Runtime. Logging is off by default. Open **Settings → Accounts & connections → Export Hub ICE diagnostics**. Only share this file with trusted recipients. It includes IP addresses and ports. Use **Clear Hub ICE diagnostics** to remove the local cache.
+Set `EXPO_PUBLIC_HH_ICE_DEBUG=1` when bundling a development build, then reconnect to the Runtime. Logging is off by default. In **Settings → About**, press and hold the version number to open **Hub ICE diagnostics**. Choose **Export log** or **Clear log**. Only share the export with trusted recipients. It includes IP addresses and ports. This menu is unavailable in TestFlight and App Store builds.
 
 Match the UTC timestamps and `connectionId` with the Runtime. Compare `offer.sent`, `answer.received` and `answer.applied` with the candidate pairs in `stats`. An address learned through STUN can still be private when the Runtime and Hub share a router. A sent check alone cannot confirm delivery. Look for responses, a selected pair, `channel.open`, then `rpc.received` or `sync.received` with `path` set to `p2p`. A `fallback` entry records the reason and elapsed time. Subsequent events with `path` set to `relay` confirm service over Hub.
 

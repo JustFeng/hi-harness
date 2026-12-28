@@ -3,6 +3,21 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createPeerSession } from '../dist/peer-session.js';
 
+test('an older Runtime stop cannot establish remote relay policy', async (t) => {
+  for (const forceHubRelay of [false, true]) {
+    const paths = [];
+    const session = createPeerSession({
+      forceHubRelay,
+      onHubPathChange: (path, reason) => paths.push({ path, reason }),
+    });
+    t.after(() => session.close());
+    session.start(() => {});
+    session.receive({ type: 'path', action: 'stop', unsupported: false });
+    await session.ready;
+    assert.deepEqual(paths.at(-1), { path: 'relay', reason: forceHubRelay ? 'forced' : undefined });
+  }
+});
+
 async function gathering(t, stunUrl) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const peer = Object.assign(new EventTarget(), {
@@ -76,6 +91,7 @@ const publicAnswer =
 async function nativeAttempt(t, overrides = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const diagnostic = [];
+  const paths = [];
   const messages = [];
   const peer = Object.assign(new EventTarget(), {
     iceGatheringState: 'gathering',
@@ -110,6 +126,7 @@ async function nativeAttempt(t, overrides = {}) {
   });
   const session = createPeerSession({
     createHubPeer: async () => peer,
+    onHubPathChange: (path) => paths.push(path),
     onHubDiagnostic: (event) => diagnostic.push(event),
   });
   t.after(() => session.close());
@@ -128,7 +145,7 @@ async function nativeAttempt(t, overrides = {}) {
     t.mock.timers.tick(ms);
     await setImmediate();
   };
-  return { peer, diagnostic, session, messages, tick };
+  return { peer, diagnostic, session, messages, tick, paths };
 }
 
 test('native candidates arriving before setLocalDescription resolves survive a stale SDP snapshot once', async (t) => {
@@ -144,7 +161,7 @@ test('native candidates arriving before setLocalDescription resolves survive a s
 });
 
 test('ICE diagnostics distinguish the received, applied and checked endpoints without credentials', async (t) => {
-  const { tick, diagnostic, peer, session } = await nativeAttempt(t, {
+  const { tick, diagnostic, peer, session, paths } = await nativeAttempt(t, {
     async getStats() {
       return new Map([
         [
@@ -227,6 +244,7 @@ test('ICE diagnostics distinguish the received, applied and checked endpoints wi
     bytesReceived: 11,
   });
   assert.equal(event('fallback').details.reason, 'timeout_ice_checks');
+  assert.deepEqual(paths, ['probing', 'fallback']);
   assert.doesNotMatch(
     JSON.stringify(diagnostic),
     /Secret|privateRemote|b{43}|turn:|ice-pwd|ufrag|candidate:|m=application/,

@@ -120,6 +120,8 @@ type LastAttempt =
       existingProfile?: SavedRuntimeProfile;
     };
 
+export type MobileHubPath = HubPath | 'forced' | 'remoteForced';
+
 export interface ConnectionContextValue {
   readonly phase: ConnectionPhase;
   readonly session: ActiveSessionContext | null;
@@ -129,7 +131,7 @@ export interface ConnectionContextValue {
   readonly failure: ConnectionFailure | null;
   readonly appState: MobileAppStateStore;
   readonly forceHubRelay: boolean;
-  readonly hubPath: HubPath;
+  readonly hubPath: MobileHubPath;
   forceHubRelayFor(runtimeId: string | null): boolean;
   setForceHubRelay(enabled: boolean, runtimeId?: string | null): Promise<boolean>;
   pairWithUri(uri: string): Promise<boolean>;
@@ -200,11 +202,13 @@ function scopedTransportFor(
   credential: string | Identity,
   agentId?: string,
   signal?: AbortSignal,
-  onHubPathChange?: (path: HubPath) => void,
+  onHubPathChange?: (path: MobileHubPath) => void,
 ) {
   if ('hostId' in profile) {
     if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
       throw new Error('Invalid E2EE identity');
+    const forceHubRelay =
+      profile.transportKind === 'hub' && !!agentId && readForceHubRelay(profile.runtimeId);
     return createMobileEncryptedTransport(
       {
         ...(profile.transportKind === 'direct-e2ee'
@@ -216,8 +220,12 @@ function scopedTransportFor(
             }
           : {
               relayUrl: profile.endpoint,
-              forceHubRelay: !!agentId && readForceHubRelay(profile.runtimeId),
-              ...(onHubPathChange ? { onHubPathChange } : {}),
+              forceHubRelay,
+              onHubPathChange(path, reason) {
+                onHubPathChange?.(
+                  reason === 'forced' ? (forceHubRelay ? 'forced' : 'remoteForced') : path,
+                );
+              },
             }),
         hostId: profile.hostId,
         hostSignPublic: profile.hostSignPublic,
@@ -324,7 +332,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [isOfflineBrowsing, setIsOfflineBrowsing] = useState(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState(true);
   const [foregroundCount, setForegroundCount] = useState(0);
-  const [hubPath, setHubPath] = useState<HubPath>('relay');
+  const [hubStatus, setHubStatus] = useState<{ attempt: number; path: MobileHubPath }>();
+  const hubPath = hubStatus && hubStatus.attempt === session?.attempt ? hubStatus.path : 'probing';
   const activeHub = session?.profile.transportKind === 'hub' ? session.profile.runtimeId : null;
   const forceHubRelayFor = useMemo(() => {
     const defaultRelay = readForceHubRelay(null);
@@ -466,7 +475,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         resolvedAgentId,
         signal,
         (path) => {
-          if (attemptIdRef.current === expectedAttempt) setHubPath(path);
+          if (attemptIdRef.current === expectedAttempt)
+            setHubStatus({ attempt: expectedAttempt, path });
         },
       );
       if (attemptIdRef.current !== expectedAttempt) {
@@ -921,7 +931,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         }
         const open = async () =>
           scopedTransportFor(current.profile, credential, agentId, undefined, (path) => {
-            if (isCurrent()) setHubPath(path);
+            // The new assistant gets a different epoch, but keeps this transport attempt.
+            if (attempt === attemptIdRef.current) setHubStatus({ attempt, path });
           });
         nextTransport = await open().catch((error: unknown) => {
           // A mode change starts a fresh Hub handshake without a caller abort signal.
@@ -997,7 +1008,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         current?.profile.transportKind === 'hub' &&
         runtimeId === current.profile.runtimeId
       ) {
-        setHubPath(enabled ? 'relay' : 'probing');
+        setHubStatus(undefined);
         await selectAgent(current.agentId, true);
       }
       return true;

@@ -61,13 +61,15 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       pc?.iceConnectionState === 'connected' || pc?.iceConnectionState === 'completed';
     stop('fallback', connected ? 'timeout_data_channel' : 'timeout_ice_checks');
   }, 4500);
-  function report(next: State) {
-    if (!host && options.onHubPathChange && !degraded) {
-      if (next === 'closed' || next === 'fallback') {
-        if (state !== 'fallback' && state !== 'unsupported' && state !== 'forced')
-          options.onHubPathChange(wire ? 'fallback' : 'relay');
+  function report(next: State, attemptedPeer = false) {
+    const settled = state === 'fallback' || state === 'unsupported' || state === 'forced';
+    if (!host && options.onHubPathChange && !degraded && !settled) {
+      if (next === 'forced' || options.forceHubRelay) {
+        options.onHubPathChange('relay', 'forced');
+      } else if (next === 'closed' || next === 'fallback') {
+        options.onHubPathChange(attemptedPeer ? 'fallback' : 'relay');
       } else {
-        options.onHubPathChange(next === 'unsupported' || next === 'forced' ? 'relay' : next);
+        options.onHubPathChange(next === 'unsupported' ? 'relay' : next);
       }
     }
     state = next;
@@ -80,14 +82,20 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   function stop(reason: State, cause: string, notify = true) {
     if (phase === 'closed' || (phase === 'stopped' && reason !== 'closed')) return;
     debug?.finish(reason, degraded ? 'quality' : cause, phase);
+    const attemptedPeer = phase === 'gathering' || phase === 'connecting' || phase === 'active';
     phase = reason === 'closed' ? 'closed' : 'stopped';
     clearTimeout(timeout);
     monitor?.close();
     finishGathering?.();
     if (phase === 'closed') clearInterval(heartbeat);
     if (notify && phase !== 'closed')
-      send?.({ type: 'path', action: 'stop', unsupported: reason === 'unsupported' });
-    report(reason);
+      send?.({
+        type: 'path',
+        action: 'stop',
+        unsupported: reason === 'unsupported',
+        ...(reason === 'forced' ? { force: true } : {}),
+      });
+    report(reason, attemptedPeer);
     const closing = wire;
     wire = undefined;
     closing?.close();
@@ -271,8 +279,12 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       else monitor?.relayEcho(sample);
       return;
     }
-    if (message.action === 'stop')
+    if (message.action === 'stop') {
+      // Older Runtimes send an unqualified stop even when enforcing relay.
+      if (!host && phase === 'waiting' && (options.forceHubRelay || message.force === true))
+        return stop('forced', 'force_relay', false);
       return stop(message.unsupported ? 'unsupported' : 'fallback', 'remote_stop', false);
+    }
     if (host && phase === 'new' && message.action === 'start') {
       heartbeat = setInterval(() => report(state), 30_000);
       if (options.forceHubRelay || message.force) return stop('forced', 'force_relay');
@@ -328,7 +340,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       if (!host && phase === 'new') {
         phase = 'waiting';
         debug?.log('control.ready');
-        options.onHubPathChange?.(options.forceHubRelay ? 'relay' : 'probing');
+        if (!options.forceHubRelay) options.onHubPathChange?.('probing');
         send({
           type: 'path',
           action: 'start',

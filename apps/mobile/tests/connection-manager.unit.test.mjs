@@ -5,7 +5,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatHubPairingUri } from '@hi-harness/secure-transport/client';
-import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
+import { createTestHost, createTestPeerPair } from '../../../tests/support/transport-fixture.mjs';
 import { connectHostToHub } from '../../../packages/secure-transport/dist/index.js';
 import { startHubRelayServer } from '../../hub/dist/index.js';
 import { installTestStorage, localTls } from './connection-fixtures.mjs';
@@ -411,9 +411,11 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
     'iOS keeps the Hub login and model after a native peer failure and upgrades generic names once',
     async (t) => {
       const attempts = [];
+      let peers;
       globalThis.mobileTestNative.RTCPeerConnection = class {
         constructor(config) {
           attempts.push(config);
+          if (peers) return peers.createHubPeer(config.iceServers);
           throw new Error('Native peer unavailable');
         }
       };
@@ -437,14 +439,16 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       });
       const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, tls: localTls(t) });
       const stunUrl = 'stun:stun.example:3478';
-      async function connect(stunUrl) {
+      async function connect(stunUrl, forceHubRelay = false) {
         const ready = Promise.withResolvers();
         const agent = connectHostToHub({
           secureHost: host,
           relayUrl: relay.url,
           relayAuthToken: relay.hostToken,
           stunUrl,
-          createHubPeer: async () => {
+          forceHubRelay,
+          createHubPeer: async (servers) => {
+            if (peers) return peers.createHubPeer(servers);
             throw new Error('Native peer unavailable');
           },
           onState(state) {
@@ -469,7 +473,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(state.phase, 'connected');
       assert.equal(attempts.length, 0);
       const forced = state.session;
-      assert.equal(state.hubPath, 'relay');
+      assert.equal(state.hubPath, 'forced');
       assert.equal(state.forceHubRelayFor('local'), true);
       upsertSavedProfile({
         ...forced.profile,
@@ -564,6 +568,22 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
         await restore();
         assert.equal(state.phase, 'connected');
       }
+
+      agent.close();
+      agent = await connect(undefined, true);
+      await setForceRelay(false);
+      assert.equal(state.forceHubRelay, false);
+      assert.equal(state.hubPath, 'remoteForced');
+
+      agent.close();
+      peers = createTestPeerPair('udp');
+      agent = await connect();
+      await act(async () => state.selectAgent('another-assistant'));
+      assert.equal(state.session.agentId, 'another-assistant');
+      assert.equal(state.hubPath, 'udp');
+      await act(async () => peers.ends[0].close());
+      assert.equal(state.hubPath, 'fallback');
+      assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
     },
   );
 });

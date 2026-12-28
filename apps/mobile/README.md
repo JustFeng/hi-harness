@@ -30,7 +30,7 @@ For Hub sign-ins, the app loads the agent list through the relay. After agent se
 
 In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay, or turn it off for automatic selection. The choice is local to this phone and shared by accounts on the same Runtime. Only changing the active Runtime’s Hub mode reconnects it, preserving its grant and assistant. Direct sign-ins are unaffected. The switch on the sign-in screen sets the default for new pairings. Existing pairings inherit the previous device preference until customized.
 
-The current row and the navigation drawer show the active path. A peer connection shows UDP or TCP when available. A slow peer that switches to a faster relay shows **Hub relay · Slow peer**. Older connections can use Hub relay even in automatic mode.
+Check **Active path** under **Accounts & connections**, the current sign-in or the drawer. **P2P · UDP** and **P2P · TCP** identify the selected protocol, including on a LAN. **Forced relay** reflects the phone's setting. **Server-enforced relay** means the Runtime or Hub requires relay even with the switch off. Older Runtimes may only report **Hub relay**. A slow peer that switches to a faster relay shows **Hub relay · Slow peer**.
 
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
@@ -40,7 +40,7 @@ The current row and the navigation drawer show the active path. A peer connectio
 
 在「设置 → 账号与连接」中，打开已保存的 Hub 登录右侧的开关可强制使用中继，关闭则自动选择。每台手机按 Runtime 单独保存，同一个 Runtime 下的账号共用。只有修改当前连接的 Hub 模式才会用原授权和助手重连。Direct 登录不受影响。登录首页的开关只设置新配对的默认值。升级后，已有配对会沿用原来的设备偏好，直到单独修改。
 
-当前登录行和侧边栏会显示实际路径。点对点连接能识别协议时会标明 UDP 或 TCP。因连接变慢而切换到更快的中继时显示「弱网回退中继」。自动模式下，旧版连接也可以使用 Hub 中继。
+在「账号与连接 → 当前连接路径」、当前登录行或侧边栏查看实际路径。「P2P · UDP」和「P2P · TCP」表示实际使用的协议，局域网内也会显示。「强制中继」表示手机已开启开关。「服务端强制中继」表示手机开关关闭，但 Runtime 或 Hub 要求使用中继。旧版 Runtime 可能只显示「Hub 中继」。因连接变慢而切换到更快的中继时显示「弱网回退中继」。
 
 ### Android computer use / Android 设备操作
 

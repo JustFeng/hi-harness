@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { startHubRelayServer } from '../../../apps/hub/dist/index.js';
-import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
+import { createTestHost, createTestPeerPair } from '../../../tests/support/transport-fixture.mjs';
 import {
   connectHostToHub,
   createEncryptedTransport,
@@ -13,74 +13,12 @@ import {
   pairDevice,
 } from '../dist/index.js';
 
-// Only the ICE layer is simulated. Signaling, grants, RPC and sync use the real Hub and transport.
-function peers(protocol) {
-  const ends = [];
-  let label;
-  async function createHubPeer(iceServers) {
-    const index = ends.length;
-    const dc = {
-      readyState: 'connecting',
-      bufferedAmount: 0,
-      send(data) {
-        const other = ends[1 - index].dc;
-        queueMicrotask(() => other.onmessage?.({ data }));
-      },
-    };
-    const peer = {
-      iceServers,
-      dc,
-      iceGatheringState: 'complete',
-      createDataChannel(name) {
-        label = dc.label = name;
-        return dc;
-      },
-      createOffer() {
-        return { type: 'offer', sdp: 'm=application test-offer' };
-      },
-      createAnswer() {
-        return { type: 'answer', sdp: 'm=application test-answer' };
-      },
-      setLocalDescription(desc) {
-        this.localDescription = desc;
-      },
-      async setRemoteDescription({ type }) {
-        if (type === 'offer') return;
-        const host = ends[1];
-        host.dc.label = label;
-        host.ondatachannel({ channel: host.dc });
-        for (const { dc } of ends) {
-          dc.readyState = 'open';
-          dc.onopen();
-        }
-      },
-      async getStats() {
-        return [
-          {
-            type: 'candidate-pair',
-            state: 'succeeded',
-            nominated: true,
-            localCandidateId: 'local',
-          },
-          { id: 'local', protocol },
-        ];
-      },
-      close() {
-        dc.readyState = 'closed';
-        dc.onclose?.();
-      },
-    };
-    ends.push(peer);
-    return peer;
-  }
-  return { createHubPeer, ends };
-}
 async function setup(
   t,
   { force, legacy, protocol = 'udp', factory, stun, advertised, stunUrl } = {},
 ) {
   const frames = [];
-  const { createHubPeer, ends } = peers(protocol);
+  const { createHubPeer, ends } = createTestPeerPair(protocol);
   const peer = { createHubPeer: factory ?? createHubPeer };
   const relay = await startHubRelayServer({
     host: '127.0.0.1',
@@ -149,6 +87,7 @@ async function setup(
   const options = { ...invite, channel, deviceIdentity };
   await pairDevice(options);
   const paths = [];
+  const reasons = [];
   const diagnostics = [];
   client = await createSecureTransport({
     ...options,
@@ -158,7 +97,10 @@ async function setup(
           hubPeer: {
             ...peer,
             forceHubRelay: force === 'client',
-            onHubPathChange: (path) => paths.push(path),
+            onHubPathChange(path, reason) {
+              paths.push(path);
+              reasons.push(reason);
+            },
             onHubDiagnostic: (event) => diagnostics.push(event),
           },
         }),
@@ -172,6 +114,7 @@ async function setup(
   return {
     client,
     paths,
+    reasons,
     diagnostics,
     frames,
     stats,
@@ -226,8 +169,9 @@ test('a negotiated relay policy does not fail over to another Hub on reconnect',
 
 for (const side of ['hub', 'host', 'client']) {
   test('legacy ' + side + ' keeps ordinary Hub RPC without attempting ICE', async (t) => {
-    const { client, stats, ends, paths } = await setup(t, { legacy: side });
+    const { client, stats, ends, paths, reasons } = await setup(t, { legacy: side });
     if (side !== 'client') assert.equal(paths.at(-1), 'relay');
+    assert.equal(reasons.at(-1), undefined);
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     assert.deepEqual(ends, []);
     const result = await stats();
@@ -235,8 +179,9 @@ for (const side of ['hub', 'host', 'client']) {
     assert.equal(result.summary.activeStreams, 0);
   });
   test('force relay at ' + side + ' prevents ICE on both endpoints', async (t) => {
-    const { client, stats, ends, paths } = await setup(t, { force: side });
+    const { client, stats, ends, paths, reasons } = await setup(t, { force: side });
     assert.equal(paths.at(-1), 'relay');
+    assert.equal(reasons.at(-1), 'forced');
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     assert.deepEqual(ends, []);
     assert.equal((await stats()).summary.pathCounts.forced, 1);
@@ -438,7 +383,8 @@ test(
   { timeout: 9000 },
   async (t) => {
     const factory = Promise.withResolvers();
-    const { client, stats } = await setup(t, { factory: () => factory.promise });
+    const { client, stats, paths } = await setup(t, { factory: () => factory.promise });
+    assert.equal(paths.at(-1), 'fallback');
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     const closed = Promise.withResolvers();
     factory.resolve({ close: closed.resolve });

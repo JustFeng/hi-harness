@@ -1,7 +1,7 @@
 import type { SyncState } from '@hi-harness/client-sdk';
-import type { HubPath } from '@hi-harness/secure-transport/client';
 import { View } from 'react-native';
 import { useLocale } from '../../i18n/locale';
+import type { MobileHubPath } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
 
 export function remoteStatusKey(state?: SyncState) {
@@ -11,7 +11,7 @@ export function remoteStatusKey(state?: SyncState) {
   return 'connect.reconnecting';
 }
 
-export function hubPathKey(state: SyncState | undefined, path: HubPath) {
+export function hubPathKey(state: SyncState | undefined, path: MobileHubPath) {
   if (!state || state === 'disconnected') return 'connect.path.idle';
   if (state !== 'connected') return 'connect.reconnecting';
   return `connect.path.${path}` as const;
@@ -22,7 +22,7 @@ export function RemoteStatusDot({
   path,
 }: {
   state: SyncState | undefined;
-  path?: HubPath | undefined;
+  path?: MobileHubPath | undefined;
 }) {
   const {
     theme: { colors },
@@ -33,7 +33,7 @@ export function RemoteStatusDot({
     state === 'connected'
       ? path === 'probing' || path === 'quality' || path === 'fallback'
         ? colors.warning
-        : path === 'relay'
+        : path === 'relay' || path === 'forced' || path === 'remoteForced'
           ? mode === 'dark'
             ? '#82B7FF'
             : '#3472BD'

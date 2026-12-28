@@ -19,8 +19,8 @@ export interface HubPeerOptions {
   onHubDiagnostic?: (event: HubPeerDiagnostic) => void;
   createHubPeer?: HubPeerFactory;
   forceHubRelay?: boolean;
-  /** Actual client path, independent of the configured relay preference. */
-  onHubPathChange?: (path: HubPath) => void;
+  /** A relay is marked forced only when the client or the paired Runtime confirms it. */
+  onHubPathChange?: (path: HubPath, reason?: 'forced') => void;
 }
 
 export function isHubStunUrl(value: unknown): value is string {

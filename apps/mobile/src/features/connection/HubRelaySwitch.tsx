@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Switch } from 'react-native';
+import { Alert, Switch, Text, View } from 'react-native';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import type { SavedRuntimeProfile } from '../../storage/profiles';
@@ -38,7 +38,15 @@ export function HubRelaySwitch({ profile }: { profile?: SavedRuntimeProfile }) {
     />
   );
   return profile ? (
-    control
+    <View style={{ alignItems: 'center', gap: 4 }}>
+      {control}
+      <Text
+        accessible={false}
+        style={[theme.typography.meta, { color: theme.colors.inkSecondary }]}
+      >
+        {title}
+      </Text>
+    </View>
   ) : (
     <ListRow title={title} icon="server" subtitle={hint} trailing={control} />
   );
