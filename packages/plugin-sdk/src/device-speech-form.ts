@@ -28,41 +28,55 @@ export function supportsDevice(providers: SpeechProviders, provider: DeviceProvi
   return provider === 'sherpa' ? providers.sherpa : asr ? providers.dictation : providers.voices;
 }
 
-function sourceTabs(en: boolean, select: (offline: boolean) => void, panel: HTMLElement) {
+type Source = DeviceProvider | 'online';
+function sourceTabs(
+  en: boolean,
+  sources: Source[],
+  select: (source: Source) => void,
+  panel: HTMLElement,
+) {
   const group = document.createElement('div');
   group.className = 'speech-source-tabs';
   group.setAttribute('role', 'tablist');
   group.setAttribute('aria-label', en ? 'Speech source' : '语音来源');
   panel.id = 'speech-panel-' + crypto.randomUUID();
   panel.setAttribute('role', 'tabpanel');
-  const tabs = [false, true].map((offline) => {
+  const names = en
+    ? { online: 'Cloud API', sherpa: 'Runtime local', macos: 'This Mac' }
+    : { online: '云端 API', sherpa: 'Runtime 本地', macos: '本机 Apple' };
+  const tabs = sources.map((source, index) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = offline ? (en ? 'Offline' : '离线') : en ? 'Online' : '在线';
-    button.dataset.source = offline ? 'offline' : 'online';
-    button.onclick = () => select(offline);
-    button.id = panel.id + '-' + button.dataset.source;
+    button.textContent = names[source];
+    button.dataset.source = source;
+    button.onclick = () => select(source);
+    button.id = panel.id + '-' + source;
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', panel.id);
     button.onkeydown = (event) => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      const key = event.key;
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
       event.preventDefault();
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : offline ? 0 : 1;
+      const next =
+        key === 'Home'
+          ? 0
+          : key === 'End'
+            ? tabs.length - 1
+            : (index + (key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
       tabs[next]!.click();
       tabs[next]!.focus();
     };
-
     group.append(button);
     return button;
   });
   return {
     group,
-    update(offline: boolean, disabled: boolean) {
+    update(source: Source, disabled: boolean) {
       tabs.forEach((button, index) => {
-        const selected = index === Number(offline);
-        button.setAttribute('aria-selected', String(selected));
+        const selected = source === sources[index];
         button.disabled = disabled;
         button.tabIndex = selected ? 0 : -1;
+        button.setAttribute('aria-selected', String(selected));
         if (selected) panel.setAttribute('aria-labelledby', button.id);
       });
     },
@@ -112,32 +126,23 @@ export function deviceSpeechForm(
   }
   const mac = saved?.devices?.find((item) => item.provider === 'macos');
   const sherpa = saved?.devices?.find((item) => item.provider === 'sherpa');
-  const paths = new Map<string, string>();
+
   const systemOptions = new Map<string, Pick<Transcriber, 'language' | 'translate'>>();
   for (const item of saved?.devices ?? []) {
-    if (item.provider === 'sherpa') paths.set(item.model, item.path);
-    else if ('language' in item) systemOptions.set(item.model, item);
+    if ('language' in item) systemOptions.set(item.model, item);
   }
   const systemAvailable = supportsDevice(providers, 'macos', asr);
-  const choices: string[][] = [];
-  if (providers.sherpa) choices.push(['sherpa', 'sherpa-onnx']);
-  if (systemAvailable) choices.push(['macos', en ? 'System speech' : '系统语音']);
-  if (!choices.length) return;
-  const preferred = saved?.devices?.find((item) => supportsDevice(providers, item.provider, asr));
-  const source = select(
-    'offlineProvider',
-    en ? 'Offline provider' : '离线来源',
-    choices,
-    preferred?.provider,
-  );
-  let offline = Boolean(
-    saved?.active && saved.active !== 'online' && supportsDevice(providers, saved.active, asr),
-  );
+  const sources: Source[] = ['online'];
+  if (providers.sherpa) sources.push('sherpa');
+  if (systemAvailable) sources.push('macos');
+  if (sources.length === 1) return;
+  let source: Source = saved?.active && sources.includes(saved.active) ? saved.active : 'online';
   const tabs = sourceTabs(
     en,
+    sources,
     (value) => {
-      if (offline === value) return;
-      offline = value;
+      if (source === value) return;
+      source = value;
       form.dispatchEvent(new Event('change', { bubbles: true }));
       refresh();
     },
@@ -160,7 +165,7 @@ export function deviceSpeechForm(
         ],
     sherpa?.model,
   );
-  const resources = speechResources(ctx, paths, refresh);
+  const resources = speechResources(ctx, refresh);
   fields.append(resources.box);
   const model =
     systemAvailable && asr
@@ -233,7 +238,7 @@ export function deviceSpeechForm(
         if (form.isConnected) refresh();
       });
   }
-  source.onchange = engine.onchange = refresh;
+  engine.onchange = refresh;
   if (model && language && translate) {
     let currentSystem = model.value;
     model.onchange = () => {
@@ -249,14 +254,13 @@ export function deviceSpeechForm(
     };
   }
   return {
-    offline: () => offline,
-    ready: () => !offline || source.value !== 'sherpa' || resources.ready(),
+    offline: () => source !== 'online',
+    ready: () => source !== 'sherpa' || resources.ready(),
     value(): DeviceSpeech {
-      if (source.value === 'sherpa')
+      if (source === 'sherpa')
         return {
           provider: 'sherpa',
           model: engine.value as LocalModel,
-          path: paths.get(engine.value) ?? '',
         };
       if (voice) return { provider: 'macos', model: 'say', voice: voice.value };
       return {
@@ -267,16 +271,15 @@ export function deviceSpeechForm(
       };
     },
     refresh(busy: boolean) {
-      const system = offline && source.value === 'macos',
-        common = offline && source.value === 'sherpa';
-      tabs.update(offline, busy);
+      const system = source === 'macos',
+        common = source === 'sherpa';
+      tabs.update(source, busy);
       resources.show(common ? engine.value : '');
       if (system) loadVoices();
-      for (const control of [source, model, language, translate, voice, engine]) {
+      for (const control of [model, language, translate, voice, engine]) {
         if (!control) continue;
         control.disabled = busy;
-        const visible =
-          control === source ? offline && choices.length > 1 : control === engine ? common : system;
+        const visible = control === engine ? common : system;
         control.parentElement!.style.display = visible ? '' : 'none';
       }
       hint.style.display = system || common ? '' : 'none';
@@ -290,8 +293,8 @@ export function deviceSpeechForm(
               ? 'Transcribes after you stop recording.'
               : '停止录音后显示转写结果。'
           : en
-            ? 'Read aloud using the downloaded voice.'
-            : '使用下载的音色离线朗读。';
+            ? 'Audio is generated on the Runtime host.'
+            : '在 Runtime 所在的电脑上离线合成语音。';
       } else if (asr)
         hint.textContent = en
           ? 'macOS 26+ with installed speech resources. Live text stays in the spoken language. Translation requires both offline language packs.'

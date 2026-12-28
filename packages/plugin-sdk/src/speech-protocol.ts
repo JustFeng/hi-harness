@@ -1,8 +1,11 @@
+import { openLocalStream } from './local-transcription.js';
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '@hi-harness/contracts';
 import { WebSocket } from 'ws';
 import { readMediaResponse } from './media-response.js';
 export interface SpeechConnection {
+  /** Set by the Runtime only, never inferred from a user-provided URL. */
+  local?: boolean;
   baseUrl: string;
   model: string;
   realtimeModel?: string | undefined;
@@ -60,7 +63,7 @@ export function pcmWave(pcm: Buffer, rate: number) {
 }
 const failure = (message: string) => new ApplicationError('unavailable', message);
 export interface TranscriptionStream {
-  push(pcm: Buffer): void;
+  push(pcm: Buffer): void | Promise<void>;
   finish(): Promise<string>;
   close(): void;
   text(): string;
@@ -70,6 +73,7 @@ export async function openTranscription(
   config: SpeechConnection,
   signal: AbortSignal,
 ): Promise<TranscriptionStream> {
+  if (config.local) return openLocalStream(config, signal);
   const provider = speechProvider(config.baseUrl);
   const base = config.baseUrl.replace(/^http/, 'ws');
   const model =

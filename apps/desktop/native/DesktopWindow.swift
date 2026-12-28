@@ -106,8 +106,7 @@ private final class DesktopTitlebarDragView: NSView {
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
-    private lazy var deviceSpeech = DeviceSpeech(root: (storageDirectory ?? URL(fileURLWithPath: config.queuePath).deletingLastPathComponent())
-        .appendingPathComponent("speech-resources", isDirectory: true))
+    private let deviceSpeech = DeviceSpeech()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
         guard let self, let web = self.webView, self.location.allows(web.url) else { return }
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-device-access-locked'))", completionHandler: nil)

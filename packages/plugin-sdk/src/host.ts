@@ -317,6 +317,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         : host.wrapStorage(deps.storage).transaction(context, operation);
     }
     const api: PluginHostContext = {
+      ...(!entry.trial &&
+        !entry.settings.source &&
+        deps.localSpeech &&
+        (manifest.id === 'openai-asr' || manifest.id === 'openai-tts') && {
+          localSpeech: deps.localSpeech,
+        }),
       resources: activationResources(
         entry.cleanups,
         generation.signal,
@@ -1546,6 +1552,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     close() {
       closePromise ??= (async () => {
         closing = true;
+        await deps.localSpeech?.close();
         await Promise.allSettled([
           ...initializing.values(),
           ...mutations.values(),

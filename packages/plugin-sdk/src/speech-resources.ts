@@ -8,22 +8,15 @@ type Resource = {
     | 'verifying'
     | 'busy'
     | 'ready'
-    | 'cancelled'
-    | 'invalid'
     | 'unavailable'
     | 'failed';
-  path?: string;
-  managed?: boolean;
+
   bytes?: number;
   received?: number;
   error?: string;
 };
 
-export function speechResources(
-  ctx: PluginUiContext,
-  paths: Map<string, string>,
-  refresh: () => void,
-) {
+export function speechResources(ctx: PluginUiContext, refresh: () => void) {
   const en = ctx.locale === 'en';
   const box = document.createElement('div');
   box.className = 'speech-resources';
@@ -32,11 +25,11 @@ export function speechResources(
   const progress = document.createElement('progress');
   progress.setAttribute('aria-label', en ? 'Download progress' : '下载进度');
   const download = document.createElement('button');
-  const choose = document.createElement('button');
-  download.type = choose.type = 'button';
-  choose.className = 'account-link';
-  choose.textContent = en ? 'Use existing files' : '使用已有文件';
-  box.append(label, download, progress, choose);
+  const recheck = document.createElement('button');
+  download.type = recheck.type = 'button';
+  recheck.className = 'account-link';
+  recheck.textContent = en ? 'Recheck Runtime files' : '重新检查 Runtime 文件';
+  box.append(label, download, progress, recheck);
   let model = '',
     revision = 0,
     ready = false;
@@ -48,17 +41,16 @@ export function speechResources(
     ready = false;
   }
 
-  async function request(action: 'status' | 'install' | 'choose') {
+  async function request(action: 'status' | 'install') {
     const current = ++revision;
     clearTimeout(timeout);
     ready = false;
-    download.disabled = choose.disabled = true;
-    if (action !== 'status') refresh();
+    download.disabled = recheck.disabled = true;
+    refresh();
     let result: Resource;
     try {
-      result = (await ctx.deviceSpeech!('/resources/' + action, {
+      result = (await ctx.client.request('POST', '/resources/' + action, {
         model,
-        local: paths.get(model) ?? '',
       })) as Resource;
     } catch {
       result = { state: 'failed' };
@@ -66,32 +58,17 @@ export function speechResources(
     if (current !== revision || ctx.signal.aborted) return;
     const { state, bytes, received, error } = result;
     const running = state === 'downloading' || state === 'verifying' || state === 'busy';
-    if (state === 'cancelled') {
-      void request('status');
-      return;
-    }
-    if (result.path && (state === 'ready' || state === 'engine')) paths.set(model, result.path);
-    if (state === 'missing') paths.delete(model);
-    ready = state === 'ready' && Boolean(result.path);
+    ready = state === 'ready';
     const messages = {
       missing: en ? 'Not installed' : '未安装',
       engine: en ? 'Model found. Engine required.' : '已有模型，需安装引擎',
       downloading: en ? 'Downloading' : '正在下载',
       verifying: en ? 'Verifying and installing…' : '正在校验并安装…',
       busy: en ? 'Another model is installing…' : '正在安装其他模型…',
-      invalid: en
-        ? 'Incompatible files. Choose again or download this model.'
-        : '文件与模型不匹配，请重新选择或下载模型。',
-      ready: result.managed
-        ? en
-          ? 'Ready for offline use'
-          : '已就绪，可离线使用'
-        : en
-          ? 'Local files ready'
-          : '本地文件已就绪',
+      ready: en ? 'Ready on the Runtime host' : 'Runtime 本地模型已就绪',
       unavailable: en
-        ? 'Streaming engine unavailable in this build.'
-        : '当前版本无法运行流式引擎。',
+        ? 'This Runtime does not support local speech.'
+        : '此 Runtime 不支持本地语音。',
       failed:
         error === 'verification'
           ? en
@@ -113,8 +90,8 @@ export function speechResources(
       (state === 'downloading' && bytes
         ? ' ' + Math.floor((100 * (received || 0)) / bytes) + '%'
         : '');
-    label.dataset.error = String(state === 'failed' || state === 'invalid');
-    choose.disabled = running;
+    label.dataset.error = String(state === 'failed');
+    recheck.disabled = running;
     download.hidden = running || ready || state === 'unavailable';
     download.disabled = download.hidden;
     download.textContent =
@@ -133,7 +110,7 @@ export function speechResources(
     refresh();
   }
   download.onclick = () => void request('install');
-  choose.onclick = () => void request('choose');
+  recheck.onclick = () => void request('status');
   return {
     box,
     ready: () => ready,

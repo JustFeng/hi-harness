@@ -281,8 +281,16 @@ test('speech providers preserve isolated credentials and device settings across 
     for (const device of candidates) {
       await save({ enabled: true, device });
       const active = await call('/capabilities');
-      assert.deepEqual(active.device, device);
-      if (asr) assert.equal(active.realtime, ['transcription', 'zipformer'].includes(device.model));
+      if (device.provider === 'macos') {
+        assert.deepEqual(active.device, device);
+        assert.equal(active.realtime, true);
+      } else {
+        assert.deepEqual(
+          active,
+          asr ? { dictation: false, realtime: false } : { available: false },
+        );
+        assert.deepEqual((await call('/settings')).devices[0], device);
+      }
       await assert.rejects(
         asr
           ? call('/capture/start', { mode: 'dictation' })
@@ -290,7 +298,8 @@ test('speech providers preserve isolated credentials and device settings across 
       );
     }
     await service.restart();
-    assert.deepEqual((await call('/capabilities')).device, candidates.at(-1));
+    assert.equal((await call('/capabilities')).device, undefined);
+    assert.deepEqual((await call('/settings')).devices[0], candidates.at(-1));
     await assert.rejects(
       save({ enabled: true, device: { ...sherpa, model: asr ? 'kokoro' : 'zipformer' } }),
       { status: 400 },
@@ -348,7 +357,21 @@ test('speech providers preserve isolated credentials and device settings across 
     assert.equal(requests, before + 3);
     await save({ device: sherpa, enabled: true });
     const local = await call('/capabilities');
-    assert.deepEqual(local.device, sherpa);
+    assert.equal(local.device, undefined);
+    assert.deepEqual((await call('/settings')).devices[0], sherpa);
     if (asr) assert.equal(local.realtime, false);
+    const runtimeModel = asr ? 'sense-voice' : 'vits';
+    await save({ runtimeModel, enabled: true });
+    assert.deepEqual((await call('/settings')).devices[0], {
+      provider: 'sherpa',
+      model: runtimeModel,
+    });
+    assert.equal((await call('/capabilities')).device, undefined);
+    await assert.rejects(call('/resources/install', { model: runtimeModel, path: '/untrusted' }), {
+      status: 400,
+    });
+    await assert.rejects(call('/resources/status', { model: asr ? 'vits' : 'zipformer' }), {
+      status: 400,
+    });
   }
 });

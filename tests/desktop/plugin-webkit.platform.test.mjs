@@ -109,18 +109,23 @@ try {
     let installs = 0;
     const instance = plugin.mount(page, {
       async deviceSpeech(path,body) {
-        if (path==='/providers') return {sherpa:true,dictation:true,voices:true};
-        if (path==='/resources/install') {
+        if(path==='/providers')return {dictation:true,voices:true};
+        if(path==='/voices')return ['Samantha'];
+        throw Error('Runtime model requested the Mac bridge');
+      },
+      locale:'en',signal:new AbortController().signal,
+      client:{async request(method,path,body){
+        requests.push(method+path);
+        if(path==='/resources')return {supported:true};
+        if(path==='/resources/install'){
           installs++;
           return {state:'failed',error:'verification'};
         }
-        if (path==='/resources/choose') return {state:'ready',path:'/'+'a'.repeat(4096)};
-        if (path==='/resources/status') return {state:'missing',bytes:1234567};
-        return ['Samantha'];
-      },
-      locale: 'en', signal: new AbortController().signal,
-      client: { async request(method, path) {
-        requests.push(method + path);
+        if(path==='/resources/status')return installs ? {state:'ready'} : {state:'missing',bytes:1234567};
+        if(path==='/speech/start'){
+          if(body.preview.local!==true||body.preview.model!=='vits'||body.preview.apiKey) throw Error('Invalid local preview');
+          throw Error('Preview fixture');
+        }
         return { ...profile, active: 'online', profiles: kind==='asr' ? [profile,openai] : [profile], revision: 1 };
       } },
     });
@@ -156,7 +161,7 @@ try {
     change('provider','custom');
     if(control('key').value!=='draft-one')throw Error('Lost custom draft');
     const tab = source => dialog.querySelector('[role=tab][data-source='+source+']').click();
-    tab('offline');
+    tab('sherpa');
     await tick();
     if(installs || control('modelPath') || control('speechSource') || !dialog.querySelector('[type=submit]').disabled)
       throw Error('Expected a click-to-install flow');
@@ -166,11 +171,17 @@ try {
     if(installs!==1 || !dialog.innerText.includes('Verification failed'))throw Error('Missing download error');
     dialog.querySelector('.speech-resources .account-link').click();
     await tick();
-    dialog.querySelector('[type=submit]').click();
-    if (!dialog.innerText.includes('valid local files') || requests.join() !== 'GET/settings')
-      throw Error('Invalid path was not rejected locally');
-    change('offlineProvider','macos');
-    if (dialog.innerText.includes('valid local files') || dialog.innerText.includes('Mac only')) throw Error('Stale path error or platform label');
+    if(dialog.querySelector('[type=submit]').disabled||!dialog.innerText.includes('Ready on the Runtime host'))
+      throw Error('Missing ready Runtime resource');
+    if(kind==='tts'){
+      dialog.querySelector('[data-preview]').click();
+      await tick();
+      if(!requests.includes('POST/speech/start'))throw Error('Local preview bypassed the Runtime');
+    }
+    tab('macos');
+    await tick();
+    if(!control(kind==='asr'?'macModel':'macVoice').getClientRects().length || dialog.innerText.includes('Ready on the Runtime host'))
+      throw Error('System voice and Runtime controls should be separate');
     tab('online');
     if(control('key').value!=='draft-one')throw Error('Lost key switching sources');
     change('provider',openai.baseUrl);
@@ -182,7 +193,7 @@ try {
     });
     await tick();
     page.querySelector('[data-edit]').click();
-    if(document.querySelector('[data-source=offline],[name=macModel],[name=macVoice],option[value=macos]') || page.innerText.includes('Mac'))
+    if(document.querySelector('[data-source=macos],[name=macModel],[name=macVoice],option[value=macos]') || page.innerText.includes('Mac'))
       throw Error('Unsupported host shows device speech');
     noDevice.unmount();
     for (const locale of ['en', 'zh-CN']) {

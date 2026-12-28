@@ -1,4 +1,5 @@
 import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
+import { localSpeech } from '../speech/local.js';
 import { createPushRegistry } from './push-registry.js';
 import { createIosPush } from './ios-push.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
@@ -793,6 +794,7 @@ async function startWithProvider(
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginRelease);
   const plugins = createPluginHost({
+    localSpeech: localSpeech(config.storage.dataRoot),
     validateActivation({ id }) {
       if (id === 'hub-connector' || id === 'direct-lan-connector')
         throw new ApplicationError(

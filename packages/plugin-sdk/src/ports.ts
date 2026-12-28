@@ -11,7 +11,16 @@ import type {
 } from '@hi-harness/contracts';
 import type { StorageService } from '@hi-harness/storage';
 
+export interface LocalSpeech {
+  readonly supported: boolean;
+  resources(
+    model: string,
+    install: boolean,
+  ): Promise<{ state: string; bytes?: number; received?: number; error?: string }>;
+  connection(model: string): Promise<import('./speech-protocol.js').SpeechConnection>;
+}
 export interface PluginHostDependencies {
+  localSpeech?: LocalSpeech & { close(): Promise<void> };
   validateActivation?(manifest: import('@hi-harness/contracts').PluginManifest): void;
   /** Trusted installation authority on the Runtime machine. The host chooses the target. */
   packages?: {

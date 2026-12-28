@@ -1,4 +1,4 @@
-import { deviceModelKind, deviceSpeech } from './device-speech.js';
+import { deviceModelKind, deviceSpeech, sherpa } from './device-speech.js';
 import { speechLanguages, speechModels } from './speech-protocol.js';
 import { mediaServices, type MediaKind } from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
@@ -30,6 +30,18 @@ const deviceUpdate = z.strictObject({
   enabled: z.boolean(),
   device: deviceSpeech,
 });
+// The original development schema kept a local path. Read it for migration, but
+// never use a path received from a client to locate weights on the Runtime host.
+const speechUpdate = z.union([
+  deviceUpdate,
+  deviceUpdate
+    .omit({ device: true })
+    .extend({ runtimeModel: sherpa.shape.model })
+    .transform(({ runtimeModel, ...rest }) => ({
+      ...rest,
+      device: { provider: 'sherpa' as const, model: runtimeModel },
+    })),
+]);
 export interface MediaModelSettingsOptions {
   /** Offer device execution only when the desktop supplies an offline adapter. */
   deviceSpeech?: boolean;
@@ -47,9 +59,43 @@ export function registerMediaModelSettings(
   kind: MediaKind,
   options: MediaModelSettingsOptions = {},
 ) {
-  const recordId = () => api.request.principalId;
   const speech = kind !== 'image' && options.deviceSpeech === true;
-  let cancelOnline: ((owner: string) => void) | undefined;
+  const local = speech && api.localSpeech?.supported ? api.localSpeech : undefined;
+  if (speech) {
+    api.http.register({
+      method: 'GET',
+      path: '/resources',
+      async handle() {
+        return { body: { supported: !!local } };
+      },
+    });
+    for (const action of ['status', 'install'])
+      api.http.register({
+        method: 'POST',
+        path: '/resources/' + action,
+        async handle({ body }) {
+          const input = sherpa.pick({ model: true }).safeParse(body);
+          if (
+            !input.success ||
+            deviceModelKind({ provider: 'sherpa', model: input.data.model }) !== kind
+          )
+            throw new ApplicationError('invalid_request', 'Invalid speech resource');
+          return {
+            body: local
+              ? await local.resources(input.data.model, action === 'install')
+              : { state: 'unavailable' },
+          };
+        },
+      });
+  }
+  function selection(saved: Row | null) {
+    return speech && saved?.enabled && saved.active !== 'online'
+      ? saved.devices.find((item) => item.provider === saved.active)
+      : undefined;
+  }
+  const recordId = () => api.request.principalId;
+
+  let cancelSpeech: ((owner: string) => void) | undefined;
   const { read, put } = mediaModelRecords(api, kind, speech);
   function profileFor(row: Row | null, baseUrl: string) {
     return row?.online.find((item) => endpoint(item.baseUrl) === endpoint(baseUrl));
@@ -207,8 +253,13 @@ export function registerMediaModelSettings(
     method: 'POST',
     path: '/settings',
     async handle({ body }) {
-      if (speech && body && typeof body === 'object' && 'device' in body) {
-        const input = deviceUpdate.safeParse(body);
+      if (
+        speech &&
+        body &&
+        typeof body === 'object' &&
+        ('device' in body || 'runtimeModel' in body)
+      ) {
+        const input = speechUpdate.safeParse(body);
         if (!input.success || deviceModelKind(input.data.device) !== kind)
           throw new ApplicationError('invalid_request', 'Invalid device speech model');
         const { device, enabled, expectedRevision } = input.data;
@@ -226,7 +277,7 @@ export function registerMediaModelSettings(
           { active: device.provider, enabled, devices, online: row?.online ?? [] },
           expectedRevision,
         );
-        cancelOnline?.(recordId());
+        cancelSpeech?.(recordId());
         return { body: await view(saved) };
       }
       const parsed = update.safeParse(body);
@@ -299,11 +350,21 @@ export function registerMediaModelSettings(
         !row.online.some((profile) => profile.secretRef === previous.secretRef)
       )
         await api.secrets.delete(previous.secretRef);
+      if (speech) cancelSpeech?.(recordId());
       return { body: await view(row) };
     },
   });
   return {
     async previewConnection(input: unknown) {
+      const preview = sherpa
+        .pick({ model: true })
+        .extend({ local: z.literal(true) })
+        .safeParse(input);
+      if (preview.success) {
+        if (kind !== 'tts' || !local || !['kokoro', 'vits'].includes(preview.data.model))
+          throw new ApplicationError('invalid_request', 'Invalid speech preview');
+        return local.connection(preview.data.model);
+      }
       const config = settings
         .pick({ baseUrl: true, model: true, voice: true })
         .extend({ apiKey: discovery.shape.apiKey })
@@ -325,18 +386,22 @@ export function registerMediaModelSettings(
         headers: { authorization: 'Bearer ' + key },
       };
     },
-    onDeviceSelected(cancel: (owner: string) => void) {
-      cancelOnline = cancel;
+    onSpeechChanged(cancel: (owner: string) => void) {
+      cancelSpeech = cancel;
     },
     async device() {
-      if (!speech) return undefined;
-      const saved = await read();
-      return saved?.enabled && saved.active !== 'online'
-        ? saved.devices.find((item) => item.provider === saved.active)
-        : undefined;
+      const device = selection(await read());
+      return device?.provider === 'macos' ? device : undefined;
+    },
+    async localModel() {
+      const device = selection(await read());
+      return device?.provider === 'sherpa' ? device.model : undefined;
     },
     available: async () => {
       const saved = await read();
+      const selected = selection(saved);
+      if (selected?.provider === 'sherpa')
+        return (await local?.resources(selected.model, false))?.state === 'ready';
       const row = saved?.online[0];
       return Boolean(
         saved?.enabled &&
@@ -345,8 +410,13 @@ export function registerMediaModelSettings(
           (await api.secrets.read(row.secretRef)),
       );
     },
-    async connection() {
+    async connection(): Promise<import('./speech-protocol.js').SpeechConnection> {
       const saved = await read();
+      const selected = selection(saved);
+      if (selected?.provider === 'sherpa') {
+        if (!local) throw new ApplicationError('unavailable', 'Local speech is unavailable');
+        return local.connection(selected.model);
+      }
       const row = saved?.online[0];
       if (!saved?.enabled || saved.active !== 'online' || !row)
         throw new ApplicationError('unavailable', 'Online model is not active');

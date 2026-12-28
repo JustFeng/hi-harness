@@ -9,7 +9,7 @@ const speechRequest = <T>(id: 'openai-asr' | 'openai-tts', path: string, body?: 
 // Pin the transport for the entire operation, including cancellation and delayed chunks.
 export function speechSession(id: 'openai-asr' | 'openai-tts', device?: DeviceSpeech) {
   return <T>(path: string, body: JsonValue): Promise<T> =>
-    device
+    device?.provider === 'macos'
       ? (requestDeviceSpeech(path, body, device) as Promise<T>)
       : speechRequest<T>(id, path, body);
 }
@@ -63,12 +63,9 @@ async function refresh() {
       inputDevice || outputDevice
         ? await requestDeviceSpeech('/providers', {}).catch(() => null)
         : null
-    ) as { sherpa?: boolean; dictation?: boolean; voices?: boolean } | null;
-    const canInput =
-      !inputDevice ||
-      (inputDevice.provider === 'sherpa' ? providers?.sherpa : providers?.dictation);
-    const canOutput =
-      !outputDevice || (outputDevice.provider === 'sherpa' ? providers?.sherpa : providers?.voices);
+    ) as { dictation?: boolean; voices?: boolean } | null;
+    const canInput = !inputDevice || (inputDevice.provider === 'macos' && providers?.dictation);
+    const canOutput = !outputDevice || (outputDevice.provider === 'macos' && providers?.voices);
     if (revision === generation && identity === desktopIdentity())
       publish({
         dictation: !!canInput && asr.dictation,

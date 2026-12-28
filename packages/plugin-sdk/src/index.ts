@@ -42,7 +42,7 @@ export { resolveDecisionPreset } from './decision-preset.js';
 export { readMediaResponse } from './media-response.js';
 
 export { registerSpeechInput, registerSpeechOutput } from './speech-http.js';
-export { synthesizeSpeech, transcribeFile, speechProvider } from './speech-protocol.js';
+export { synthesizeSpeech, transcribeFile, speechProvider, pcmWave } from './speech-protocol.js';
 
 export { mediaServices } from './media-providers.js';
 export type { MediaKind, MediaService } from './media-providers.js';

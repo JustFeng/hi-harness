@@ -176,7 +176,13 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           : '此设备暂不支持已选的离线语音，请配置在线服务。';
       } else if (device && current) {
         const source =
-          device.provider === 'macos' ? (en ? 'System speech' : '系统语音') : 'sherpa-onnx';
+          device.provider === 'macos'
+            ? en
+              ? 'System speech'
+              : '系统语音'
+            : en
+              ? 'Runtime local'
+              : 'Runtime 本地';
         summary.textContent = [
           locale === 'en' ? 'Offline' : '离线',
           source,
@@ -231,7 +237,9 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             expectedRevision: current.revision,
             enabled: next,
             ...(device
-              ? { device }
+              ? device.provider === 'sherpa'
+                ? { runtimeModel: device.model }
+                : { device }
               : {
                   baseUrl: current.baseUrl,
                   model: current.model,
@@ -258,14 +266,15 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       edit.disabled = true;
       summary.textContent = t.loading;
       try {
-        const [value, available, capabilities] = await Promise.all([
+        const [value, available, capabilities, runtime] = await Promise.all([
           ctx.client.request('GET', '/settings'),
           image ? ctx.canUseNativeGptImages?.().catch(() => false) : false,
           speech ? ctx.deviceSpeech?.('/providers', {}).catch(() => null) : null,
+          speech ? ctx.client.request('GET', '/resources').catch(() => null) : null,
         ]);
         const flags = capabilities as SpeechProviders | null;
         providers = {
-          sherpa: flags?.sherpa === true,
+          sherpa: (runtime as { supported?: boolean } | null)?.supported === true,
           dictation: flags?.dictation === true,
           voices: flags?.voices === true,
         };
@@ -495,7 +504,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       const previewStatus = form.querySelector<HTMLElement>('[data-preview-status]');
       type Preview = {
         id: string;
-        offline: boolean;
+        onDevice: boolean;
         cancelled: boolean;
         audio?: HTMLAudioElement;
         url?: string;
@@ -511,7 +520,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           op.audio?.pause();
           op.release?.();
           if (op.url) URL.revokeObjectURL(op.url);
-          if (op.offline) void ctx.deviceSpeech?.('/speech/cancel', { id: op.id }).catch(() => {});
+          if (op.onDevice) void ctx.deviceSpeech?.('/speech/cancel', { id: op.id }).catch(() => {});
           else void ctx.client.request('POST', '/speech/cancel', { id: op.id }).catch(() => {});
         }
         if (previewButton)
@@ -533,7 +542,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           }
           previewPhase = 'request';
           const device = local?.offline() ? local.value() : undefined;
-          const op: Preview = { id: crypto.randomUUID(), offline: !!device, cancelled: false };
+          const op: Preview = {
+            id: crypto.randomUUID(),
+            onDevice: device?.provider === 'macos',
+            cancelled: false,
+          };
           preview = op;
           previewButton.textContent = locale === 'en' ? 'Stop preview' : '停止试听';
           const sample =
@@ -556,7 +569,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               : '正在生成试听…';
           previewButton.setAttribute('aria-busy', String(!audio));
           try {
-            if (device) {
+            if (device?.provider === 'macos') {
               const result = (await ctx.deviceSpeech?.('/speech/start', {
                 id: op.id,
                 device,
@@ -572,12 +585,15 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               await ctx.client.request('POST', '/speech/start', {
                 id: op.id,
                 text: sample,
-                preview: {
-                  baseUrl: url.value.trim(),
-                  model: model.value,
-                  voice: voice?.value.trim() || '',
-                  ...(key.value.trim() ? { apiKey: key.value.trim() } : {}),
-                },
+                preview:
+                  device?.provider === 'sherpa'
+                    ? { local: true, model: device.model }
+                    : {
+                        baseUrl: url.value.trim(),
+                        model: model.value,
+                        voice: voice?.value.trim() || '',
+                        ...(key.value.trim() ? { apiKey: key.value.trim() } : {}),
+                      },
               });
               if (op.cancelled) return;
               const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -616,23 +632,12 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
                 notify(previewStatus!, speechSandboxMessage(en), 'danger', true);
                 return;
               }
-              if (device && code === 'speech_vits_lexicon_required') {
-                notify(
-                  previewStatus!,
-                  locale === 'en'
-                    ? 'VITS needs a matching lexicon.txt with this CLI. sherpa-onnx 2.x ignores espeak-ng-data.'
-                    : '当前引擎需要匹配的 VITS 词典 lexicon.txt。sherpa-onnx 2.x 会忽略 espeak-ng-data。',
-                  'danger',
-                  true,
-                );
-                return;
-              }
               notify(
                 previewStatus!,
                 device && previewPhase === 'request'
                   ? locale === 'en'
-                    ? 'Offline preview unavailable. Check the Mac app, local engine, model files or installed voice.'
-                    : '离线试听不可用，请检查 Mac 桌面应用、本地引擎、模型文件或已安装的音色。'
+                    ? 'Offline preview unavailable. Check the Runtime model or the installed Mac voice.'
+                    : '离线试听不可用，请检查 Runtime 模型或本机音色。'
                   : locale === 'en'
                     ? previewPhase === 'playback'
                       ? 'Audio was generated, but playback failed.'
@@ -934,20 +939,6 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         e.stopPropagation();
         if (submit.disabled) return;
         const device = local?.offline() ? local.value() : undefined;
-        if (
-          device?.provider === 'sherpa' &&
-          (device.path.length > 4096 || !/^(?:\/|[a-z]:[\\/])[^\0\r\n]+$/i.test(device.path))
-        ) {
-          notify(
-            status,
-            locale === 'en'
-              ? 'Download the model or choose valid local files.'
-              : '请下载模型或选择有效的本地文件。',
-            'danger',
-            true,
-          );
-          return;
-        }
         const saving = device || builtinChoice?.checked || verified;
         const credentials = {
           baseUrl: url.value.trim(),
@@ -960,7 +951,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         try {
           if (device) {
             await apply({
-              device,
+              ...(device.provider === 'sherpa' ? { runtimeModel: device.model } : { device }),
               enabled: enabled.checked,
               expectedRevision: current?.revision ?? null,
             });

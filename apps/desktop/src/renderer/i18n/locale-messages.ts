@@ -21,12 +21,7 @@ export const zhCN = {
     '{model} 无法使用 {language}。请检查 Mac 上的语音资源，或切换语言或模型。未切换到在线服务。',
   'desktop.speech.translationMissing': '中英离线翻译不可用。请检查系统语言包，或关闭翻译后重试。',
   'desktop.speech.sandboxFailed': 'macOS 无法启动离线语音所需的安全沙箱，已停止处理。',
-  'desktop.speech.engineMissing': '请在模型设置中下载所选离线模型的引擎。',
-  'desktop.speech.modelInvalid': '本地模型文件缺失或不匹配，请在模型设置中重新下载或选择已有文件。',
-  'desktop.speech.vitsLexicon':
-    '当前引擎无法确认支持 eSpeak。请为 VITS 模型提供匹配的 lexicon.txt，或使用支持 eSpeak 的 sherpa-onnx 1.x。',
-  'desktop.speech.deviceFailed':
-    '离线语音不可用，请检查所选模型、本地文件、系统语言资源或音色。未切换到在线服务。',
+  'desktop.speech.deviceFailed': '本机语音不可用，请检查系统语言资源或音色。未切换到在线服务。',
   'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
   'desktop.speech.permissionFailed': '无法开始录音，请检查麦克风权限和语音模型配置。',
   'desktop.speech.noSpeech': '没有识别到语音，请重新录音。',
@@ -4094,13 +4089,8 @@ export const en = {
     'Offline Chinese–English translation is unavailable. Check installed language packs or turn translation off.',
   'desktop.speech.sandboxFailed':
     'Offline speech stopped because macOS could not apply the required sandbox.',
-  'desktop.speech.engineMissing': 'Download the required speech engine in model settings.',
-  'desktop.speech.modelInvalid':
-    'Model files are missing or incompatible. Download again or choose local files in model settings.',
-  'desktop.speech.vitsLexicon':
-    'Could not verify eSpeak support. Provide a matching lexicon.txt for this VITS model or use a sherpa-onnx 1.x CLI with eSpeak support.',
   'desktop.speech.deviceFailed':
-    'Offline speech failed. Check the local model files, installed language or voice. No online fallback was used.',
+    'Device speech failed. Check the installed language or voice. No online fallback was used.',
   'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',
   'desktop.speech.permissionFailed':
     'Could not start recording. Check microphone permission and the speech configuration.',

@@ -140,6 +140,8 @@ export interface PluginNotifications {
   event: Event;
 }
 export interface PluginHostContext {
+  /** Supplied only to the bundled Runtime speech extensions. */
+  readonly localSpeech?: import('./ports.js').LocalSpeech;
   hooks: {
     /** Receive committed records only. Errors cannot change the original transaction. */
     on<K extends keyof PluginNotifications>(

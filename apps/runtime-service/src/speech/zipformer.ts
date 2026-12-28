@@ -1,8 +1,12 @@
 // The host passes a fixed local installation, then validated data paths.
 // "OnlineRecognizer" is sherpa's name for incremental on-device decoding.
-const { createInterface } = require('node:readline');
+import { createInterface } from 'node:readline';
+import { createRequire } from 'node:module';
 const [modulePath, encoder, decoder, joiner, tokens] = process.argv.slice(2);
-const { OnlineRecognizer } = require(modulePath);
+if (!modulePath) throw Error('Missing speech adapter');
+// Resolve only the fixed, verified adapter directory supplied by the Runtime.
+const require = createRequire(modulePath);
+const { OnlineRecognizer } = require('./sherpa-onnx-node');
 const recognizer = new OnlineRecognizer({
   featConfig: { sampleRate: 16000, featureDim: 80 },
   modelConfig: { transducer: { encoder, decoder, joiner }, tokens, numThreads: 2, provider: 'cpu' },

@@ -50,7 +50,10 @@ export function registerSpeechInput(
   adapters: SpeechInputAdapters = {},
 ) {
   const sampleRate = (config: SpeechConnection) =>
-    adapters.sampleRate?.(config) ?? (speechProvider(config.baseUrl) === 'openai' ? 24000 : 16000);
+    config.local
+      ? 16000
+      : (adapters.sampleRate?.(config) ??
+        (speechProvider(config.baseUrl) === 'openai' ? 24000 : 16000));
   const supportsRealtime = (config: SpeechConnection) =>
     adapters.supportsRealtime?.(config) ??
     Boolean(
@@ -87,7 +90,7 @@ export function registerSpeechInput(
     },
     { once: true },
   );
-  settings.onDeviceSelected((owner) => {
+  settings.onSpeechChanged((owner) => {
     for (const [id, item] of captures) if (item.owner === owner) close(id);
   });
   const touch = (capture: Capture) => {
@@ -113,12 +116,17 @@ export function registerSpeechInput(
         return {
           body: {
             dictation: true,
-            realtime: device.provider === 'macos' || device.model === 'zipformer',
+            realtime: true,
             sampleRate: 16000,
             device,
           },
         };
       if (!(await settings.available())) return { body: { dictation: false, realtime: false } };
+      const localModel = await settings.localModel();
+      if (localModel)
+        return {
+          body: { dictation: true, realtime: localModel === 'zipformer', sampleRate: 16000 },
+        };
       const config = await settings.connection();
       return {
         body: {
@@ -218,8 +226,17 @@ export function registerSpeechInput(
         throw new ApplicationError('too_large', 'Recording exceeds five minutes');
       }
       capture.sequence++;
-      if (capture.stream) capture.stream.push(bytes);
-      else capture.pcm.push(bytes);
+      if (capture.stream) {
+        capture.busy = true;
+        try {
+          await capture.stream.push(bytes);
+        } catch (error) {
+          close(input.id);
+          throw error;
+        } finally {
+          capture.busy = false;
+        }
+      } else capture.pcm.push(bytes);
       return { body: { text: capture.stream?.text() ?? '' } };
     },
   });
@@ -309,7 +326,7 @@ export function registerSpeechOutput(
       files.delete(id);
     }
   };
-  settings.onDeviceSelected((owner) => {
+  settings.onSpeechChanged((owner) => {
     for (const [id, item] of files) if (item.owner === owner) close(id);
   });
   api.signal.addEventListener(
@@ -337,12 +354,15 @@ export function registerSpeechOutput(
         .extend({
           text: z.string().trim().min(1).max(4096),
           preview: z
-            .object({
-              baseUrl: z.string(),
-              model: z.string(),
-              voice: z.string(),
-              apiKey: z.string().optional(),
-            })
+            .union([
+              z.strictObject({ local: z.literal(true), model: z.enum(['vits', 'kokoro']) }),
+              z.object({
+                baseUrl: z.string(),
+                model: z.string(),
+                voice: z.string(),
+                apiKey: z.string().optional(),
+              }),
+            ])
             .optional(),
         })
         .parse(body);

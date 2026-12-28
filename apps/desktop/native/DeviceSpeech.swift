@@ -116,108 +116,48 @@ private let invalid = HarnessSetupError(code: "speech_session_invalid")
 }
 #endif
 
-let speechSandboxDiagnostic = "sandbox-exec: sandbox_apply:"
-let speechSandboxFailure = HarnessSetupError(code: "speech_sandbox_failed")
-
-// Reuse the desktop's cancellable command runner. No executable path comes from the renderer.
-private func runSpeech(_ executable: String, _ arguments: [String], stdin: Data? = nil) async throws -> String {
-    let systemVoice = executable == "/usr/bin/say"
-    let result = try await DesktopCommand.command("/usr/bin/sandbox-exec",
-        ["-p", "(version 1)(allow default)(deny network*)", executable] + arguments,
-        env: ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": try DesktopTemporaryDirectory.resolve().path],
-        input: stdin, mergeError: systemVoice || arguments == ["--help"], cancellable: true, timeoutSeconds: 150)
-    // EX_OSERR alone can also come from the command after the sandbox was applied.
-    if result.code == EX_OSERR, result.output.hasPrefix(speechSandboxDiagnostic) {
-        throw speechSandboxFailure
+// Keep the original "say" setting and voice names readable on upgrade. The
+// system synthesizer writes PCM without starting a shell or a network client.
+@MainActor private func synthesize(_ device: [String: Any], text: String) async throws -> Data {
+    guard device["provider"] as? String == "macos", device["model"] as? String == "say",
+          let name = device["voice"] as? String,
+          let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.name == name }) else { throw missing }
+    let speaker = AVSpeechSynthesizer()
+    let utterance = AVSpeechUtterance(string: text)
+    utterance.voice = voice
+    let stream = AsyncThrowingStream<AVAudioPCMBuffer, Error>.makeStream()
+    speaker.write(utterance) { buffer in
+        guard let pcm = buffer as? AVAudioPCMBuffer else { stream.continuation.finish(throwing: missing); return }
+        if pcm.frameLength == 0 { stream.continuation.finish() }
+        else { stream.continuation.yield(pcm) }
     }
-    guard result.code == 0, !result.timedOut else { throw missing }
-    return result.output
-}
-
-private func withWave<T>(_ operation: (URL) async throws -> T) async throws -> T {
-    let directory = try DesktopTemporaryDirectory.resolve().appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-    defer { try? FileManager.default.removeItem(at: directory) }
-    return try await operation(directory.appendingPathComponent("speech.wav"))
-}
-
-@MainActor private final class SherpaTranscription: DeviceTranscription {
-    let engine: SherpaModel
-    let executable: String
-    var pcm = Data()
-    init(_ model: SherpaModel) throws { engine = model; executable = try model.executable() }
-    func push(_ data: Data) throws -> String { pcm.append(data); return "" }
-    func cancel() { pcm.removeAll() }
-    func finish() async throws -> String {
-        try await withWave { url in
-            let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-            var paths: [String] = []
-            for range in engine.waveRanges(bytes: pcm.count) {
-                try Task.checkCancellation()
-                let target = url.deletingLastPathComponent().appendingPathComponent("\(paths.count).wav")
-                let count = AVAudioFrameCount(range.count / 2)
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count),
-                      let samples = buffer.int16ChannelData?[0] else { throw invalid }
-                buffer.frameLength = count
-                pcm.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: range.count), from: range)
-                try autoreleasepool {
-                    let file = try AVAudioFile(forWriting: target, settings: format.settings, commonFormat: .pcmFormatInt16, interleaved: true)
-                    try file.write(from: buffer)
-                }
-                paths.append(target.path)
-            }
-            let json = try await runSpeech(executable, engine.arguments + paths)
-            struct Result: Decodable { let text: String }
-            let lines = json.split(separator: "\n")
-            guard lines.count == paths.count else { throw missing }
-            return try lines.map { try JSONDecoder().decode(Result.self, from: Data($0.utf8)).text }
-                .filter { !$0.isEmpty }.joined(separator: " ")
+    defer { speaker.stopSpeaking(at: .immediate); stream.continuation.finish() }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("speech.wav")
+    var output: AVAudioFile?
+    var bytes = 0
+    for try await pcm in stream.stream {
+        try Task.checkCancellation()
+        if output == nil {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: pcm.format.sampleRate, AVNumberOfChannelsKey: pcm.format.channelCount,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+            output = try AVAudioFile(forWriting: file, settings: settings, commonFormat: pcm.format.commonFormat,
+                                     interleaved: pcm.format.isInterleaved)
         }
+        bytes += Int(pcm.frameLength) * Int(pcm.format.channelCount) * 2
+        guard bytes <= 24 * 1024 * 1024 else { throw invalid }
+        try output?.write(from: pcm)
     }
-}
-
-private func systemVoices() async throws -> [String] {
-    let output = try await runSpeech("/usr/bin/say", ["-v", "?"])
-    return output.split(separator: "\n").compactMap { line in
-        guard let range = line.range(of: #"\s+[a-z]{2,3}_[A-Z]{2}\s+"#, options: .regularExpression) else { return nil }
-        return String(line[..<range.lowerBound])
-    }
-}
-
-private func synthesize(_ device: [String: Any], text: String, engines: SpeechEngines?) async throws -> Data {
-    try await withWave { url in
-        switch device["provider"] as? String {
-        case "macos":
-            // say silently uses the default voice for unknown names.
-            guard device["model"] as? String == "say", let voice = device["voice"] as? String,
-                  try await systemVoices().contains(voice) else { throw missing }
-            _ = try await runSpeech("/usr/bin/say", ["-v", voice, "-o", url.path, "--file-format=WAVE",
-                "--data-format=LEI16@22050", "-f", "-"], stdin: Data(text.utf8))
-        case "sherpa":
-            let engine = try SherpaModel(device, tts: true, engines: engines)
-            let executable = try engine.executable()
-            if engine.arguments.contains(where: { $0.hasPrefix("--vits-data-dir=") }) {
-                try engine.validateVitsFrontend(help: await runSpeech(executable, ["--help"]))
-            }
-            _ = try await runSpeech(executable, engine.arguments + ["--output-filename=" + url.path, "--", text])
-        default: throw invalid
-        }
-        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 44, size <= 24 * 1024 * 1024 else { throw missing }
-        let audio = try Data(contentsOf: url)
-        guard audio.starts(with: "RIFF".utf8), audio[8..<12].elementsEqual("WAVE".utf8) else { throw missing }
-        return audio
-    }
+    try Task.checkCancellation()
+    output = nil
+    guard bytes > 0 else { throw missing }
+    return try Data(contentsOf: file)
 }
 
 @MainActor final class DeviceSpeech {
-    private let engines: SpeechEngines?
-    private let resources: SpeechResources?
-
-    init(root: URL? = nil) {
-        engines = root.map { SpeechEngines(root: $0) }
-        resources = root.map { SpeechResources(root: $0) }
-    }
-
     private var capture: (id: String, stream: any DeviceTranscription, bytes: Int, sequence: Int)?
     private var finishing: Task<String, Error>?
     private var output: (id: String, task: Task<Data, Error>)?
@@ -240,7 +180,6 @@ private func synthesize(_ device: [String: Any], text: String, engines: SpeechEn
         capture = nil
     }
     func stop() {
-        resources?.stop()
         cancelCapture()
         output?.task.cancel()
         output = nil
@@ -256,11 +195,8 @@ private func synthesize(_ device: [String: Any], text: String, engines: SpeechEn
             #if compiler(>=6.2)
             if #available(macOS 26, *) { dictation = true }
             #endif
-            return ["sherpa": resources != nil, "dictation": dictation, "voices": true]
-        case "/resources/status", "/resources/install", "/resources/choose":
-            guard let resources, let path = input["path"] as? String else { throw invalid }
-            return try await resources.request(path, body: body)
-        case "/voices": return try await systemVoices()
+            return ["dictation": dictation, "voices": true]
+        case "/voices": return AVSpeechSynthesisVoice.speechVoices().map(\.name)
         case "/capture/start":
             cancelCapture()
             let ticket = generation
@@ -273,10 +209,6 @@ private func synthesize(_ device: [String: Any], text: String, engines: SpeechEn
                 #else
                 throw HarnessSetupError(code: "speech_requires_macos26")
                 #endif
-            case "sherpa":
-                let model = try SherpaModel(device, tts: false, engines: engines)
-                if model.name == "zipformer" { stream = try ZipformerTranscription(model) }
-                else { stream = try SherpaTranscription(model) }
             default: throw invalid
             }
             guard ticket == generation else { stream.cancel(); throw invalid }
@@ -312,7 +244,7 @@ private func synthesize(_ device: [String: Any], text: String, engines: SpeechEn
             guard let id, UUID(uuidString: id) != nil, let text = body["text"] as? String,
                   !text.isEmpty, text.utf16.count <= 4096, !text.contains("\0") else { throw invalid }
             output?.task.cancel()
-            let task = Task { try await synthesize(device, text: text, engines: self.engines) }
+            let task = Task { try await synthesize(device, text: text) }
             output = (id, task)
             defer { if output?.task == task { output = nil } }
             let audio = try await task.value

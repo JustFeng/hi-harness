@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const sherpa = z.strictObject({
+export const sherpa = z.strictObject({
   provider: z.literal('sherpa'),
   model: z.enum(['sense-voice', 'zipformer', 'whisper-base', 'whisper-small', 'vits', 'kokoro']),
   path: z
@@ -21,7 +21,7 @@ const voice = z.strictObject({
   voice: z.string().trim().min(1).max(128),
 });
 
-export const deviceSpeech = z.union([sherpa, system, voice]);
+export const deviceSpeech = z.union([sherpa, sherpa.omit({ path: true }), system, voice]);
 export type DeviceSpeech = z.infer<typeof deviceSpeech>;
 export type DeviceProvider = DeviceSpeech['provider'];
 export function deviceModelKind(config: DeviceSpeech) {

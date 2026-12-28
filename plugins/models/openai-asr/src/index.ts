@@ -30,14 +30,14 @@ export const audioPlugin: PluginDefinition = {
     contractVersion: 1,
     implementation: 'implemented',
     name: '语音转写',
-    description: '使用在线服务或设备上的离线模型听写或实时转写到输入框。',
+    description: '使用本机语音、Runtime 本地模型或云端 API 听写或实时转写到输入框。',
     localization: {
       defaultLocale: 'zh-CN',
       translations: {
         en: {
           name: 'Speech transcription',
           description:
-            'Dictate or transcribe live into the composer with online or on-device models.',
+            'Dictate or transcribe live using this device, a local Runtime model or a cloud API.',
         },
       },
     },
@@ -135,7 +135,8 @@ export const audioPlugin: PluginDefinition = {
       },
       async () =>
         (await settings.available()) &&
-        speechProvider((await settings.connection()).baseUrl) === 'openai',
+        (!!(await settings.localModel()) ||
+          speechProvider((await settings.connection()).baseUrl) === 'openai'),
     );
   },
 };

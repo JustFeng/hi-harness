@@ -289,17 +289,7 @@ export function PluginSurface({
             speechPlugin && {
               deviceSpeech: async (path, body) => {
                 assertActive();
-                if (
-                  ![
-                    '/providers',
-                    '/voices',
-                    '/speech/start',
-                    '/speech/cancel',
-                    '/resources/status',
-                    '/resources/choose',
-                    '/resources/install',
-                  ].includes(path)
-                )
+                if (!['/providers', '/voices', '/speech/start', '/speech/cancel'].includes(path))
                   throw new Error('unsupported');
                 return requestDeviceSpeech(path, body);
               },

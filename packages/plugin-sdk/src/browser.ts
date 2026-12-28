@@ -1,4 +1,7 @@
-export type { DeviceSpeech } from './device-speech.js';
+export type DeviceSpeech = Extract<
+  import('./device-speech.js').DeviceSpeech,
+  { provider: 'macos' }
+>;
 export { mediaModelForm } from './media-model-form.js';
 import type {
   ChannelConnectionView,

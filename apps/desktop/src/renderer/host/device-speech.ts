@@ -42,12 +42,6 @@ export function deviceSpeechError(error: unknown, device?: DeviceSpeech) {
           language: device.language,
         });
       return t('desktop.speech.deviceFailed');
-    case 'speech_engine_missing':
-      return t('desktop.speech.engineMissing');
-    case 'speech_model_invalid':
-      return t('desktop.speech.modelInvalid');
-    case 'speech_vits_lexicon_required':
-      return t('desktop.speech.vitsLexicon');
     case 'microphone_permission_denied':
     case 'microphone_unavailable':
       return t('desktop.speech.permissionFailed');
