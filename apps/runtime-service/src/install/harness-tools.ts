@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
+  ApplicationError,
   installableHarnessKinds,
   pluginPackageSpec,
   isInstallableHarnessKind,
@@ -10,6 +11,7 @@ import {
   type InstallableHarnessKind,
 } from '@hi-harness/contracts';
 import { execFile, spawn } from 'node:child_process';
+import { timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -38,7 +40,9 @@ import {
   validateCodexUpdate,
   distributionCodex,
   distributionPolicy,
-  findWindowsCodex,
+  isCodexExe,
+  windowsAppxCodexCommands,
+  windowsNpmCodexCommands,
   usableCodexVersion,
   versionForStatus,
   selectCodexRelease,
@@ -648,6 +652,7 @@ export function createHarnessInstallations(
     now?: () => number;
     probeCacheTtlMs?: number;
     darwinLoginPathDirs?: () => Promise<string[]>;
+    windowsCodexPickerToken?: string;
   } = {},
 ) {
   const now = options.now ?? Date.now;
@@ -686,7 +691,10 @@ export function createHarnessInstallations(
     let changed = false;
     await updatePrivateTextFile(selectionFile, (current) => {
       const previous = parseSelection(current);
-      changed = previous.selected !== path;
+      // A previously selected executable may have been repaired while a fallback was running.
+      changed =
+        previous.selected !== path ||
+        (windows && previous.lastVerified !== undefined && previous.lastVerified !== path);
       return JSON.stringify({ ...previous, selected: path });
     });
     return changed;
@@ -850,7 +858,12 @@ export function createHarnessInstallations(
       '/opt/homebrew/bin',
       '/usr/local/bin',
     ];
-    const directories = new Set(dirs.filter(isAbsolute));
+    const directories = new Set(
+      (windows && kind === 'codex'
+        ? dirs.map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
+        : dirs
+      ).filter(isAbsolute),
+    );
     for (const dir of directories) {
       for (const binaryName of binaryNames) yield* executableEntries(dir, binaryName);
       if (windows && kind === 'openclaw')
@@ -890,8 +903,9 @@ export function createHarnessInstallations(
         };
     }
     if (kind === 'codex' && windows) {
-      const command = await findWindowsCodex('');
-      if (command) yield direct(command);
+      for (const command of windowsNpmCodexCommands(directories)) yield direct(command);
+      if (!signal?.aborted)
+        for (const command of await windowsAppxCodexCommands()) yield direct(command);
     }
     if (process.platform === 'darwin') {
       const shellDirs = await darwinLoginPathDirs(home, signal);
@@ -1043,20 +1057,25 @@ export function createHarnessInstallations(
     transport?: 'http' | 'acp',
   ) {
     if (kind !== 'codex') return find(kind, versionOnly, signal, transport);
+    // A version-only Windows shim or incomplete package must not mask a usable installation.
+    if (windows) versionOnly = false;
     if (signal) return find(kind, versionOnly, signal);
-    if (versionOnly)
-      return (inspectingCodex ??= find(kind, true).finally(() => {
-        inspectingCodex = undefined;
-      }));
-    return (findingCodex ??= find(kind).finally(() => {
-      findingCodex = undefined;
-    }));
+    const existing = versionOnly ? inspectingCodex : findingCodex;
+    if (existing) return existing;
+    const task = find(kind, versionOnly).finally(() => {
+      if (inspectingCodex === task) inspectingCodex = undefined;
+      if (findingCodex === task) findingCodex = undefined;
+    });
+    if (versionOnly) inspectingCodex = task;
+    else findingCodex = task;
+    return task;
   }
   async function* installedEntries(kind: InstallKind, signal?: AbortSignal) {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
     for await (const entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
+      if (windows && kind === 'codex' && !/\.exe$/i.test(entry.command)) continue;
       const key = JSON.stringify(entry);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1079,6 +1098,7 @@ export function createHarnessInstallations(
     signal?: AbortSignal,
     transport?: 'http' | 'acp',
   ): Promise<Found | undefined> {
+    const generation = probeGeneration;
     let unsupported: Found | undefined;
     for await (const entry of installedEntries(kind, signal)) {
       const result = await cachedProbe(kind, entry, versionOnly, signal);
@@ -1093,7 +1113,9 @@ export function createHarnessInstallations(
         if (transport && openCodeTransport(version) !== transport) continue;
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
-            JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
+            generation !== probeGeneration && current !== undefined
+              ? current
+              : JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
           );
         }
         return { ...entry, version };
@@ -1143,19 +1165,16 @@ export function createHarnessInstallations(
     if (!result || result.unsupportedOpenCode) throw new Error('harness_install_probe_failed');
     return result;
   }
-  async function codexCandidates() {
-    const seen = new Set<string>();
-    const entries: Entry[] = [];
-    for await (const entry of candidates('codex')) {
-      if (
-        !seen.has(entry.command) &&
-        !entry.args.length &&
-        (await isLocalExecutableFile(entry.command))
-      ) {
-        seen.add(entry.command);
-        entries.push(entry);
-      }
+  async function knownCodexPath(path: string) {
+    for await (const entry of installedEntries('codex')) {
+      if (!entry.args.length && entry.command === path) return true;
     }
+    return false;
+  }
+  async function codexCandidates() {
+    const entries: Entry[] = [];
+    for await (const entry of installedEntries('codex'))
+      if (!entry.args.length) entries.push(entry);
     const results = await Promise.allSettled(
       entries.map(async (entry) => {
         const version = await probe('codex', entry);
@@ -1229,12 +1248,27 @@ export function createHarnessInstallations(
         restartRequired: false,
       };
     },
-    async selectCodex(path: string) {
+    async selectCodex(path: string, pickerToken?: string) {
       if (attempts.get('codex')?.active) throw new Error('harness_install_in_progress');
-      if (!(await codexCandidates()).some((entry) => entry.command === path))
-        throw new Error('harness_unknown_entry');
+      // Management permission alone allows selecting discovered entries only.
+      const expected = options.windowsCodexPickerToken;
+      const approved =
+        pickerToken === undefined
+          ? await knownCodexPath(path)
+          : expected &&
+            /^[a-f0-9]{64}$/.test(expected) &&
+            /^[a-f0-9]{64}$/.test(pickerToken) &&
+            timingSafeEqual(Buffer.from(expected), Buffer.from(pickerToken)) &&
+            selectedHarnesses().includes('codex') &&
+            (await isCodexExe(path));
+      if (!approved || !(await usableCodexVersion(path)))
+        throw new ApplicationError('invalid_request', 'harness_unknown_entry');
+      if (attempts.get('codex')?.active) throw new Error('harness_install_in_progress');
+      const changed = await saveSelection(path);
       clearProbeCache();
-      return saveSelection(path);
+      // New sessions must not join a discovery that started before the selection was saved.
+      findingCodex = inspectingCodex = undefined;
+      return changed;
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);

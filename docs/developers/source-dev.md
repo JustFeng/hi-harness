@@ -196,6 +196,8 @@ Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runti
 
 The Windows installer starts its own Runtime Service. On first launch, enter a display name to continue with a local account. A desktop account sign-in is optional.
 
+The Windows Runtime looks for the native `codex.exe` in global npm installations, including the platform package under `@openai/codex/node_modules`. It never runs `codex.cmd`. To test manual selection, open **Settings → Runtime → Codex → Choose Codex CLI file** in the installed app with management access. The button remains available with no detected CLI. The Runtime checks the version, companion tools and app server before saving the path. A failed check leaves the current CLI in place. Start a new conversation to use the selected executable while existing tasks finish on the previous one. A client connected to an external Runtime cannot browse local executables.
+
 ## Build and start the Runtime Service
 
 Run `pnpm build:runtime` and copy the entire `.runtime/products/runtime/` directory, preserving symbolic links, to a machine with the same operating system and architecture. It contains Node.js, the selected Harness plugins, and the distribution's resources.

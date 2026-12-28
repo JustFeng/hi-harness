@@ -47,6 +47,8 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
     ['runtime', 'error'],
+    ['runtime', 'windows-codex-local'],
+    ['runtime', 'windows-codex-external'],
     ['runtime', 'antigravity'],
     ['runtime', 'claude-code'],
     ['onboarding', 'claude-code'],

@@ -59,7 +59,7 @@ export interface GatewayServices {
       context: RequestContext,
       selectedOnly?: boolean,
     ): Promise<import('@hi-harness/contracts').CodexInstallationStatus>;
-    configureCodex(action: 'select' | 'update', value: string): Promise<void>;
+    configureCodex(action: 'select' | 'update', value: string, pickerToken?: string): Promise<void>;
     status(
       kind?: import('@hi-harness/contracts').InstallableHarnessKind,
       canManage?: boolean,

@@ -272,7 +272,15 @@ export async function routeRuntime(
         const value = await input();
         if (typeof value.value !== 'string' || value.value.length > 4096)
           throw new ChannelError('invalid_input');
-        await service.configureCodex(parts[3], value.value);
+        const pickerToken = value.pickerToken;
+        if (
+          pickerToken !== undefined &&
+          (parts[3] !== 'select' ||
+            typeof pickerToken !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(pickerToken))
+        )
+          throw new ChannelError('invalid_input');
+        await service.configureCodex(parts[3], value.value, pickerToken);
         send({});
         return true;
       }

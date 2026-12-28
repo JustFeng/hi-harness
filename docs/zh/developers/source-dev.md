@@ -196,6 +196,8 @@ Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。�
 
 Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼即可使用本地账号继续。桌面账号登录是可选的。
 
+Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@openai/codex/node_modules` 下的平台包，不会执行 `codex.cmd`。验证手动选择时，使用具有管理权限的账号，在安装版中打开「设置 → Runtime → Codex → 选择 Codex CLI 文件」。即使未检测到 CLI，也能使用此按钮。Runtime 验证版本、配套工具和 app-server 后才保存路径。验证失败时保留当前 CLI。切换后，新会话使用选中的程序，正在运行的任务继续使用原进程。连接外部 Runtime 的客户端不能浏览本机可执行文件。
+
 ## 构建并启动运行服务
 
 运行 `pnpm build:runtime`，将整个 `.runtime/products/runtime/` 目录复制到操作系统和架构相同的机器上，保留符号链接。目录中包含 Node.js、选定的 Harness 插件和发行资源。

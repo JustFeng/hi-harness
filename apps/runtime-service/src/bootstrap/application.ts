@@ -2910,10 +2910,10 @@ async function startWithProvider(
             ? { ...status, pendingPath: status.runningPath, runningPath: active }
             : status;
         },
-        async configureCodex(action, value) {
+        async configureCodex(action, value, pickerToken) {
           const changed =
             action === 'select'
-              ? await installs.selectCodex(value)
+              ? await installs.selectCodex(value, pickerToken)
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
