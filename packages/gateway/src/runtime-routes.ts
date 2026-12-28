@@ -545,11 +545,15 @@ export async function routeRuntime(
   if (services.models && parts[0] === 'v1' && parts[1] === 'model-configurations') {
     if (parts.length === 3 && request.method === 'POST') {
       if (parts[2] === 'discover-gpt') {
+        const { includeNames, ...value } = await input();
+        if (includeNames !== undefined && typeof includeNames !== 'boolean')
+          throw new ChannelError('invalid_input');
+        const credential =
+          value as unknown as import('@hi-harness/contracts').ModelCatalogCredential;
         send(
-          await services.models.discoverGptModels(
-            context,
-            (await input()) as unknown as import('@hi-harness/contracts').ModelCatalogCredential,
-          ),
+          includeNames
+            ? await services.models.discoverModelCatalog(context, credential)
+            : await services.models.discoverGptModels(context, credential),
         );
         return true;
       }

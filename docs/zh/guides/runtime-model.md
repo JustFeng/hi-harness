@@ -25,7 +25,9 @@
 
 ## 添加自定义模型
 
-使用 Codex 或 Pi 时，打开 **设置 → 模型设置**，在 **自定义模型** 旁点 **管理 → 添加模型**。填写服务的基础 URL、协议和准确的模型标识符，按提供方要求填写凭据，再取一个容易辨认的显示名称。示例的显示名称为 **Release assistant**，模型标识符为 **release-assistant**。图中服务地址仅供示意。
+使用 Codex 或 Pi 时，打开 **设置 → 模型设置**，在 **自定义模型** 旁点 **管理 → 添加模型**。选择供应商并填写 API Key。使用自定义服务时，填写服务地址，按提示选择协议。点 **验证 Key 并获取模型**，选择模型并保存。
+
+模型列表支持 OpenAI 的 `data[].id` 和 Codex 的 `models[].slug`。如果供应商提供了 `display_name`，下拉列表会同时显示名称和标识符。下图的 **Release assistant** 在请求中使用的标识符为 `release-assistant`。图中服务地址仅供示意。
 
 ![自定义模型列表显示 Release assistant、模型标识符、Chat Completions 协议和服务地址。](../../assets/model/example.png)
 

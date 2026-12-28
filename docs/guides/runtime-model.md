@@ -25,7 +25,9 @@ In chat, type `@` to browse conversations from a reference source. If the Codex 
 
 ## Add a custom model
 
-For Codex or Pi, open **Settings → Models**. Next to **Custom models**, click **Manage → Add model**. Enter the provider’s base URL, protocol, and exact model identifier. Use the credentials issued for that provider if required. Give the entry a recognizable display name. In the example below the display name is **Release assistant** and the model identifier is **release-assistant**. The example domain is illustrative.
+For Codex or Pi, open **Settings → Models**. Next to **Custom models**, click **Manage → Add model**. Choose the provider, enter the API key and, for a custom service, enter the base URL and choose the protocol if prompted. Click **Verify key and get models**, then select a model and save it.
+
+The list accepts OpenAI model IDs (`data[].id`) and Codex slugs (`models[].slug`). If the provider supplies a `display_name`, the picker shows it alongside the ID. For example, **Release assistant** below uses `release-assistant` in requests. The example domain is illustrative.
 
 ![Custom models shows Release assistant, its model ID, Chat Completions protocol and a sample provider address.](../assets/model/example.png)
 
