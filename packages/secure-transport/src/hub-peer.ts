@@ -5,9 +5,12 @@ export interface HubIceServer {
   credential?: string;
 }
 export type HubPeerFactory = (iceServers: HubIceServer[]) => Promise<unknown>;
+export type HubPath = 'probing' | 'p2p' | 'udp' | 'tcp' | 'relay' | 'fallback' | 'quality';
 export interface HubPeerOptions {
   createHubPeer?: HubPeerFactory;
   forceHubRelay?: boolean;
+  /** Actual client path, independent of the configured relay preference. */
+  onHubPathChange?: (path: HubPath) => void;
 }
 
 export function isHubStunUrl(value: unknown): value is string {

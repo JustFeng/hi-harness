@@ -435,6 +435,8 @@ export async function createSecureTransport({
       // Optional Hub control stream could not open. The relay RPC session remains usable.
       control.close();
     }
+  } else if (channel.kind === 'hub_relay') {
+    hubPeer?.onHubPathChange?.('relay');
   }
   const { chat, sync } = forAgent(agentId);
   return {

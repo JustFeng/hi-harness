@@ -469,6 +469,24 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(state.phase, 'connected');
       assert.equal(attempts.length, 0);
       const forced = state.session;
+      assert.equal(state.hubPath, 'relay');
+      assert.equal(state.forceHubRelayFor('local'), true);
+      upsertSavedProfile({
+        ...forced.profile,
+        profileId: 'travel::a',
+        runtimeId: 'travel',
+        hostName: 'Travel Mac',
+        isActive: false,
+      });
+      await act(async () => assert.equal(await state.setForceHubRelay(false, 'travel'), true));
+      assert.equal(state.forceHubRelayFor('travel'), false);
+      assert.equal(state.forceHubRelayFor('local'), true);
+      assert.equal(state.session.transport, forced.transport);
+      await act(async () => assert.equal(await state.setForceHubRelay(false, null), true));
+      assert.equal(state.forceHubRelayFor('local'), true);
+      assert.equal(state.forceHubRelayFor(null), false);
+      assert.equal(state.session.transport, forced.transport);
+      await act(async () => assert.equal(await state.setForceHubRelay(true, 'travel'), true));
       state.appState.setDraft('main', 'unsent');
       await setForceRelay(false);
       assert.equal(state.session.epoch, forced.epoch);
@@ -490,6 +508,9 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
       await restore();
       assert.equal(state.phase, 'connected');
+      assert.equal(state.forceHubRelayFor('local'), false);
+      assert.equal(state.forceHubRelayFor('travel'), true);
+      assert.equal(state.hubPath, 'relay');
       assert.equal(attempts.length, 3);
       const endpoint = '127.0.0.1:' + relay.stunPort;
       for (const { iceServers } of attempts.slice(1)) {

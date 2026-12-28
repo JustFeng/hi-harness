@@ -6,7 +6,8 @@ import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { loginId, type SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
-import { RemoteStatusDot, remoteStatusKey } from './RemoteStatusDot';
+import { RemoteStatusDot, remoteStatusKey, hubPathKey } from './RemoteStatusDot';
+import { HubRelaySwitch } from './HubRelaySwitch';
 import { ListRow, SectionHeader } from '../../ui';
 
 export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'short' = 'full') {
@@ -34,6 +35,13 @@ export function SavedLogins({ syncState }: { syncState?: SyncState }) {
   return (
     <View>
       <SectionHeader label={t('connect.savedRuntimes')} />
+      {profiles.some((profile) => profile.transportKind === 'hub') && (
+        <Text
+          style={[theme.typography.meta, { color: theme.colors.inkMuted, paddingHorizontal: 4 }]}
+        >
+          {t('connect.runtimeRelayHint')}
+        </Text>
+      )}
       {[...accounts].map(([id, methods]) => {
         const account = methods[0]!;
         const name = account.hostName || account.endpoint;
@@ -81,10 +89,12 @@ function SavedMethod({
 }) {
   const { t } = useLocale();
   const { theme } = useTheme();
-  const { switchProfile, removeProfile } = useConnection();
+  const { switchProfile, removeProfile, hubPath } = useConnection();
   const row = useRef<SwipeableMethods>(null);
   const method = t(methodLabel(profile, 'short'));
   const title = selected ? t('connect.currentMethod', { method }) : method;
+  const hub = profile.transportKind === 'hub';
+  const status = t(hub ? hubPathKey(state, hubPath) : remoteStatusKey(state));
   const label = [accountTitle, method, profile.endpoint].join('\n');
   const confirm = () => {
     row.current?.close();
@@ -135,31 +145,40 @@ function SavedMethod({
         </Pressable>
       )}
     >
-      <View
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel={label + ', ' + t(remoteStatusKey(state))}
-        accessibilityState={{ selected }}
-        accessibilityActions={[{ name: 'activate' }, { name: 'delete', label: t('common.delete') }]}
-        onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-          if (actionName === 'delete') confirm();
-          else if (actionName === 'activate') select();
-        }}
-      >
-        <ListRow
-          leading={<RemoteStatusDot state={state} />}
-          title={title}
-          subtitle={profile.endpoint}
-          selected={selected}
-          showChevron={!selected}
-          onPress={select}
-        />
+      <View style={styles.method}>
+        <View
+          style={styles.login}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={label + ', ' + status}
+          accessibilityState={{ selected }}
+          accessibilityActions={[
+            { name: 'activate' },
+            { name: 'delete', label: t('common.delete') },
+          ]}
+          onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+            if (actionName === 'delete') confirm();
+            else if (actionName === 'activate') select();
+          }}
+        >
+          <ListRow
+            leading={<RemoteStatusDot state={state} path={hub && selected ? hubPath : undefined} />}
+            title={title}
+            subtitle={hub ? status + '\n' + profile.endpoint : profile.endpoint}
+            selected={selected}
+            showChevron={!selected && !hub}
+            onPress={select}
+          />
+        </View>
+        {hub && <HubRelaySwitch profile={profile} />}
       </View>
     </Swipeable>
   );
 }
 
 const styles = StyleSheet.create({
+  method: { flexDirection: 'row', alignItems: 'center' },
+  login: { flex: 1 },
   group: { paddingHorizontal: 4, paddingTop: 10 },
   remove: { minWidth: 84, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
 });

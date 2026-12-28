@@ -27,7 +27,11 @@ import {
   type DirectTlsTrust,
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
-import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
+import {
+  parseMobilePairingUri,
+  type HubPath,
+  type Identity,
+} from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
 import type { MobileNoticeKind } from '@hi-harness/contracts';
 import { attachAndroidExecutor } from './android-executor';
@@ -125,7 +129,9 @@ export interface ConnectionContextValue {
   readonly failure: ConnectionFailure | null;
   readonly appState: MobileAppStateStore;
   readonly forceHubRelay: boolean;
-  setForceHubRelay(enabled: boolean): Promise<boolean>;
+  readonly hubPath: HubPath;
+  forceHubRelayFor(runtimeId: string | null): boolean;
+  setForceHubRelay(enabled: boolean, runtimeId?: string | null): Promise<boolean>;
   pairWithUri(uri: string): Promise<boolean>;
   loginManually(input: {
     baseUrl: string;
@@ -158,8 +164,17 @@ export interface ConnectionContextValue {
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
-const forceHubRelayKey = 'force_hub_relay';
-const readForceHubRelay = () => readPreference(forceHubRelayKey) === '1';
+// The old device preference remains the default for newly paired Runtimes.
+const relayKey = (id: string | null) => (id === null ? 'force_hub_relay' : 'force_hub_relay:' + id);
+function readForceHubRelay(id: string | null) {
+  const saved = readPreference(relayKey(id));
+  return (saved ?? (id === null ? null : readPreference(relayKey(null)))) === '1';
+}
+function saveRelayPreference(id: string | null, enabled: boolean) {
+  const value = enabled ? '1' : '0';
+  writePreference(relayKey(id), value);
+  return readPreference(relayKey(id)) === value;
+}
 
 function detectDevicePlatform(): 'ios' | 'android' {
   return Platform.OS === 'ios' ? 'ios' : 'android';
@@ -185,6 +200,7 @@ function scopedTransportFor(
   credential: string | Identity,
   agentId?: string,
   signal?: AbortSignal,
+  onHubPathChange?: (path: HubPath) => void,
 ) {
   if ('hostId' in profile) {
     if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
@@ -198,7 +214,11 @@ function scopedTransportFor(
                 ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
                 : {}),
             }
-          : { relayUrl: profile.endpoint, forceHubRelay: !!agentId && readForceHubRelay() }),
+          : {
+              relayUrl: profile.endpoint,
+              forceHubRelay: !!agentId && readForceHubRelay(profile.runtimeId),
+              ...(onHubPathChange ? { onHubPathChange } : {}),
+            }),
         hostId: profile.hostId,
         hostSignPublic: profile.hostSignPublic,
         deviceIdentity: credential,
@@ -304,7 +324,18 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [isOfflineBrowsing, setIsOfflineBrowsing] = useState(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState(true);
   const [foregroundCount, setForegroundCount] = useState(0);
-  const [forceHubRelay, setRelayPreference] = useState(readForceHubRelay);
+  const [hubPath, setHubPath] = useState<HubPath>('relay');
+  const activeHub = session?.profile.transportKind === 'hub' ? session.profile.runtimeId : null;
+  const forceHubRelayFor = useMemo(() => {
+    const defaultRelay = readForceHubRelay(null);
+    const modes = new Map<string, boolean>();
+    for (const p of profiles) {
+      if (p.transportKind === 'hub' && !modes.has(p.runtimeId))
+        modes.set(p.runtimeId, readForceHubRelay(p.runtimeId));
+    }
+    return (id: string | null) => (id === null ? defaultRelay : (modes.get(id) ?? defaultRelay));
+  }, [profiles]);
+  const forceHubRelay = forceHubRelayFor(activeHub);
 
   const abortRef = useRef<AbortController | null>(null);
   const attemptIdRef = useRef(0);
@@ -434,6 +465,9 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         credential,
         resolvedAgentId,
         signal,
+        (path) => {
+          if (attemptIdRef.current === expectedAttempt) setHubPath(path);
+        },
       );
       if (attemptIdRef.current !== expectedAttempt) {
         scopedTransport.close?.();
@@ -885,7 +919,10 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           await handleAuthInvalidated({ ...current, attempt });
           return;
         }
-        const open = async () => scopedTransportFor(current.profile, credential, agentId);
+        const open = async () =>
+          scopedTransportFor(current.profile, credential, agentId, undefined, (path) => {
+            if (isCurrent()) setHubPath(path);
+          });
         nextTransport = await open().catch((error: unknown) => {
           // A mode change starts a fresh Hub handshake without a caller abort signal.
           // Retry its deadline once, before any application request can be sent.
@@ -939,19 +976,33 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   );
 
   const setForceHubRelay = useCallback(
-    async (enabled: boolean) => {
-      if (enabled === forceHubRelay) return true;
-      const value = enabled ? '1' : '0';
-      writePreference(forceHubRelayKey, value);
-      if (readPreference(forceHubRelayKey) !== value) return false;
-      setRelayPreference(enabled);
+    async (enabled: boolean, runtimeId: string | null = activeHub) => {
+      if (enabled === readForceHubRelay(runtimeId)) return true;
+      if (runtimeId === null) {
+        // Keep previously paired Runtimes on their inherited mode when the default changes.
+        for (const profile of profiles) {
+          if (
+            profile.transportKind === 'hub' &&
+            readPreference(relayKey(profile.runtimeId)) === null &&
+            !saveRelayPreference(profile.runtimeId, forceHubRelayFor(profile.runtimeId))
+          )
+            return false;
+        }
+      }
+      if (!saveRelayPreference(runtimeId, enabled)) return false;
+      reloadProfiles();
       const current = sessionRef.current;
-      if (phase === 'connected' && current?.profile.transportKind === 'hub') {
+      if (
+        phase === 'connected' &&
+        current?.profile.transportKind === 'hub' &&
+        runtimeId === current.profile.runtimeId
+      ) {
+        setHubPath(enabled ? 'relay' : 'probing');
         await selectAgent(current.agentId, true);
       }
       return true;
     },
-    [forceHubRelay, phase, selectAgent],
+    [activeHub, profiles, forceHubRelayFor, reloadProfiles, phase, selectAgent],
   );
 
   const refreshAgents = useCallback(async () => {
@@ -1114,6 +1165,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       failure,
       appState,
       forceHubRelay,
+      hubPath,
+      forceHubRelayFor,
       setForceHubRelay,
       pairWithUri,
       loginManually,
@@ -1140,6 +1193,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       failure,
       appState,
       forceHubRelay,
+      hubPath,
+      forceHubRelayFor,
       setForceHubRelay,
       pairWithUri,
       loginManually,

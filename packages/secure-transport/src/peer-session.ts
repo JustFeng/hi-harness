@@ -48,6 +48,14 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   let finishGathering: (() => void) | undefined;
   const timeout = setTimeout(() => stop(), 4500);
   function report(next: State) {
+    if (!host && options.onHubPathChange && !degraded) {
+      if (next === 'closed' || next === 'fallback') {
+        if (state !== 'fallback' && state !== 'unsupported' && state !== 'forced')
+          options.onHubPathChange(wire ? 'fallback' : 'relay');
+      } else {
+        options.onHubPathChange(next === 'unsupported' || next === 'forced' ? 'relay' : next);
+      }
+    }
     state = next;
     host?.report(
       next,
@@ -95,6 +103,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
           () => {
             degraded = true;
             monitor?.close();
+            options.onHubPathChange?.('quality');
             send?.({ type: 'path', action: 'degraded' });
             wire?.retire();
           },
@@ -103,14 +112,23 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       wire = peerWire(dc, fail, host, quality && host ? { peerEcho: probe } : monitor);
       phase = 'active';
       resolve();
-      if (!host) return;
+      if (!host && !options.onHubPathChange) return;
       report('p2p');
       // Some implementations omit candidate statistics. Keep the protocol unknown in that case.
-      void peer.getStats().then(
+      void peer.getStats?.().then(
         (stats) => {
           if (pc !== peer || degraded) return;
+          let selected: string | undefined;
+          stats.forEach((entry) => {
+            if (entry.type === 'transport' && entry.selectedCandidatePairId)
+              selected = entry.selectedCandidatePairId;
+          });
           stats.forEach((pair) => {
-            if (pair.type !== 'candidate-pair' || !pair.nominated || pair.state !== 'succeeded')
+            if (
+              pair.type !== 'candidate-pair' ||
+              pair.state !== 'succeeded' ||
+              (selected ? pair.id !== selected : !pair.nominated)
+            )
               return;
             let protocol: unknown;
             stats.forEach((entry) => {
@@ -273,6 +291,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       send = transmit;
       if (!host && phase === 'new') {
         phase = 'waiting';
+        options.onHubPathChange?.(options.forceHubRelay ? 'relay' : 'probing');
         send({
           type: 'path',
           action: 'start',

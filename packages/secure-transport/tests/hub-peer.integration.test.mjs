@@ -148,9 +148,18 @@ async function setup(
   });
   const options = { ...invite, channel, deviceIdentity };
   await pairDevice(options);
+  const paths = [];
   client = await createSecureTransport({
     ...options,
-    ...(legacy === 'client' ? {} : { hubPeer: { ...peer, forceHubRelay: force === 'client' } }),
+    ...(legacy === 'client'
+      ? {}
+      : {
+          hubPeer: {
+            ...peer,
+            forceHubRelay: force === 'client',
+            onHubPathChange: (path) => paths.push(path),
+          },
+        }),
   });
   const saved = {
     ...base,
@@ -160,6 +169,7 @@ async function setup(
   };
   return {
     client,
+    paths,
     frames,
     stats,
     ends,
@@ -213,7 +223,8 @@ test('a negotiated relay policy does not fail over to another Hub on reconnect',
 
 for (const side of ['hub', 'host', 'client']) {
   test('legacy ' + side + ' keeps ordinary Hub RPC without attempting ICE', async (t) => {
-    const { client, stats, ends } = await setup(t, { legacy: side });
+    const { client, stats, ends, paths } = await setup(t, { legacy: side });
+    if (side !== 'client') assert.equal(paths.at(-1), 'relay');
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     assert.deepEqual(ends, []);
     const result = await stats();
@@ -221,7 +232,8 @@ for (const side of ['hub', 'host', 'client']) {
     assert.equal(result.summary.activeStreams, 0);
   });
   test('force relay at ' + side + ' prevents ICE on both endpoints', async (t) => {
-    const { client, stats, ends } = await setup(t, { force: side });
+    const { client, stats, ends, paths } = await setup(t, { force: side });
+    assert.equal(paths.at(-1), 'relay');
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     assert.deepEqual(ends, []);
     assert.equal((await stats()).summary.pathCounts.forced, 1);
@@ -299,17 +311,20 @@ test(
 );
 
 test('TCP path retries a lost GET once on the relay', async (t) => {
-  const { client, stats } = await setup(t, { protocol: 'tcp' });
+  const { client, stats, paths } = await setup(t, { protocol: 'tcp' });
+  assert.equal(paths.at(-1), 'tcp');
   assert.equal((await stats()).summary.pathCounts.tcp, 1);
   assert.equal(await client.chat.request('/v1/lost'), 'ok');
   assert.equal(client.channelKind, 'hub_relay');
+  assert.equal(paths.at(-1), 'fallback');
 });
 
 test(
   'a slow but open peer yields to a faster Hub without interrupting or repeating a write',
   { timeout: 11000 },
   async (t) => {
-    const { client, ends, stats, writes } = await setup(t);
+    const { client, ends, stats, writes, paths } = await setup(t);
+    assert.equal(paths.at(-1), 'udp');
     const { dc } = ends[1];
     const send = dc.send.bind(dc);
     const replies = [];
@@ -321,6 +336,7 @@ test(
     try {
       await t.waitFor(() => assert.equal(writes(), 1));
       await t.waitFor(() => assert.equal(client.channelKind, 'hub_relay'), { timeout: 7500 });
+      assert.equal(paths.at(-1), 'quality');
       assert.equal(await read, 'ok');
       assert.equal(await client.chat.request('/v1/new'), 'ok');
       assert.equal(dc.readyState, 'open');

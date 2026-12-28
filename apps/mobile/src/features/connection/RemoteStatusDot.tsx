@@ -1,4 +1,5 @@
 import type { SyncState } from '@hi-harness/client-sdk';
+import type { HubPath } from '@hi-harness/secure-transport/client';
 import { View } from 'react-native';
 import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
@@ -10,14 +11,33 @@ export function remoteStatusKey(state?: SyncState) {
   return 'connect.reconnecting';
 }
 
-export function RemoteStatusDot({ state }: { state: SyncState | undefined }) {
+export function hubPathKey(state: SyncState | undefined, path: HubPath) {
+  if (!state || state === 'disconnected') return 'connect.path.idle';
+  if (state !== 'connected') return 'connect.reconnecting';
+  return `connect.path.${path}` as const;
+}
+
+export function RemoteStatusDot({
+  state,
+  path,
+}: {
+  state: SyncState | undefined;
+  path?: HubPath | undefined;
+}) {
   const {
     theme: { colors },
+    mode,
   } = useTheme();
   const { t } = useLocale();
   const color =
     state === 'connected'
-      ? colors.success
+      ? path === 'probing' || path === 'quality' || path === 'fallback'
+        ? colors.warning
+        : path === 'relay'
+          ? mode === 'dark'
+            ? '#82B7FF'
+            : '#3472BD'
+          : colors.success
       : state === 'connecting' || state === 'reconnecting'
         ? colors.warning
         : colors.inkMuted;
@@ -25,7 +45,7 @@ export function RemoteStatusDot({ state }: { state: SyncState | undefined }) {
     <View
       accessible
       accessibilityRole="image"
-      accessibilityLabel={t(remoteStatusKey(state))}
+      accessibilityLabel={t(path ? hubPathKey(state, path) : remoteStatusKey(state))}
       style={{
         width: 8,
         height: 8,

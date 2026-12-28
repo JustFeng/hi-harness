@@ -28,7 +28,9 @@ Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE a
 
 For Hub sign-ins, the app loads the agent list through the relay. After agent selection, compatible endpoints try a WebRTC data channel. They can learn each other’s network addresses. The Runtime supplies temporary credentials for the Hub’s STUN listener over encrypted signaling. Failed, interrupted or persistently slow connections can fall back to Hub with the same device grant. Turn on **Force relay** to skip probing. Rebuild the iOS and Android apps to include `react-native-webrtc`.
 
-Turn on **Force relay** on the sign-in screen before pairing, or in **Settings → General**. This device will skip peer-to-peer probes for all Hub sign-ins. Changing the switch reconnects the active Hub session with the same grant and assistant. Direct sign-ins are unaffected. The switch is off by default. Turning it off allows automatic negotiation when the Hub and Runtime permit it.
+In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay, or turn it off for automatic selection. The choice is local to this phone and shared by accounts on the same Runtime. Only changing the active Runtime’s Hub mode reconnects it, preserving its grant and assistant. Direct sign-ins are unaffected. The switch on the sign-in screen sets the default for new pairings. Existing pairings inherit the previous device preference until customized.
+
+The current row and the navigation drawer show the active path. A peer connection shows UDP or TCP when available. A slow peer that switches to a faster relay shows **Hub relay · Slow peer**. Older connections can use Hub relay even in automatic mode.
 
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
@@ -36,7 +38,9 @@ Turn on **Force relay** on the sign-in screen before pairing, or in **Settings �
 
 通过 Hub 登录时，应用先经中继完成配对并加载助手列表。选定助手后，兼容的两端会尝试建立 WebRTC 数据通道。协商时双方可以获知对方的网络地址。Runtime 通过加密信令提供 Hub STUN 服务的临时凭据。协商失败、通道中断或持续变慢且中继明显更快时，连接可以回退到 Hub，沿用同一份设备授权。开启「强制使用中继」可跳过探测。需重新构建 iOS 和 Android 应用以包含 `react-native-webrtc`。
 
-配对前可在登录首页打开「强制使用中继」，登录后也可在「设置 → 通用」中调整。开启后，本机所有 Hub 登录都会跳过点对点探测。切换开关时，当前 Hub 连接会立即使用原授权和助手重新连接，独立的直连登录不受影响。开关默认关闭。关闭时，只有 Hub 和 Runtime 均允许才会自动尝试点对点直连。
+在「设置 → 账号与连接」中，打开已保存的 Hub 登录右侧的开关可强制使用中继，关闭则自动选择。每台手机按 Runtime 单独保存，同一个 Runtime 下的账号共用。只有修改当前连接的 Hub 模式才会用原授权和助手重连。Direct 登录不受影响。登录首页的开关只设置新配对的默认值。升级后，已有配对会沿用原来的设备偏好，直到单独修改。
+
+当前登录行和侧边栏会显示实际路径。点对点连接能识别协议时会标明 UDP 或 TCP。因连接变慢而切换到更快的中继时显示「弱网回退中继」。自动模式下，旧版连接也可以使用 Hub 中继。
 
 ### Android computer use / Android 设备操作
 

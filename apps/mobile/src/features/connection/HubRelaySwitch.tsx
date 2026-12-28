@@ -2,43 +2,44 @@ import { useState } from 'react';
 import { Alert, Switch } from 'react-native';
 import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
+import type { SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
 import { ListRow } from '../../ui';
 
-export function HubRelaySwitch({ showDivider = false }: { showDivider?: boolean }) {
-  const { forceHubRelay, setForceHubRelay } = useConnection();
+export function HubRelaySwitch({ profile }: { profile?: SavedRuntimeProfile }) {
+  const { forceHubRelayFor, setForceHubRelay } = useConnection();
+  const runtimeId = profile?.runtimeId ?? null;
   const { theme } = useTheme();
   const { t } = useLocale();
   const [busy, setBusy] = useState(false);
   const title = t('connect.forceRelay');
-  const hint = t('connect.forceRelayHint');
+  const hint = t(profile ? 'connect.runtimeRelayHint' : 'connect.forceRelayHint');
   async function change(enabled: boolean) {
     setBusy(true);
     try {
-      if (!(await setForceHubRelay(enabled))) Alert.alert(t('common.saveFailed'));
+      if (!(await setForceHubRelay(enabled, runtimeId))) Alert.alert(t('common.saveFailed'));
     } catch {
-      Alert.alert(t('connect.cleanupError'));
+      Alert.alert(t('common.saveFailed'));
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <ListRow
-      title={title}
-      icon="server"
-      subtitle={hint}
-      showDivider={showDivider}
-      trailing={
-        <Switch
-          accessibilityLabel={title}
-          accessibilityHint={hint}
-          disabled={busy}
-          value={forceHubRelay}
-          onValueChange={(enabled) => void change(enabled)}
-          trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
-          thumbColor={theme.colors.canvas}
-        />
+  const control = (
+    <Switch
+      accessibilityLabel={
+        profile ? [profile.hostName || profile.endpoint, title].join(', ') : title
       }
+      accessibilityHint={hint}
+      disabled={busy}
+      value={forceHubRelayFor(runtimeId)}
+      onValueChange={(enabled) => void change(enabled)}
+      trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
+      thumbColor={theme.colors.canvas}
     />
+  );
+  return profile ? (
+    control
+  ) : (
+    <ListRow title={title} icon="server" subtitle={hint} trailing={control} />
   );
 }
