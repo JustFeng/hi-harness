@@ -2495,8 +2495,13 @@ export function ChatView({
       (item) => item.conversationId === chat?.conversationId && item.runId === queryTarget?.runId,
     ) + 1,
   );
-  const modelsLoading = !!profileId && (!activeCatalog || activeCatalog.loading);
-  const modelsError = activeCatalog?.error;
+  const catalogUnavailable =
+    !!profileId && !selectedProfileReady && !refreshing && !selectedProfile?.recovering;
+  const modelsLoading =
+    !!profileId && !catalogUnavailable && (!activeCatalog || activeCatalog.loading);
+  const modelsError = catalogUnavailable
+    ? t('desktop.chat.modelListUnavailable')
+    : activeCatalog?.error;
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
     : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));

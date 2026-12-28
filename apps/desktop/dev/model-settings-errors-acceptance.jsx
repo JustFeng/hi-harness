@@ -327,11 +327,20 @@ async function verifyChatFeedback(language) {
   }
 }
 
-async function verifyMissingRuntime(language) {
+async function verifyMissingRuntime(language, unavailable = false) {
   window.__hhDesktopLanguage = language;
   localStorage.setItem('hh.desktop.language', language);
   initializeLanguage();
-  client.profiles = async () => [];
+  client.profiles = async (_, view) =>
+    unavailable
+      ? [
+          {
+            profileId: 'pi',
+            kind: 'pi',
+            availability: view === 'selection' ? 'ready' : 'unavailable',
+          },
+        ]
+      : [];
   client.mainConversation = async () => undefined;
   client.watch = () => ({ close: noop, refresh: noop });
   const root = createRoot(document.querySelector('#root'));
@@ -344,6 +353,11 @@ async function verifyMissingRuntime(language) {
         </>,
       ),
     );
+    if (unavailable) {
+      const picker = document.querySelector('.composer .model-picker-trigger');
+      if (picker?.textContent.trim() !== t('desktop.chat.modelListUnavailable'))
+        throw new Error('An unavailable runtime must not leave the composer loading');
+    }
     await act(async () => document.querySelector('#open-settings').click());
     const settings = document.querySelector('dialog[open]');
     await act(async () =>
@@ -352,7 +366,9 @@ async function verifyMissingRuntime(language) {
         .click(),
     );
     const toast = settings.querySelector('[data-slot="toast"].toast--danger');
-    const message = t('desktop.chat.noAssistant');
+    const message = t(
+      unavailable ? 'desktop.chat.selectedAssistantUnavailable' : 'desktop.chat.noAssistant',
+    );
     if (toast?.querySelector('[data-slot="toast-title"]')?.textContent !== message)
       throw new Error('Runtime settings should show the missing assistant as a danger toast');
     await act(async () => toast.querySelector('[data-slot="toast-close"]').click());
@@ -445,6 +461,7 @@ for (const language of ['zh-CN', 'en']) {
   await verifyTitleModel(language);
   for (const replyAt of ['chat', 'settings', 'after-close']) await verify(language, replyAt);
   await verifyMissingRuntime(language);
+  await verifyMissingRuntime(language, true);
   await verifyChatFeedback(language);
 }
 document.documentElement.dataset.verification = 'passed';

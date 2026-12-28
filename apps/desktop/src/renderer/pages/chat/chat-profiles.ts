@@ -17,9 +17,12 @@ export async function resolveChatProfiles(
   preferCodex: boolean,
 ) {
   let selectedId = snapshotId ?? requestedId;
-  if (!selectedId && desktopMain) {
-    const preferred =
-      preferCodex && initial.find((p) => p.profileId === 'codex' && p.kind === 'codex');
+  const coldMain = desktopMain && !selectedId;
+  const codex = coldMain
+    ? initial.find((p) => p.profileId === 'codex' && p.kind === 'codex')
+    : undefined;
+  if (coldMain) {
+    const preferred = preferCodex && codex;
     const candidate = preferred || initial.find((p) => p.availability === 'ready') || initial[0];
     selectedId = candidate?.profileId;
   }
@@ -27,5 +30,20 @@ export async function resolveChatProfiles(
   const target = selectedId
     ? items.find((p) => p.profileId === selectedId)
     : items.find((p) => p.availability === 'ready');
+  // The directory can advertise an uninstalled runtime as ready while hiding cold Codex.
+  // Only probe the default alternative for an unbound Main, never a saved or recovering selection.
+  if (
+    codex &&
+    codex.profileId !== selectedId &&
+    !codex.desktopDefaultConnection &&
+    target?.availability !== 'ready' &&
+    !target?.recovering
+  ) {
+    const fallback = await load(codex.profileId);
+    const ready = fallback.find(
+      (p) => p.profileId === codex.profileId && p.availability === 'ready',
+    );
+    if (ready) return { items: fallback, target: ready, selectedId: ready.profileId };
+  }
   return { items, target, selectedId };
 }

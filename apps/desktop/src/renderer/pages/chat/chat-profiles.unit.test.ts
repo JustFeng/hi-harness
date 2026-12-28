@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { ChatProfile } from '@hi-harness/contracts';
 import { readChatProfiles, resolveChatProfiles } from './chat-profiles.js';
 
-function fixture() {
+function fixture(unavailable: string[] = []) {
   const calls: unknown[] = [];
   const profiles: ChatProfile[] = ['pi', 'codex', 'opencode'].map((kind) => ({
     kind,
@@ -20,7 +20,12 @@ function fixture() {
           assert.ok(args[2]);
           return profiles
             .filter((p) => p.profileId === args[2])
-            .map((p) => ({ ...p, availability: 'ready' as const }));
+            .map(
+              (p): ChatProfile => ({
+                ...p,
+                availability: unavailable.includes(p.profileId) ? 'unavailable' : 'ready',
+              }),
+            );
         },
       },
       id,
@@ -61,6 +66,32 @@ test('cold Main probes only preferred Codex or the first available candidate', a
       [undefined, true, id],
     ]);
   }
+});
+test('unbound Main probes cold Codex when the directory advertises an uninstalled runtime', async () => {
+  const { load, calls } = fixture(['pi']);
+  const result = await resolveChatProfiles(load, await load(), undefined, undefined, true, false);
+  assert.equal(result.selectedId, 'codex');
+  assert.equal(result.target?.availability, 'ready');
+  assert.deepEqual(result.items, [result.target]);
+  assert.deepEqual(calls, [
+    [undefined, 'selection'],
+    [undefined, true, 'pi'],
+    [undefined, true, 'codex'],
+  ]);
+});
+test('Main retains the failed candidate when the fallback is also unavailable', async () => {
+  const { load, calls } = fixture(['pi', 'codex']);
+  const result = await resolveChatProfiles(load, await load(), undefined, undefined, true, false);
+  assert.equal(result.selectedId, 'pi');
+  assert.equal(result.target?.availability, 'unavailable');
+  assert.equal(calls.length, 3);
+});
+test('Main never replaces an unavailable saved selection with a different runtime', async () => {
+  const { load, calls } = fixture(['pi']);
+  const result = await resolveChatProfiles(load, await load('pi'), 'pi', 'pi', true, true);
+  assert.equal(result.selectedId, 'pi');
+  assert.equal(result.target?.availability, 'unavailable');
+  assert.deepEqual(calls, [[undefined, true, 'pi']]);
 });
 test('a saved profile needs one targeted probe unless the snapshot changed', async () => {
   const { load, calls } = fixture();
