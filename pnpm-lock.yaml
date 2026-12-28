@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: false
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  react-native-webrtc@155.0.2:
+    hash: 688b46225544de265ba28b8febeeea4a47d26d327f1400a97d2fb05ec09c6aa8
+    path: patches/react-native-webrtc@155.0.2.patch
+
 importers:
 
   .:
@@ -340,7 +345,7 @@ importers:
         version: 15.12.1(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0))(react@19.1.0)
       react-native-webrtc:
         specifier: 155.0.2
-        version: 155.0.2(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0))
+        version: 155.0.2(patch_hash=688b46225544de265ba28b8febeeea4a47d26d327f1400a97d2fb05ec09c6aa8)(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0))
       react-native-webview:
         specifier: 13.15.0
         version: 13.15.0(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0))(react@19.1.0)
@@ -13326,7 +13331,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  react-native-webrtc@155.0.2(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0)):
+  react-native-webrtc@155.0.2(patch_hash=688b46225544de265ba28b8febeeea4a47d26d327f1400a97d2fb05ec09c6aa8)(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.3.0)(react@19.1.0)):
     dependencies:
       base64-js: 1.5.1
       debug: 4.3.4

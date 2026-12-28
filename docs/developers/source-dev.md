@@ -97,6 +97,12 @@ The desktop sends optional changes under `hub.advanced` only to Runtimes that ad
 
 Open `/admin/analysis` and filter by Host or device ID. **当前连接路径** shows each reported connection, including separate browser tabs. It distinguishes probing, P2P (UDP or TCP when known), forced relay, fallback, **弱网回退中继** for quality changes, and unsupported clients. Unreported paths remain unknown. Traffic totals include Hub control traffic and exclude peer payloads.
 
+#### Diagnose Hub ICE on iPhone
+
+Set `EXPO_PUBLIC_HH_ICE_DEBUG=1` when bundling a development build, then reconnect to the Runtime. Logging is off by default. Open **Settings → Accounts & connections → Export Hub ICE diagnostics**. Only share this file with trusted recipients. It includes IP addresses and ports. Use **Clear Hub ICE diagnostics** to remove the local cache.
+
+Match the UTC timestamps and `connectionId` with the Runtime. Compare `offer.sent`, `answer.received` and `answer.applied` with the candidate pairs in `stats`. An address learned through STUN can still be private when the Runtime and Hub share a router. A sent check alone cannot confirm delivery. Look for responses, a selected pair, `channel.open`, then `rpc.received` or `sync.received` with `path` set to `p2p`. A `fallback` entry records the reason and elapsed time. Subsequent events with `path` set to `relay` confirm service over Hub.
+
 ### Set up iPhone notifications
 
 The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.

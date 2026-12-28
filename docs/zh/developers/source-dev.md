@@ -97,6 +97,12 @@ Hub 为通过 Host Token 验证的主机和已配对连接签发短时探测授�
 
 登录 `/admin/analysis`，按 Host ID 或设备 ID 筛选。**当前连接路径** 逐条列出已上报的连接，同一浏览器的不同标签页分别显示。可区分探测中、P2P（已知时显示 UDP 或 TCP）、强制中继、回退中继、**弱网回退中继**和不支持 P2P 的客户端。未上报的路径未知。流量统计包含 Hub 控制流量，不包含两端点对点传输的数据。
 
+#### 在 iPhone 上诊断 Hub ICE
+
+打包开发版时设置 `EXPO_PUBLIC_HH_ICE_DEBUG=1`，然后重新连接 Runtime。日志默认关闭。打开「设置 → 账号与连接 → 导出 Hub ICE 诊断日志」。文件含有 IP 地址和端口，请仅分享给可信的人。点「清除 Hub ICE 诊断日志」可移除本地缓存。
+
+用 UTC 时间和 `connectionId` 对照 Runtime 日志。比较 `offer.sent`、`answer.received`、`answer.applied` 中的候选和 `stats` 中的候选对。Runtime 与 Hub 共用路由器时，STUN 返回的地址可能仍是内网地址。仅有发包计数无法确认对端已收到。依次核对检查响应、选中的候选对和 `channel.open`，再看 `rpc.received` 或 `sync.received` 的 `path` 是否为 `p2p`。`fallback` 会记录回退原因和耗时，之后 `path` 为 `relay` 的业务记录可以确认中继恢复。
+
 ### 配置 iPhone 通知
 
 iPhone 只通过已配对的 Direct 或 Hub 加密连接向 Mac 上报。Mac 分发版通过 HTTPS 访问 `https://push.hi-harness.com`。部署方在 TLS 代理后运行独立的 `hi-harness-push-service`。GoRush 只在内网监听并保管 Apple 推送私钥。可选的只读管理页 `/admin` 单独登录。安装包不携带共享发送凭据。

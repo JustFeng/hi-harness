@@ -149,6 +149,7 @@ async function setup(
   const options = { ...invite, channel, deviceIdentity };
   await pairDevice(options);
   const paths = [];
+  const diagnostics = [];
   client = await createSecureTransport({
     ...options,
     ...(legacy === 'client'
@@ -158,6 +159,7 @@ async function setup(
             ...peer,
             forceHubRelay: force === 'client',
             onHubPathChange: (path) => paths.push(path),
+            onHubDiagnostic: (event) => diagnostics.push(event),
           },
         }),
   });
@@ -170,6 +172,7 @@ async function setup(
   return {
     client,
     paths,
+    diagnostics,
     frames,
     stats,
     ends,
@@ -272,7 +275,7 @@ test(
   'encrypted signaling, fragmented RPC and sync over UDP recover after a lost write response',
   { timeout: 10000 },
   async (t) => {
-    const { client, ends, stats, frames, writes } = await setup(t);
+    const { client, ends, stats, frames, writes, diagnostics } = await setup(t);
     const before = await stats();
     assert.equal(before.summary.pathCounts.udp, 1);
     // A native bridge may not reflect enqueued bytes in bufferedAmount until it yields.
@@ -306,6 +309,20 @@ test(
     const after = await stats();
     assert.equal(after.summary.pathCounts.fallback, 1);
     assert.equal(after.summary.rpcCount, before.summary.rpcCount + 1);
+    assert.deepEqual(
+      diagnostics.filter((e) => e.details.path).map((e) => [e.event, e.details.path]),
+      [
+        ['rpc.received', 'p2p'],
+        ['sync.received', 'p2p'],
+        ['rpc.received', 'relay'],
+      ],
+    );
+    assert.ok(diagnostics.some((e) => e.event === 'channel.open'));
+    assert.ok(diagnostics.some((e) => e.event === 'channel.close'));
+    assert.doesNotMatch(
+      JSON.stringify(diagnostics),
+      /test-offer|test-answer|private|credential|\/v1\//,
+    );
     assert(!frames.some((f) => /test-offer|test-answer|\/v1\/send|\/v1\/read/.test(f)));
   },
 );

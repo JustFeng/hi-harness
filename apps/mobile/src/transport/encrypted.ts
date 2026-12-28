@@ -5,6 +5,7 @@ import {
   pairEncryptedMobileDevice as pair,
   type MobileEncryptedConnection,
 } from './encrypted-core';
+import { hubDebugEnabled, recordHubDiagnostic } from './hub-diagnostics';
 import { ensureHubCryptoProvider } from './hub-crypto';
 import { getNativeDirectTlsModule } from './direct-tls';
 import { createDirectE2eeChannel } from './direct-tls-core';
@@ -23,16 +24,19 @@ export function pairEncryptedMobileDevice(uri: string, options?: Parameters<type
   return pair(uri, { ...options, directChannel });
 }
 
-export function createMobileEncryptedTransport(
+export async function createMobileEncryptedTransport(
   config: MobileEncryptedConnection,
   signal?: AbortSignal,
 ) {
   ensureHubCryptoProvider();
+  const probe = config.relayUrl && config.agentId;
+  const debug = probe && (await hubDebugEnabled());
   return createTransport(
     {
       ...config,
       // The unscoped login transport closes as soon as the agent list arrives.
-      ...(config.relayUrl && config.agentId ? { createHubPeer } : {}),
+      ...(probe ? { createHubPeer } : {}),
+      ...(debug ? { onHubDiagnostic: recordHubDiagnostic } : {}),
       directChannel: (url, hostId, deviceId, pin) =>
         createDirectE2eeChannel(getNativeDirectTlsModule(), url, hostId, deviceId, pin, signal),
     },

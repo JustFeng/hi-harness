@@ -198,6 +198,7 @@ export async function createSecureTransport({
       throw Object.assign(new Error(res.error ?? 'gateway_http_' + res.status), {
         status: res.status,
       });
+    path?.business?.('rpc', !!peer);
     return res.body;
   }
   /** @hi-harness/client-sdk SyncTransport implementation over E2EE stream frames. */
@@ -335,7 +336,10 @@ export async function createSecureTransport({
               control.receive(event as Parameters<PeerSession['receive']>[0]);
           } else if (device) {
             if (message.type !== 'pong') device.message(message);
-          } else receiver?.message(message);
+          } else {
+            if (message.type !== 'pong') path?.business?.('sync', !!peer);
+            receiver?.message(message);
+          }
         } catch (err) {
           fail(err);
         }

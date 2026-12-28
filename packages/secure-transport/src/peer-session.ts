@@ -1,4 +1,6 @@
 import { type HubIceServer, type HubPeerOptions, isHubStunUrl } from './hub-peer.js';
+import { peerDiagnostics } from './peer-diagnostics.js';
+import { gatherIce } from './peer-ice.js';
 import { monitorPeer } from './peer-quality.js';
 import { peerWire } from './peer-wire.js';
 import type { SecureHost } from './server.js';
@@ -9,6 +11,7 @@ type Signal = {
   type: 'path';
   action: 'start' | 'config' | 'offer' | 'answer' | 'stop' | 'probe' | 'degraded';
   quality?: 1;
+  connectionId?: string;
   stunVersion?: 1;
   discovery?: Discovery;
   sample?: number;
@@ -21,6 +24,7 @@ type Send = (message: Signal) => void;
 interface Host {
   secureHost: SecureHost;
   deviceId: string;
+  connectionId: string;
   stunUrl?: string;
   discovery?: Discovery;
   report(state: State, reason?: 'quality', stun?: true): void;
@@ -46,7 +50,17 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
   let state: State = 'probing';
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let finishGathering: (() => void) | undefined;
-  const timeout = setTimeout(() => stop(), 4500);
+  const debug = options.onHubDiagnostic && peerDiagnostics(options.onHubDiagnostic);
+  if (host) debug?.identify(host.connectionId);
+  let remote: 'pending' | 'applying' | 'applied' = 'pending';
+  const timeout = setTimeout(() => {
+    if (phase !== 'connecting') return stop('fallback', 'timeout_' + phase);
+    if (remote === 'pending') return stop('fallback', 'timeout_answer');
+    if (remote === 'applying') return stop('fallback', 'timeout_remote_description');
+    const connected =
+      pc?.iceConnectionState === 'connected' || pc?.iceConnectionState === 'completed';
+    stop('fallback', connected ? 'timeout_data_channel' : 'timeout_ice_checks');
+  }, 4500);
   function report(next: State) {
     if (!host && options.onHubPathChange && !degraded) {
       if (next === 'closed' || next === 'fallback') {
@@ -63,8 +77,9 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       next === 'probing' && discovery ? true : undefined,
     );
   }
-  function stop(reason: State = 'fallback', notify = true) {
+  function stop(reason: State, cause: string, notify = true) {
     if (phase === 'closed' || (phase === 'stopped' && reason !== 'closed')) return;
+    debug?.finish(reason, degraded ? 'quality' : cause, phase);
     phase = reason === 'closed' ? 'closed' : 'stopped';
     clearTimeout(timeout);
     monitor?.close();
@@ -81,10 +96,18 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     peer?.close();
     resolve();
   }
-  const fail = () => stop();
+  const fail = () => stop('fallback', 'peer_wire');
   function attach(dc: RTCDataChannel, peer: RTCPeerConnection) {
     if (pc !== peer || dc.label !== label || wire) return dc.close();
-    dc.onclose = dc.onerror = fail;
+    debug?.log('channel.created', { readyState: dc.readyState });
+    dc.onclose = () => {
+      debug?.log('channel.close');
+      if (pc === peer) stop('fallback', 'channel_closed');
+    };
+    dc.onerror = () => {
+      debug?.log('channel.error');
+      if (pc === peer) stop('fallback', 'channel_error');
+    };
     function probe(sample: number) {
       if (pc !== peer) return;
       try {
@@ -96,12 +119,14 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     const open = () => {
       if (wire || pc !== peer) return;
       clearTimeout(timeout);
+      debug?.opened();
       if (quality && !host) {
         monitor = monitorPeer(
           probe,
           (sample) => send?.({ type: 'path', action: 'probe', sample }),
           () => {
             degraded = true;
+            debug?.log('quality.relay');
             monitor?.close();
             options.onHubPathChange?.('quality');
             send?.({ type: 'path', action: 'degraded' });
@@ -145,10 +170,27 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     dc.onopen = open;
     if (dc.readyState === 'open') open();
   }
+  async function applyRemote(peer: RTCPeerConnection, type: 'offer' | 'answer', sdp: string) {
+    remote = 'applying';
+    debug?.description('received', type, sdp);
+    try {
+      await peer.setRemoteDescription({ type, sdp });
+    } catch {
+      if (pc === peer) stop('fallback', type + '_rejected');
+      return;
+    }
+    if (pc !== peer) return;
+    remote = 'applied';
+    debug?.description('applied', type, peer.remoteDescription?.sdp);
+  }
   async function negotiate(stunUrl?: string, offer?: string) {
     phase = 'gathering';
     const url = discovery?.url ?? stunUrl;
-    if (url !== undefined && !isHubStunUrl(url)) return fail();
+    if (url !== undefined && !isHubStunUrl(url)) return stop('fallback', 'invalid_stun_url');
+    debug?.log('config', {
+      source: discovery ? 'runtime_hub' : url ? 'runtime_custom' : 'none',
+      port: url ? Number(/(?:\]|[\w.-]):(\d+)$/.exec(url)?.[1] ?? 3478) : undefined,
+    });
     const servers: HubIceServer[] = url ? [{ urls: url }] : [];
     if (discovery !== undefined) {
       if (
@@ -159,7 +201,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
         !/^[0-9a-f]{24}$/.test(discovery.username) ||
         !/^[a-zA-Z0-9_-]{43}$/.test(discovery.credential)
       )
-        return fail();
+        return stop('fallback', 'invalid_discovery');
       // A STUN URL cannot carry credentials. Authenticate the same UDP socket via TURN.
       servers.push({
         urls: 'turn:' + url.slice(5) + '?transport=udp',
@@ -171,54 +213,44 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     try {
       peer = (await options.createHubPeer!(servers)) as RTCPeerConnection;
     } catch {
-      return stop('unsupported');
+      return stop('unsupported', 'peer_creation');
     }
     if (phase !== 'gathering') return peer.close();
     pc = peer;
+    debug?.observe(peer);
     peer.oniceconnectionstatechange = () => {
-      if (['failed', 'disconnected', 'closed'].includes(peer.iceConnectionState)) fail();
+      if (pc !== peer) return;
+      debug?.states();
+      const ice = peer.iceConnectionState;
+      // A transient disconnect during initial checks can recover within the
+      // existing deadline. An established path still falls back immediately.
+      if (ice === 'failed' || ice === 'closed' || (ice === 'disconnected' && wire))
+        stop('fallback', 'ice_' + ice);
     };
     if (host) {
       peer.ondatachannel = (event) => attach(event.channel, peer);
-      await peer.setRemoteDescription({ type: 'offer', sdp: offer! });
+      await applyRemote(peer, 'offer', offer!);
     } else {
       attach(peer.createDataChannel(label, { ordered: true }), peer);
     }
     if (pc !== peer) return;
+    const type = host ? 'answer' : 'offer';
+    debug?.log(type + '.creating');
     const desc = host ? await peer.createAnswer() : await peer.createOffer();
     if (pc !== peer) return;
-    await peer.setLocalDescription(desc);
-    // Bound non-trickle gathering so a slow STUN server cannot hold up relay.
-    if (peer.iceGatheringState !== 'complete')
-      await new Promise<void>((done) => {
-        let settle: ReturnType<typeof setTimeout> | undefined;
-        // A mapped candidate can be ready while unrelated interfaces are still
-        // waiting. Allow late TCP and secondary addresses a short window.
-        const candidate = (event: RTCPeerConnectionIceEvent) => {
-          if (event.candidate?.type !== 'srflx') return;
-          clearTimeout(settle);
-          settle = setTimeout(finish, 200);
-        };
-        const finish = () => {
-          clearTimeout(wait);
-          clearTimeout(settle);
-          if (discovery) peer.removeEventListener?.('icecandidate', candidate);
-          finishGathering = undefined;
-          peer.onicegatheringstatechange = null;
-          done();
-        };
-        const wait = setTimeout(finish, 1200);
-        finishGathering = finish;
-        if (discovery) peer.addEventListener?.('icecandidate', candidate);
-        peer.onicegatheringstatechange = () => {
-          if (peer.iceGatheringState === 'complete') finish();
-        };
-      });
+    // An external STUN server also yields usable mappings. Start checks
+    // promptly on the offerer. Keep the full window for a multi-homed
+    // Runtime answering with a legacy external STUN configuration.
+    const gathering = gatherIce(peer, !!discovery || (!host && !!url));
+    finishGathering = gathering.cancel;
+    const { sdp, reason } = await gathering.setLocal(desc);
     if (pc !== peer) return;
-    const sdp = peer.localDescription?.sdp;
-    if (!sdp || sdp.length > 65536) return fail();
+    finishGathering = undefined;
+    debug?.log('gathering.finished', { reason });
+    if (!sdp || sdp.length > 65536) return stop('fallback', 'invalid_local_sdp');
     phase = 'connecting';
-    send?.({ type: 'path', action: host ? 'answer' : 'offer', sdp });
+    send?.({ type: 'path', action: type, sdp });
+    debug?.description('sent', type, sdp);
   }
   function receive(message: Signal) {
     // A data channel close may race the final reason on the separate control stream.
@@ -240,11 +272,11 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       return;
     }
     if (message.action === 'stop')
-      return stop(message.unsupported ? 'unsupported' : 'fallback', false);
+      return stop(message.unsupported ? 'unsupported' : 'fallback', 'remote_stop', false);
     if (host && phase === 'new' && message.action === 'start') {
       heartbeat = setInterval(() => report(state), 30_000);
-      if (options.forceHubRelay || message.force) return stop('forced');
-      if (!options.createHubPeer) return stop('unsupported');
+      if (options.forceHubRelay || message.force) return stop('forced', 'force_relay');
+      if (!options.createHubPeer) return stop('unsupported', 'peer_unavailable');
       phase = 'waiting';
       quality = message.quality === 1;
       if (message.stunVersion === 1) discovery = host.discovery;
@@ -252,6 +284,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       send?.({
         type: 'path',
         action: 'config',
+        connectionId: host.connectionId,
         ...(quality ? { quality: 1 } : {}),
         ...(discovery ? { discovery } : {}),
         ...(host.stunUrl ? { stunUrl: host.stunUrl } : {}),
@@ -259,10 +292,12 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       return;
     }
     if (!host && phase === 'waiting' && message.action === 'config') {
-      if (!options.createHubPeer || options.forceHubRelay) return fail();
+      if (!options.createHubPeer || options.forceHubRelay)
+        return stop('fallback', 'unexpected_config');
       quality = message.quality === 1;
       discovery = message.discovery;
-      void negotiate(message.stunUrl).catch(fail);
+      debug?.identify(message.connectionId ?? discovery?.username);
+      void negotiate(message.stunUrl).catch(() => stop('fallback', 'local_negotiation'));
       return;
     }
     const sdp = message.sdp;
@@ -272,12 +307,12 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       !/^m=application /m.test(sdp) ||
       /^m=(?!application )/m.test(sdp)
     )
-      return fail();
+      return stop('fallback', 'invalid_remote_sdp');
     if (host && phase === 'waiting' && message.action === 'offer') {
-      void negotiate(host.stunUrl, sdp).catch(fail);
+      void negotiate(host.stunUrl, sdp).catch(() => stop('fallback', 'local_negotiation'));
     } else if (!host && phase === 'connecting' && message.action === 'answer' && pc) {
-      void pc.setRemoteDescription({ type: 'answer', sdp }).catch(fail);
-    } else fail();
+      if (remote === 'pending') void applyRemote(pc, 'answer', sdp);
+    } else stop('fallback', 'unexpected_signal');
   }
   return {
     ready,
@@ -287,10 +322,12 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       return degraded ? undefined : wire;
     },
     fallback: fail,
+    business: debug?.business,
     start(transmit: Send) {
       send = transmit;
       if (!host && phase === 'new') {
         phase = 'waiting';
+        debug?.log('control.ready');
         options.onHubPathChange?.(options.forceHubRelay ? 'relay' : 'probing');
         send({
           type: 'path',
@@ -303,7 +340,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     },
     receive,
     close() {
-      stop('closed', false);
+      stop('closed', 'control_closed', false);
     },
   };
 }

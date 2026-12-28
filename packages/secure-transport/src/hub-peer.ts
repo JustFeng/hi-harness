@@ -6,7 +6,17 @@ export interface HubIceServer {
 }
 export type HubPeerFactory = (iceServers: HubIceServer[]) => Promise<unknown>;
 export type HubPath = 'probing' | 'p2p' | 'udp' | 'tcp' | 'relay' | 'fallback' | 'quality';
+export interface HubPeerDiagnostic {
+  attempt: string;
+  connectionId?: string;
+  timestamp: string;
+  elapsedMs: number;
+  event: string;
+  details: Readonly<Record<string, unknown>>;
+}
 export interface HubPeerOptions {
+  /** Opt-in debug events include IP addresses. Never pass raw SDP or credentials. */
+  onHubDiagnostic?: (event: HubPeerDiagnostic) => void;
   createHubPeer?: HubPeerFactory;
   forceHubRelay?: boolean;
   /** Actual client path, independent of the configured relay preference. */

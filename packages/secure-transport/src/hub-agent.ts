@@ -37,6 +37,7 @@ export function connectHostToHub({
   secureHost,
   relayAuthToken,
   createHubPeer,
+  onHubDiagnostic,
   forceHubRelay,
   stunUrl,
   stun,
@@ -289,11 +290,13 @@ export function connectHostToHub({
             pathCount++;
             return createPeerSession(
               {
+                ...(onHubDiagnostic ? { onHubDiagnostic } : {}),
                 ...(createHubPeer ? { createHubPeer } : {}),
                 forceHubRelay: hubForce || !!forceHubRelay,
               },
               {
                 deviceId,
+                connectionId,
                 secureHost,
                 ...(stunUrl ? { stunUrl } : {}),
                 ...(issuer

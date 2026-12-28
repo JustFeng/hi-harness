@@ -19,6 +19,11 @@ import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
 import type { SettingsView } from '../../state/navigation';
+import {
+  hubDebugEnabled,
+  clearHubDiagnostics,
+  shareHubDiagnostics,
+} from '../../transport/hub-diagnostics';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
@@ -104,6 +109,10 @@ export function SettingsScreen({
   const profile = session?.profile ?? activeProfile;
   const { client, syncState } = useChatCoordinator();
 
+  const [showHubDebug, setShowHubDebug] = useState(false);
+  useEffect(() => {
+    void Promise.resolve(hubDebugEnabled()).then(setShowHubDebug);
+  }, []);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
   const [appearanceSheetOpen, setAppearanceSheetOpen] = useState(false);
   const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
@@ -266,6 +275,36 @@ export function SettingsScreen({
             showDivider
             onPress={onAddConnection}
           />
+
+          {showHubDebug && (
+            <>
+              <ListRow
+                title={t('connect.exportIce')}
+                subtitle={t('connect.icePrivacy')}
+                icon="share"
+                showDivider
+                onPress={async () => {
+                  try {
+                    if (!(await shareHubDiagnostics())) Alert.alert(t('connect.noIce'));
+                  } catch {
+                    Alert.alert(t('connect.iceError'));
+                  }
+                }}
+              />
+              <ListRow
+                title={t('connect.clearIce')}
+                icon="trash"
+                onPress={() => {
+                  try {
+                    clearHubDiagnostics();
+                    Alert.alert(t('connect.clearedIce'));
+                  } catch {
+                    Alert.alert(t('connect.iceError'));
+                  }
+                }}
+              />
+            </>
+          )}
 
           <Pressable
             onPress={() => setSignOutSheetOpen(true)}
