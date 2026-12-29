@@ -214,18 +214,10 @@ test(
           assert.equal(host.deviceId, b.host.deviceId);
           assert.equal(connection.transportKind, 'hub');
           assert.equal((await connection.gateway.me()).accountId, b.host.accountId);
-          assert.equal(attempts.length, forceHubRelay ? 0 : 1);
+          await t.waitFor(() => assert.equal(attempts.length, forceHubRelay ? 0 : 1));
           if (forceHubRelay) continue;
           const { iceServers } = attempts[0];
-          const endpoint = '127.0.0.1:' + relay.stunPort;
-          assert.deepEqual(
-            iceServers.map((server) => server.urls),
-            ['stun:' + endpoint, 'turn:' + endpoint + '?transport=udp'],
-          );
-          const { credential } = iceServers[1];
-          assert.ok(credential && !JSON.stringify(iceServers).includes(relay.hostToken));
-          assert.ok(!JSON.stringify(host).includes(credential));
-          assert.ok(!wire.join('').includes(credential));
+          assert.deepEqual(iceServers, []);
         }
         // Changing just the Runtime switch must refresh the encrypted config for a saved login.
         for (const cloudflareStun of [true, false]) {
@@ -238,11 +230,10 @@ test(
           t.after(() => connection.close());
           assert.equal(host.deviceId, b.host.deviceId);
           assert.equal((await connection.gateway.me()).accountId, b.host.accountId);
-          assert.equal(attempts.length, 1);
+          await t.waitFor(() => assert.equal(attempts.length, 1));
           const { iceServers } = attempts[0];
-          assert.equal(iceServers[0].urls, 'stun:127.0.0.1:' + relay.stunPort);
           assert.deepEqual(
-            iceServers.slice(2),
+            iceServers,
             cloudflareStun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [],
           );
         }

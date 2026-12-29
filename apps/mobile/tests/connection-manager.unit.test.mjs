@@ -499,7 +499,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(state.session.agentId, forced.agentId);
       assert.equal(state.appState.getDraft('main'), 'unsent');
       await assert.rejects(forced.transport.request('/v1/me'), /transport_closed/);
-      assert.deepEqual(attempts, [{ iceServers: [{ urls: stunUrl }] }]);
+      await t.waitFor(() => assert.deepEqual(attempts, [{ iceServers: [{ urls: stunUrl }] }]));
       const profile = getActiveSavedProfile();
       assert.equal(profile.transportKind, 'hub');
       assert.equal(host.registered(profile.keyId).deviceModel, 'iPhone 16 Pro');
@@ -511,20 +511,13 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       const restore = () => act(async () => state.switchProfile(loginId(profile)));
       await restore();
       await t.waitFor(() => assert.equal(getActiveSavedProfile()?.deviceName, 'iPhone 16 Pro'));
+      await t.waitFor(() => assert.equal(attempts.length, 2));
       await restore();
       assert.equal(state.phase, 'connected');
       assert.equal(state.forceHubRelayFor('local'), false);
       assert.equal(state.forceHubRelayFor('travel'), true);
-      assert.equal(attempts.length, 3);
-      const endpoint = '127.0.0.1:' + relay.stunPort;
-      for (const { iceServers } of attempts.slice(1)) {
-        assert.equal(iceServers.length, 2);
-        assert.deepEqual(iceServers[0], { urls: 'stun:' + endpoint });
-        assert.equal(iceServers[1].urls, 'turn:' + endpoint + '?transport=udp');
-        assert.match(iceServers[1].username, /^[0-9a-f]{24}$/);
-        assert.match(iceServers[1].credential, /^[a-zA-Z0-9_-]{43}$/);
-      }
-      assert.notEqual(attempts[1].iceServers[1].credential, attempts[2].iceServers[1].credential);
+      await t.waitFor(() => assert.equal(attempts.length, 3));
+      assert.deepEqual(attempts.slice(1), [{ iceServers: [] }, { iceServers: [] }]);
       const automatic = state.session;
       const send = globalThis.fetch;
       async function changeMode(failHandshake) {
@@ -583,13 +576,10 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       agent = await connect(undefined, false, true);
       await act(async () => state.selectAgent('another-assistant'));
       assert.equal(state.session.agentId, 'another-assistant');
+      await t.waitFor(() => assert.equal(peers.ends[0]?.dc.readyState, 'open'));
       assert.equal(attempts.length, beforeRemoteForced + 1);
-      assert.equal(peers.ends[0].dc.readyState, 'open');
       assert.equal((await state.session.transport.gateway.me()).accountId, 'a');
-      const { iceServers } = attempts.at(-1);
-      assert.deepEqual(iceServers[0], { urls: 'stun:' + endpoint });
-      assert.equal(iceServers[1].urls, 'turn:' + endpoint + '?transport=udp');
-      assert.deepEqual(iceServers.slice(2), [{ urls: 'stun:stun.cloudflare.com:3478' }]);
+      assert.deepEqual(attempts.at(-1).iceServers, [{ urls: 'stun:stun.cloudflare.com:3478' }]);
       await act(async () => peers.ends[0].close());
       assert.equal(peers.ends[0].dc.readyState, 'closed');
       assert.equal((await state.session.transport.gateway.me()).accountId, 'a');

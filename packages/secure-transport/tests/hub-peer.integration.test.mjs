@@ -15,7 +15,7 @@ import {
 
 async function setup(
   t,
-  { force, legacy, protocol = 'udp', factory, stun, advertised, stunUrl, cloudflareStun } = {},
+  { force, legacy, protocol = 'udp', factory, stun, stunUrl, cloudflareStun } = {},
 ) {
   const frames = [];
   const { createHubPeer, ends } = createTestPeerPair(protocol);
@@ -24,7 +24,6 @@ async function setup(
     host: '127.0.0.1',
     port: 0,
     forceRelay: force === 'hub',
-    stun: advertised,
     onWireFrame: (_, text) => frames.push(text),
   });
   const stats = async () =>
@@ -41,7 +40,10 @@ async function setup(
       return body ?? 'ok';
     },
     openUpstreamSync({ onEvent, cursor }) {
-      onEvent({ type: 'caught_up', cursor: cursor ?? 'position' });
+      onEvent({
+        type: 'caught_up',
+        cursor: cursor === 'position' ? 'next' : (cursor ?? 'position'),
+      });
       return { close() {} };
     },
   });
@@ -106,6 +108,11 @@ async function setup(
           },
         }),
   });
+  assert.equal(client.channelKind, 'hub_relay');
+  if (!legacy && !factory) {
+    if (force) await t.waitFor(() => assert.equal(reasons.at(-1), 'forced'));
+    else await t.waitFor(async () => assert.equal((await stats()).summary.pathCounts[protocol], 1));
+  }
   const saved = {
     ...base,
     hostId: host.hostId,
@@ -123,7 +130,7 @@ async function setup(
     host,
     agent,
     saved,
-    stunPort: relay.stunPort,
+
     writes: () => writes,
   };
 }
@@ -195,31 +202,30 @@ for (const side of ['hub', 'host', 'client']) {
   });
 }
 
-test('authenticated ICE discovery follows the Hub unless an advanced override is set', async (t) => {
-  for (const { stun, advertised, expected, cloudflareStun } of [
-    { expected: '127.0.0.1' },
-    { advertised: { host: 'ice.example.org' }, expected: 'ice.example.org' },
-    { advertised: { host: 'ice.example.org' }, stun: { port: 4789 }, expected: 'ice.example.org' },
-    { stun: { host: '::1' }, expected: '[::1]' },
-    { stun: { host: 'ice.example.net', port: 1199 }, expected: 'ice.example.net' },
-    { stun: { port: 4499 }, expected: '127.0.0.1', cloudflareStun: true },
+test('paired peers use only configured standard STUN servers', async (t) => {
+  for (const [stun, urls] of [
+    [undefined, []],
+    [{ port: 4789 }, []],
+    [{ host: '2001:db8::1' }, ['stun:[2001:db8::1]:3478']],
+    [{ host: '[2001:db8::1]', port: 5349 }, ['stun:[2001:db8::1]:5349']],
+    [{ host: '192.0.2.1' }, ['stun:192.0.2.1:3478']],
+    [
+      { host: 'ice.example.net', port: 1199 },
+      ['stun:ice.example.net:1199', 'stun:stun.cloudflare.com:3478'],
+    ],
   ]) {
-    const { ends, frames, stunPort, stats } = await setup(t, { stun, advertised, cloudflareStun });
-    const endpoint = expected + ':' + (stun?.port ?? stunPort);
+    const { ends, stats } = await setup(t, { stun, cloudflareStun: urls.length === 2 });
     assert.equal(ends.length, 2);
-    const [binding, proof, ...extra] = ends[0].iceServers;
-    assert.deepEqual(extra, cloudflareStun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : []);
-    assert.deepEqual(binding, { urls: 'stun:' + endpoint });
-    assert.equal(proof.urls, 'turn:' + endpoint + '?transport=udp');
-    assert.match(proof.username, /^[a-f0-9]{24}$/);
-    assert.match(proof.credential, /^[a-zA-Z0-9_-]{43}$/);
-    assert.deepEqual(ends[1].iceServers, ends[0].iceServers);
-    assert.ok(!frames.join('').includes(proof.credential));
-    assert.ok(!JSON.stringify(await stats()).includes(proof.credential));
+    for (const peer of ends)
+      assert.deepEqual(
+        peer.iceServers,
+        urls.map((urls) => ({ urls })),
+      );
+    assert.ok(!('stun' in (await stats())));
   }
 });
 
-test('a mistaken Hub override cannot bypass the public STUN opt-in or send a Hub proof', async (t) => {
+test('a custom host cannot bypass the public STUN opt-in', async (t) => {
   for (const cloudflareStun of [false, true]) {
     const { ends, diagnostics } = await setup(t, {
       cloudflareStun,
@@ -309,44 +315,37 @@ test('TCP path retries a lost GET once on the relay', async (t) => {
   assert.equal(paths.at(-1), 'fallback');
 });
 
-test(
-  'a slow but open peer yields to a faster Hub without interrupting or repeating a write',
-  { timeout: 11000 },
-  async (t) => {
-    const { client, ends, stats, writes, paths } = await setup(t);
-    assert.equal(paths.at(-1), 'udp');
-    const { dc } = ends[1];
-    const send = dc.send.bind(dc);
-    const replies = [];
-    // Keep the SCTP path open but hold all downstream data, including probe echoes.
-    dc.send = (data) => replies.push(data);
-    const write = client.chat.request('/v1/send', 'POST', { text: 'only once' });
-    const read = client.chat.request('/v1/read');
-    const before = await stats();
-    try {
-      await t.waitFor(() => assert.equal(writes(), 1));
-      await t.waitFor(() => assert.equal(client.channelKind, 'hub_relay'), { timeout: 7500 });
-      assert.equal(paths.at(-1), 'quality');
-      assert.equal(await read, 'ok');
-      assert.equal(await client.chat.request('/v1/new'), 'ok');
-      assert.equal(dc.readyState, 'open');
-      assert.ok((await stats()).summary.rpcCount > before.summary.rpcCount);
-      assert.equal(writes(), 1);
-    } finally {
-      dc.send = send;
-      for (const data of replies) send(data);
-      await Promise.allSettled([read, write]);
-    }
-    assert.deepEqual(await write, { text: 'only once' });
-    assert.equal(writes(), 1);
-    await t.waitFor(() => assert.equal(dc.readyState, 'closed'));
-    await t.waitFor(async () => {
-      const { paths, summary } = await stats();
-      assert.equal(summary.pathCounts.fallback, 1);
-      assert.equal(paths[0]?.reason, 'quality');
-    });
-  },
-);
+test('relay RPC and sync are usable before ICE, then sync resumes on the peer', async (t) => {
+  const gate = Promise.withResolvers();
+  const { createHubPeer } = createTestPeerPair('udp');
+  const { client, writes, diagnostics } = await setup(t, {
+    factory: async (servers) => {
+      await gate.promise;
+      return createHubPeer(servers);
+    },
+  });
+  assert.equal(await client.chat.request('/v1/write', 'POST'), 'ok');
+  const events = [];
+  const stream = client.sync(undefined, {
+    message: (event) => events.push(event),
+    error: assert.fail,
+    close: assert.fail,
+  });
+  await t.waitFor(() => assert.equal(events.length, 1));
+  gate.resolve();
+  await t.waitFor(() => assert.equal(events.length, 2));
+  assert.deepEqual(
+    events.map((e) => e.cursor),
+    ['position', 'next'],
+  );
+  assert.deepEqual(
+    diagnostics.filter((e) => e.event === 'sync.received').map((e) => e.details.path),
+    ['relay', 'p2p'],
+  );
+  assert.equal(client.channelKind, 'hub_peer');
+  stream.close();
+  assert.equal(writes(), 1);
+});
 
 test('a closing data channel sends the next write over the relay exactly once', async (t) => {
   const { client, ends, stats, writes } = await setup(t);
@@ -393,7 +392,9 @@ for (const partial of [false, true]) {
     Object.defineProperty(dc, 'bufferedAmount', { value: 0 });
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     assert.equal(writes(), 0);
-    assert.equal(client.channelKind, partial ? 'hub_relay' : 'hub_peer');
+    assert.equal(client.channelKind, 'hub_peer');
+    assert.equal(await client.chat.request('/v1/send', 'POST'), 'ok');
+    assert.equal(writes(), 1);
   });
 }
 
@@ -411,12 +412,23 @@ test(
   { timeout: 9000 },
   async (t) => {
     const factory = Promise.withResolvers();
-    const { client, stats, paths } = await setup(t, { factory: () => factory.promise });
-    assert.equal(paths.at(-1), 'fallback');
+    const { client, stats, paths, saved } = await setup(t, { factory: () => factory.promise });
+    await t.waitFor(() => assert.equal(paths.at(-1), 'fallback'), { timeout: 6000 });
     assert.equal(await client.chat.request('/v1/read'), 'ok');
     const closed = Promise.withResolvers();
     factory.resolve({ close: closed.resolve });
     await closed.promise;
     await t.waitFor(async () => assert.equal((await stats()).summary.pathCounts.fallback, 1));
+    const createHubPeer = t.mock.fn();
+    const cooled = await createEncryptedTransport({ ...saved, createHubPeer });
+    t.after(() => cooled.close());
+    assert.equal(await cooled.request('/v1/read'), 'ok');
+    await t.waitFor(async () => assert.equal((await stats()).summary.pathCounts.fallback, 2));
+    assert.equal(createHubPeer.mock.callCount(), 0);
+    const forced = await createEncryptedTransport({ ...saved, createHubPeer, forceHubRelay: true });
+    forced.close();
+    const retry = await createEncryptedTransport({ ...saved, createHubPeer });
+    t.after(() => retry.close());
+    await t.waitFor(() => assert.equal(createHubPeer.mock.callCount(), 1));
   },
 );

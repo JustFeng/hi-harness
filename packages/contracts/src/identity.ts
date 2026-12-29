@@ -92,7 +92,7 @@ export interface HubAdvancedSettings {
   forceRelay?: boolean;
   /** Also query Cloudflare STUN on the Runtime and compatible paired devices. */
   cloudflareStun?: boolean;
-  /** An empty object restores Hub discovery. Omit to retain the current override. */
+  /** An empty object clears the custom STUN server. Omit to retain the current override. */
   stun?: { host?: string; port?: number };
 }
 

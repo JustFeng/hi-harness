@@ -940,10 +940,10 @@ export const zhCN = {
   'settings.devices.hubAdvanced': '高级设置',
   'settings.devices.stunHost': 'STUN 地址',
   'settings.devices.stunPort': 'UDP 端口',
-  'settings.devices.stunAutoHost': '跟随 Hub',
+  'settings.devices.stunAutoHost': '可选',
   'settings.devices.stunAutoPort': '自动（默认 3478）',
   'settings.devices.stunHint':
-    'STUN 用于发现可连接的网络地址。只有单独部署或转发时才需要修改。留空使用 Hub 的设置。',
+    '填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址以发现公网地址。地址留空时不使用自定义服务器。',
   'settings.devices.stunDisabled': '强制使用中继时不进行 STUN 探测。',
   'settings.devices.cloudflareStun': '同时使用 Cloudflare STUN',
   'settings.devices.cloudflareStunHint':
@@ -5283,10 +5283,10 @@ export const en = {
   'settings.devices.hubAdvanced': 'Advanced settings',
   'settings.devices.stunHost': 'STUN host',
   'settings.devices.stunPort': 'UDP port',
-  'settings.devices.stunAutoHost': 'Use Hub host',
+  'settings.devices.stunAutoHost': 'Optional',
   'settings.devices.stunAutoPort': 'Auto (default 3478)',
   'settings.devices.stunHint':
-    'STUN helps devices discover reachable addresses. Only change these values if your Hub routes discovery separately. Leave them blank to use the Hub settings.',
+    'Enter a standard STUN hostname, IPv4 or IPv6 address to discover public addresses. Leave the host blank to skip custom STUN.',
   'settings.devices.stunDisabled': 'STUN discovery is off while force relay is on.',
   'settings.devices.cloudflareStun': 'Also use Cloudflare STUN',
   'settings.devices.cloudflareStunHint':

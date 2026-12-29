@@ -90,9 +90,6 @@ Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_
 | ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
 | `--host`          | `HUB_HOST`           | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces.                                     |
 | `--port`          | `HUB_PORT`           | Local listener port, default `8787`. TLS depends on the two files, regardless of the port.              |
-| `--stun-host`     | `HUB_STUN_HOST`      | Advertised STUN host name or IP. Defaults to the host in the Runtime's Hub URL.                         |
-| `--stun-port`     | `HUB_STUN_PORT`      | Listening and advertised UDP port for STUN. Defaults to `3478`.                                         |
-| `--stun-bind`     | `HUB_STUN_BIND`      | Local UDP bind IP. Defaults to the Hub listener's address.                                              |
 | `--force-relay`   | `HUB_FORCE_RELAY`    | Set to `1` to require relaying for Hub connections. By default compatible peers may negotiate P2P.      |
 | `--data-dir`      | `HUB_DATA_DIR`       | Private, writable directory for `hourly-analytics.json`, `recent-events.json` and `host-tokens.sqlite`. |
 | `--log-retention` | `HUB_LOG_RETENTION`  | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`.           |
@@ -101,16 +98,13 @@ Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_
 
 Hourly UTC totals have no automatic expiry. Without a data directory or stats file, statistics stay in memory. The relay records routing IDs, byte counts and unverified device hints. It does not persist raw IP addresses or User-Agent strings. Device nicknames and message contents stay encrypted.
 
-## Authenticated discovery
+## Peer connections
 
-Desktop users enter a Hub domain and Host Token. The same Hub process runs STUN on UDP 3478 to help paired devices discover their public address mappings. A forced connection skips discovery. A Hub that forces relay globally does not open the UDP listener. If the UDP port is busy, the Hub warns and continues serving the relay. Library users can pass `stun: { bind, host, port }`. For tests, `port: 0` also selects an ephemeral UDP port by default. Read it from `stunPort`.
+The Hub handles HTTPS/WSS relay traffic, encrypted signaling and path policy. It needs no UDP listener. After authentication, clients can use the relay immediately while peers exchange WebRTC candidates in the background using Trickle ICE. Once the data channel opens, new requests and sync traffic move to it. Failed negotiation or a lost channel leaves the relay available. Clients never automatically replay interrupted writes.
 
-- **Reverse proxy** — HTTPS and WebSocket forwarding alone cannot carry STUN. For public discovery, allow UDP 3478 to reach the same Hub process. If HTTP listens on loopback, select the UDP interface with `--stun-bind`. Preserve each distinct source address and port through any UDP forwarding.
-- **Custom endpoints** — For example, use `--stun-host ice.example.com --stun-port 5349`. Desktop **Advanced settings** can override just the external host or port for one Runtime. Route that endpoint to the Hub process holding the connection grant.
-- **Authorization** — A Runtime that registers with a valid Host Token and `stunVersion=1` receives a per-connection secret. It sends a per-probe credential to the paired device over encrypted signaling. [Ordinary WebRTC STUN requests carry no credentials](https://www.rfc-editor.org/rfc/rfc8445.html#section-5.1.1.2). The listener checks a TURN authentication challenge on the same source address and UDP port before answering that STUN request. It declines TURN allocations. The phone, browser and UDP listener never receive the Host Token. The grant lasts up to five seconds and ends when probing stops, the Host disconnects or the token is revoked.
-- **Compatibility** — If an ICE implementation uses different UDP endpoints for the two requests, the listener withholds the mapping. Peers can still try reachable local addresses and fall back to Hub, just as they can when UDP is blocked.
+In the desktop Hub **Advanced settings**, enter a standard STUN hostname, IPv4 or IPv6 address. The UDP port defaults to 3478 and only applies when a host is set. With a blank host and Cloudflare off, peers try local candidates only. The Runtime shares these settings with paired devices over encrypted signaling.
 
-The protected `/api/stats` field `stun.bindings` counts authenticated mapping replies. Multiple interfaces and retries can produce several replies. Use the live path to check whether P2P succeeded. If the peer stays slow and Hub is clearly faster, compatible clients switch to Hub for the session. The dashboard shows **弱网回退中继** (`state: "fallback"`, `reason: "quality"`).
+**Also use Cloudflare STUN** adds `stun:stun.cloudflare.com:3478` with or without a custom server. It defaults to off and resets when the Hub origin changes. STUN servers see public IP addresses and ports. They receive no Hub credentials or application data.
 
 ## Admin dashboard and analysis
 

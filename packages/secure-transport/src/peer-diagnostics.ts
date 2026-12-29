@@ -158,6 +158,9 @@ export function peerDiagnostics(emit: (event: HubPeerDiagnostic) => void) {
   return {
     log,
     states,
+    remoteCandidate(line: string) {
+      log('candidate.remote', candidate(line));
+    },
     identify(id?: string) {
       if (id && /^[0-9a-f]{24}$/.test(id)) connectionId = id;
     },

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { cloudflareStunHost, createPeerSession } from './peer-session.js';
 import { isHubStunHost, type HubPeerOptions } from './hub-peer.js';
 import { isIP } from 'node:net';
@@ -56,8 +56,13 @@ export function connectHostToHub({
   const wsBase = relayOrigin(relayUrl, policy).replace(/^http/, 'ws');
   const qs = new URLSearchParams({ role: 'host', hostId: secureHost.hostId });
   if (createHubPeer || forceHubRelay) qs.set('pathVersion', '1');
-  const useDiscovery = createHubPeer && !forceHubRelay && !stunUrl;
-  if (useDiscovery) qs.set('stunVersion', '1');
+  const host = stun?.host;
+  const name = host && isIP(host) === 6 ? '[' + host + ']' : host;
+  const custom =
+    name && isHubStunHost(name) && name.toLowerCase() !== cloudflareStunHost
+      ? 'stun:' + name + ':' + (stun?.port ?? 3478)
+      : undefined;
+
   const targetUrl = `${wsBase}/v1/relay/host?${qs.toString()}`;
 
   let socket: Socket | null = null;
@@ -144,7 +149,6 @@ export function connectHostToHub({
     let closedThisSocket = false;
     let hubForce: boolean | undefined;
     let pathCount = 0;
-    let issuer: { url: string; secret: string } | undefined;
 
     const cleanupAndReconnect = () => {
       if (closedThisSocket) return;
@@ -233,23 +237,6 @@ export function connectHostToHub({
         (createHubPeer || forceHubRelay)
       ) {
         hubForce = packet.forceRelay;
-        if (useDiscovery && !hubForce && packet.stun) {
-          const { secret } = packet.stun;
-          const host = stun?.host ?? packet.stun.host ?? new URL(wsBase).hostname;
-          const port = stun?.port ?? packet.stun.port;
-          if (
-            typeof secret === 'string' &&
-            /^[a-zA-Z0-9_-]{43}$/.test(secret) &&
-            isHubStunHost(host) &&
-            host.toLowerCase() !== cloudflareStunHost &&
-            Number.isInteger(port) &&
-            port >= 1 &&
-            port <= 65535
-          ) {
-            const name = isIP(host) === 6 ? '[' + host + ']' : host;
-            issuer = { url: 'stun:' + name + ':' + port, secret };
-          }
-        }
         return;
       }
       if (packet.kind === 'pong') {
@@ -301,22 +288,16 @@ export function connectHostToHub({
                 deviceId,
                 connectionId,
                 secureHost,
-                ...(stunUrl ? { stunUrl } : cloudflareStun === true ? { cloudflareStun } : {}),
-                ...(issuer
-                  ? {
-                      discovery: {
-                        url: issuer.url,
-                        username: connectionId,
-                        credential: createHmac('sha256', issuer.secret)
-                          .update(connectionId)
-                          .digest('base64url'),
-                      },
-                    }
-                  : {}),
-                report(state, reason, stun) {
+                ...(stunUrl
+                  ? { stunUrl }
+                  : {
+                      ...(custom ? { stunUrl: custom } : {}),
+                      ...(cloudflareStun ? { cloudflareStun } : {}),
+                    }),
+                report(state) {
                   if (state === 'closed') pathCount--;
                   if (!stopped && socket === ws)
-                    sendJson({ kind: 'path_state', connectionId, deviceId, state, reason, stun });
+                    sendJson({ kind: 'path_state', connectionId, deviceId, state });
                 },
               },
             );

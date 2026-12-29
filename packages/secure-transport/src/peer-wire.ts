@@ -15,19 +15,14 @@ export function peerWire(
   dc: RTCDataChannel,
   fail: () => void,
   host?: { secureHost: SecureHost; deviceId: string },
-  quality?: { peerEcho(id: number): void; activity?(): void },
 ): WireChannel & {
   readonly open: boolean;
-  exchange(frame: Frame, signal: AbortSignal, readOnly: boolean): Promise<Frame>;
-  retire(): void;
   close(): void;
 } {
   let closed = false;
-  let retiring = false;
   let serial = 0;
   let serving = 0;
   const pending = new Map<number, (result?: Extract<Packet, { type: 'result' }>) => void>();
-  const reads = new Set<number>();
   const receivers = new Map<number, StreamHandlers>();
   const streams = new Map<number, ReturnType<SecureHost['attachSyncStream']>>();
   const queue: { text: string; rpcId?: number }[] = [];
@@ -38,7 +33,7 @@ export function peerWire(
     drain = undefined;
     try {
       // Native bridges can report bufferedAmount late. Yield after about 48 KiB
-      // to limit how long attachment data can delay path probes.
+      // to keep native queues bounded.
       for (let n = 0; !closed && queue.length && n < 4; n++) {
         if (dc.readyState !== 'open') return fail();
         if (dc.bufferedAmount > 512 * 1024) break;
@@ -115,9 +110,10 @@ export function peerWire(
   let size = 0;
   dc.onmessage = ({ data }) => {
     if (closed) return;
-    // Echoes may be interleaved with fragments of a large message.
-    if (quality && typeof data === 'string' && /^\?[1-9]\d{0,9}$/.test(data))
-      return quality.peerEcho(Number(data.slice(1)));
+    if (data === '!') {
+      parts.length = size = 0;
+      return;
+    }
     if (
       typeof data !== 'string' ||
       data.length < 2 ||
@@ -130,7 +126,6 @@ export function peerWire(
     parts.push(data.slice(1));
     if (data[0] !== '.') return;
     try {
-      quality?.activity?.();
       const packet = JSON.parse(parts.join(''));
       parts.length = size = 0;
       void receive(packet).catch(fail);
@@ -143,32 +138,26 @@ export function peerWire(
     get open() {
       return !closed && dc.readyState === 'open';
     },
-    retire() {
-      // GETs can use the existing single retry. Keep the wire alive only for
-      // writes that still need a response, bounded by their original deadlines.
-      retiring = true;
-      for (const [id, receiver] of receivers) {
-        receivers.delete(id);
-        send({ type: 'close', id });
-        receiver.onClose();
-      }
-      for (const id of reads) pending.get(id)?.();
-      if (!pending.size) fail();
-    },
-    exchange(frame: Frame, signal?: AbortSignal, readOnly = false) {
+    exchange(frame: Frame, signal?: AbortSignal) {
       return new Promise<Frame>((resolve, reject) => {
-        if (closed || retiring || signal?.aborted || pending.size >= 64)
+        if (closed || signal?.aborted || pending.size >= 64)
           return reject(new Error('peer_unavailable'));
-        quality?.activity?.();
+
         const id = ++serial;
-        if (readOnly) reads.add(id);
         const abort = () => {
           pending.get(id)?.();
           const index = queue.findIndex((item) => item.rpcId === id);
           if (index < 0) return;
-          // A partial packet cannot be skipped on an ordered stream. Discard that path
-          // before another packet can complete the cancelled request.
-          if (index === 0 && offset > 0) return fail();
+          // Ordered delivery puts the reset after all sent fragments and before
+          // the next packet, even when the native send buffer is still draining.
+          if (index === 0 && offset > 0) {
+            offset = 0;
+            try {
+              dc.send('!');
+            } catch {
+              return fail();
+            }
+          }
           queued -= queue[index]!.text.length;
           queue.splice(index, 1);
         };
@@ -177,8 +166,6 @@ export function peerWire(
           signal?.removeEventListener('abort', abort);
           clearTimeout(timer);
           pending.delete(id);
-          reads.delete(id);
-          if (retiring && !closed && !pending.size) fail();
           if (!result) return reject(new Error(signal?.aborted ? 'Request aborted' : 'peer_lost'));
           if (result.status === 200) return resolve(result.frame);
           const code = (result.frame as { error?: string }).error ?? 'peer_error';

@@ -12,7 +12,7 @@ export function expirePaths(paths, now) {
   }
 }
 
-export function reportPath(paths, { connectionId, deviceId, state, reason }) {
+export function reportPath(paths, { connectionId, deviceId, state }) {
   if (!validId(connectionId) || !validId(deviceId) || (state !== 'closed' && !STATES.has(state)))
     return;
   const reportedAt = Date.now();
@@ -26,7 +26,6 @@ export function reportPath(paths, { connectionId, deviceId, state, reason }) {
     deviceId,
     state,
     reportedAt,
-    ...(state === 'fallback' && reason === 'quality' ? { reason } : {}),
   });
 }
 
@@ -49,7 +48,6 @@ export function livePaths(hostEntries, details, params) {
           connectionId,
           deviceId: path.deviceId,
           state: path.state,
-          ...(path.reason ? { reason: path.reason } : {}),
           reportedAt: new Date(path.reportedAt).toISOString(),
         });
       }

@@ -27,7 +27,7 @@ _On Android, the pairing code is usually all you need. The QR code under Install
 
 If your home computer only has a local address, the Hub can forward encrypted messages while you’re away. You can leave your router settings as they are.
 
-After pairing, compatible devices automatically try a peer-to-peer (P2P) connection. They exchange network addresses during this check. If the connection fails, drops, or stays slow while Hub is clearly faster, Hub relays subsequent traffic. Messages stay end-to-end encrypted on both paths.
+After pairing, devices use Hub immediately and try a peer-to-peer (P2P) connection in the background. They exchange network addresses during this check. If negotiation fails or the channel drops, traffic uses Hub. Messages stay end-to-end encrypted on both paths.
 
 1. [Request official Hub access](https://apply.hi-harness.com/) with your email address. An administrator will send you a **Host Token** if approved. Skip this step if you already have one.
 2. Click **Configure** beside **Remote relay (Hub)**. For the official Hub, enter `hub.hi-harness.com` and paste the full token. A bare domain uses HTTPS. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the address and token from its operator.
@@ -68,9 +68,9 @@ Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `h
 
 For [public Direct access](../developers/source-dev.md#pair-a-device-with-direct-or-hub), expose only the Direct port. Never forward the management port. If an iPhone reports an untrusted certificate, [check the fingerprint](../developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone). Stop if it differs or you cannot verify it.
 
-If a self-hosted Hub uses a different STUN host or UDP port, open **Advanced settings** in its desktop configuration. Enter either value or both. Blank fields follow Hub. Your phone uses these settings automatically.
+In the desktop Hub **Advanced settings**, enter a standard STUN hostname, IPv4 or IPv6 address. The UDP port defaults to 3478 and only applies when a host is set. With a blank host and Cloudflare off, peers try local candidates only. The Runtime shares these settings with paired devices over encrypted signaling.
 
-If the Runtime and Hub share a router, the Hub may report a private address. To check for a public address as well, enable **Also use Cloudflare STUN** in **Advanced settings** and save. Compatible phones and browsers follow this setting on the next connection. Cloudflare sees the public IP addresses and ports used for discovery. It receives no Hub credentials or application data. The switch defaults to off and resets when you change the Hub address.
+**Also use Cloudflare STUN** adds `stun:stun.cloudflare.com:3478` with or without a custom server. It defaults to off and resets when the Hub origin changes. STUN servers see public IP addresses and ports. They receive no Hub credentials or application data.
 
 To skip peer discovery, turn on **Force relay** on either device.
 

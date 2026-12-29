@@ -13,74 +13,9 @@ test('an older Runtime stop cannot establish remote relay policy', async (t) => 
     t.after(() => session.close());
     session.start(() => {});
     session.receive({ type: 'path', action: 'stop', unsupported: false });
-    await session.ready;
+    await setImmediate();
     assert.deepEqual(paths.at(-1), { path: 'relay', reason: forceHubRelay ? 'forced' : undefined });
   }
-});
-
-async function gathering(t, stunUrl) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const peer = Object.assign(new EventTarget(), {
-    iceGatheringState: 'gathering',
-    createDataChannel: (label) => ({ label, readyState: 'connecting' }),
-    createOffer: () => ({ type: 'offer', sdp: 'm=application test' }),
-    setLocalDescription(value) {
-      this.localDescription = value;
-    },
-    close() {},
-  });
-  const session = createPeerSession({ createHubPeer: async () => peer });
-  t.after(() => session.close());
-  const signals = [];
-  session.start((message) => signals.push(message));
-  session.receive({
-    type: 'path',
-    action: 'config',
-    ...(stunUrl
-      ? { stunUrl }
-      : {
-          discovery: {
-            url: 'stun:hub.example.org:3478',
-            username: 'a'.repeat(24),
-            credential: 'b'.repeat(43),
-          },
-        }),
-  });
-  await setImmediate();
-  return {
-    add(type) {
-      peer.localDescription.sdp += '\r\na=candidate:' + type;
-      peer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { type } }));
-    },
-    async offerAfter(ms) {
-      t.mock.timers.tick(ms);
-      await setImmediate();
-      return signals.find((message) => message.action === 'offer')?.sdp;
-    },
-  };
-}
-
-test('a mapped candidate leaves time for TCP without waiting for stalled interfaces', async (t) => {
-  const pc = await gathering(t);
-  pc.add('srflx');
-  assert.equal(await pc.offerAfter(100), undefined);
-  pc.add('host');
-  assert.match(await pc.offerAfter(250), /candidate:srflx\r\na=candidate:host/);
-});
-
-test('a Runtime-supplied external STUN mapping also releases the offer after settling', async (t) => {
-  const pc = await gathering(t, 'stun:stun.example.net:3478');
-  pc.add('srflx');
-  await pc.offerAfter(150);
-  pc.add('host');
-  assert.match(await pc.offerAfter(50), /candidate:srflx\r\na=candidate:host/);
-});
-
-test('without a mapping, slow discovery gets its full bounded window', async (t) => {
-  const pc = await gathering(t);
-  pc.add('host');
-  assert.equal(await pc.offerAfter(1100), undefined);
-  assert.match(await pc.offerAfter(100), /candidate:host/);
 });
 
 const mapping =
@@ -110,6 +45,7 @@ async function nativeAttempt(t, overrides = {}, cloudflareStun) {
       this.localDescription = value;
     },
     candidate(line, mid = '0') {
+      this.onicecandidate({ candidate: { candidate: line, sdpMid: mid, sdpMLineIndex: 0 } });
       this.dispatchEvent(
         Object.assign(new Event('icecandidate'), {
           candidate: { candidate: line, sdpMid: mid, sdpMLineIndex: 0 },
@@ -135,11 +71,8 @@ async function nativeAttempt(t, overrides = {}, cloudflareStun) {
     type: 'path',
     action: 'config',
     cloudflareStun,
-    discovery: {
-      url: 'stun:hub.example.org:3478',
-      username: 'a'.repeat(24),
-      credential: 'b'.repeat(43),
-    },
+    connectionId: 'a'.repeat(24),
+    stunUrl: 'stun:ice.example.org:3478',
   });
   await setImmediate();
   const tick = async (ms) => {
@@ -149,36 +82,53 @@ async function nativeAttempt(t, overrides = {}, cloudflareStun) {
   return { peer, diagnostic, session, messages, tick, paths };
 }
 
-test('native candidates arriving before setLocalDescription resolves survive a stale SDP snapshot once', async (t) => {
-  const { tick, messages, peer, diagnostic } = await nativeAttempt(t);
-  await tick(199);
-  assert.equal(messages.length, 1);
-  await tick(1);
-  assert.equal(messages[1].action, 'offer');
-  assert.equal(messages[1].sdp, peer.localDescription.sdp + 'a=' + mapping + '\r\n');
-  peer.candidate(mapping.replace('34851', '34852'));
-  assert.equal(diagnostic.at(-1).details.late, true);
-  assert.equal(diagnostic.find((e) => e.event === 'offer.sent').details.candidates[0].port, 34851);
-});
-
-test('dual discovery retains a slower public mapping within the existing ICE deadline', async (t) => {
-  const { tick, messages, peer, diagnostic } = await nativeAttempt(t, {}, true);
-  await tick(350);
-  assert.equal(messages.length, 1);
-  const later = mapping.replace('203.0.113.7 34851', '198.51.100.12 41012');
+test('send SDP immediately and trickle early, late and end candidates exactly once', async (t) => {
+  const { messages, peer, diagnostic } = await nativeAttempt(t, {}, true);
+  assert.deepEqual(
+    messages.map((m) => m.action),
+    ['start', 'offer', 'candidate'],
+  );
+  assert.equal(messages[1].sdp, peer.localDescription.sdp);
+  assert.deepEqual(messages[2].candidate, { candidate: mapping, sdpMid: '0', sdpMLineIndex: 0 });
+  const later = mapping.replace('34851', '34852');
   peer.candidate(later);
-  await tick(850);
-  assert.equal(messages[1].action, 'offer');
-  assert.equal(
-    messages[1].sdp,
-    peer.localDescription.sdp + 'a=' + mapping + '\r\na=' + later + '\r\n',
+  assert.equal(diagnostic.at(-1).details.late, true);
+  peer.onicecandidate({ candidate: null });
+  peer.onicecandidate({ candidate: null });
+  assert.deepEqual(
+    messages.slice(3).map((m) => m.candidate),
+    [{ candidate: later, sdpMid: '0', sdpMLineIndex: 0 }, null],
   );
   assert.deepEqual(diagnostic.find((e) => e.event === 'config').details, {
-    source: 'runtime_hub',
+    source: 'runtime_custom',
     port: 3478,
     cloudflareStun: true,
     cloudflarePort: 3478,
   });
+});
+
+test('buffer trickled candidates through remote description and apply in order', async (t) => {
+  const gate = Promise.withResolvers();
+  const applied = [];
+  const { session, diagnostic } = await nativeAttempt(t, {
+    setRemoteDescription: () => gate.promise,
+    async addIceCandidate(value) {
+      applied.push(value);
+    },
+  });
+  session.receive({ type: 'path', action: 'candidate', candidate: { candidate: mapping } });
+  session.receive({ type: 'path', action: 'answer', sdp: publicAnswer });
+  session.receive({ type: 'path', action: 'candidate', candidate: null });
+  await setImmediate();
+  assert.deepEqual(applied, []);
+  gate.resolve();
+  await setImmediate();
+  assert.equal(diagnostic.find((e) => e.event === 'candidate.remote').details.port, 34851);
+  assert.doesNotMatch(JSON.stringify(diagnostic), /localSecret/);
+  assert.deepEqual(applied, [
+    { candidate: mapping, sdpMid: null, sdpMLineIndex: 0 },
+    { candidate: '', sdpMLineIndex: 0 },
+  ]);
 });
 
 test('ICE diagnostics distinguish the received, applied and checked endpoints without credentials', async (t) => {
@@ -242,11 +192,11 @@ test('ICE diagnostics distinguish the received, applied and checked endpoints wi
   peer.oniceconnectionstatechange();
   assert.equal(peer.closed, undefined);
   await tick(4300);
-  await session.ready;
+  await setImmediate();
   assert.equal(peer.closed, true);
   const event = (name) => diagnostic.find((e) => e.event === name);
   assert.equal(event('config').connectionId, 'a'.repeat(24));
-  assert.deepEqual(event('config').details, { source: 'runtime_hub', port: 3478 });
+  assert.deepEqual(event('config').details, { source: 'runtime_custom', port: 3478 });
   assert.equal(event('answer.applied').details.candidates[0].port, 55693);
   assert.deepEqual(event('answer.received').details, event('answer.applied').details);
   assert.equal(event('icecandidateerror').details.errorCode, 701);
@@ -282,7 +232,7 @@ test('a native answer rejection falls back immediately and a late answer cannot 
   });
   await tick(200);
   session.receive({ type: 'path', action: 'answer', sdp: publicAnswer });
-  await session.ready;
+  await setImmediate();
   session.receive({ type: 'path', action: 'answer', sdp: publicAnswer });
   assert.equal(peer.closed, true);
   assert.equal(attempts, 1);

@@ -90,9 +90,6 @@ curl -fsS https://hub.example.com/healthz
 | ----------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
 | `--host`          | `HUB_HOST`          | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。                                             |
 | `--port`          | `HUB_PORT`          | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。               |
-| `--stun-host`     | `HUB_STUN_HOST`     | 对外公布的 STUN 主机名或 IP，默认沿用 Runtime 连接 Hub 时使用的域名。                          |
-| `--stun-port`     | `HUB_STUN_PORT`     | STUN 的 UDP 监听和公布端口，默认 `3478`。                                                      |
-| `--stun-bind`     | `HUB_STUN_BIND`     | UDP 本地监听 IP，默认跟随 Hub 监听地址。                                                       |
 | `--force-relay`   | `HUB_FORCE_RELAY`   | 设为 `1` 后强制 Hub 连接使用中继。默认允许支持 P2P 的两端协商直连。                            |
 | `--data-dir`      | `HUB_DATA_DIR`      | 私有可写目录，用于保存 `hourly-analytics.json`、`recent-events.json` 和 `host-tokens.sqlite`。 |
 | `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。                |
@@ -101,16 +98,13 @@ curl -fsS https://hub.example.com/healthz
 
 UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，统计数据只保留在内存中。中继记录路由 ID、字节数及未经验证的设备提示，不持久化原始 IP 和 User-Agent 字符串。设备昵称和消息内容保持加密。
 
-## Hub 自带的 STUN 服务
+## 点对点连接
 
-用户只需在桌面填写 Hub 域名和 Host Token。默认情况下，Hub 在同一个进程里额外监听 UDP 3478，供已配对的设备发现公网映射。强制中继会跳过探测。Hub 全局强制中继时不启动 UDP 监听。UDP 端口被占用时，Hub 提示警告并继续提供中继。库调用可传入 `stun: { bind, host, port }`。测试时若 Hub 使用随机端口 `port: 0`，UDP 默认也会分配随机端口，可读取 `stunPort`。
+Hub 通过 HTTPS/WSS 提供中继、加密信令和路径策略，无需监听 UDP 端口。认证后，客户端可立即使用中继，双方在后台通过 Trickle ICE 逐个交换 WebRTC 候选地址。数据通道打开后，新请求和同步流转至点对点通道。协商失败或通道中断时使用中继，客户端不会自动重发已提交的写请求。
 
-- **反向代理** — 仅转发 HTTPS 和 WebSocket 无法承载 STUN。需要公网探测时，额外放行 UDP 3478 到同一 Hub 进程。若 HTTP 服务仅监听回环地址，可用 `--stun-bind` 单独指定 UDP 网卡。保留每个 UDP 源地址和端口，避免把多台设备合并到一个源端点。
-- **非标准部署** — 可单独设置 `--stun-host ice.example.com --stun-port 5349`。桌面「高级设置」还可以只覆盖该 Runtime 使用的外部地址或端口。域名和端口必须指向持有同一连接授权的 Hub 进程。
-- **鉴权** — 通过 Host Token 注册并声明 `stunVersion=1` 的 Runtime 获得当前连接的临时密钥。Runtime 只通过加密信令向已配对设备下发单次探测凭据。[WebRTC 的普通 STUN 请求不携带凭据](https://www.rfc-editor.org/rfc/rfc8445.html#section-5.1.1.2)，因此服务在同一 UDP 源地址和端口上验证 TURN 鉴权挑战，验证通过才应答该次 STUN 请求。服务拒绝 TURN 分配。Host Token 不会传给手机、浏览器或 UDP 监听器。探测授权最长 5 秒，连接结束、离开探测状态或撤销授权即失效。
-- **兼容性** — 若客户端为两类请求分配了不同的 UDP 端点，或网络禁止 UDP，服务不会放宽鉴权。双方仍可尝试可达的本地地址，失败后继续由 Hub 中继。
+在桌面端 Hub 的 **高级设置** 中，可填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址。UDP 端口默认 3478，仅在填写地址时生效。地址留空且未开启 Cloudflare 时，两端只尝试本地候选地址。Runtime 通过加密信令将设置同步给配对设备。
 
-管理接口 `/api/stats` 中的 `stun.bindings` 记录已鉴权的映射应答次数。一次连接可能使用多个网卡或重传，映射应答不代表 P2P 成功。请以实时路径为准。若端到端通道持续变慢而 Hub 明显更快，支持质量探测的客户端会将本次会话切回中继，后台显示「弱网回退中继」（`state: "fallback"`、`reason: "quality"`）。
+**同时使用 Cloudflare STUN** 会额外查询 `stun:stun.cloudflare.com:3478`，也可单独开启。该开关默认关闭，更换 Hub 地址后重置。STUN 服务器可以看到公网 IP 和端口，不会收到 Hub 凭据或业务数据。
 
 ## 管理大盘与查询分析
 

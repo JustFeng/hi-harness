@@ -1,11 +1,9 @@
 // Keep platform RTC types out of declarations used by Node and React Native.
 export interface HubIceServer {
   urls: string;
-  username?: string;
-  credential?: string;
 }
 export type HubPeerFactory = (iceServers: HubIceServer[]) => Promise<unknown>;
-export type HubPath = 'probing' | 'p2p' | 'udp' | 'tcp' | 'relay' | 'fallback' | 'quality';
+export type HubPath = 'probing' | 'p2p' | 'udp' | 'tcp' | 'relay' | 'fallback';
 export interface HubPeerDiagnostic {
   attempt: string;
   connectionId?: string;

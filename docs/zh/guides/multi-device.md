@@ -27,7 +27,7 @@ _Android 通常只需扫配对码。直连配置中「安装自签根证书」�
 
 如果家里的电脑只有内网地址，出门后可以让 Hub 转发加密消息，无需改动路由器设置。
 
-配对后，兼容的设备会自动尝试点对点连接（P2P）。探测时双方会交换网络地址。连接失败、中断，或持续变慢且 Hub 明显更快时，后续数据由 Hub 中继。两种路径下消息都保持端到端加密。
+配对后先通过 Hub 中继通信，兼容的设备会在后台尝试点对点连接（P2P）。探测时双方会交换网络地址。协商失败或通道中断时使用中继。两种路径下消息都保持端到端加密。
 
 1. [申请官方 Hub](https://apply.hi-harness.com/zh/)，留下邮箱。审核通过后，管理员会把 **Host Token** 发给你。已有令牌可直接进行下一步。
 2. 在电脑的 **Hub 远程中继** 一行点 **配置**。使用官方 Hub 时填 `hub.hi-harness.com` 并粘贴完整令牌。只填域名时自动使用 HTTPS。使用[自建 Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.zh-CN.md) 时，填管理员提供的地址和令牌。
@@ -70,9 +70,9 @@ Mac 版已配置推送服务。如果你单独部署了 Runtime，请先[配置 
 
 需要[通过公网直连](../developers/source-dev.md#pair-a-device-with-direct-or-hub)时，只开放 Direct 端口，切勿转发管理端口。iPhone 提示证书不受信任时，先[核对证书指纹](../developers/source-dev.md#trust-an-automatic-direct-certificate-on-iphone)。无法核实或指纹不符时，请勿安装。
 
-自建 Hub 使用不同的 STUN 地址或 UDP 端口时，在电脑的 Hub 配置里展开 **高级设置**。地址和端口可以分别填写，留空跟随 Hub。手机自动沿用这套配置。
+在桌面端 Hub 的 **高级设置** 中，可填写标准 STUN 服务器的域名、IPv4 或 IPv6 地址。UDP 端口默认 3478，仅在填写地址时生效。地址留空且未开启 Cloudflare 时，两端只尝试本地候选地址。Runtime 通过加密信令将设置同步给配对设备。
 
-Runtime 和 Hub 共用路由器时，Hub 可能只返回内网地址。想同时探测公网地址，可以在 **高级设置** 中开启 **同时使用 Cloudflare STUN** 并保存。支持该功能的手机和浏览器下次连接时会自动跟随。Cloudflare 能看到参与探测的公网 IP 地址和端口，不会收到 Hub 凭据或业务数据。开关默认关闭，更换 Hub 地址后会重置。
+**同时使用 Cloudflare STUN** 会额外查询 `stun:stun.cloudflare.com:3478`，也可单独开启。该开关默认关闭，更换 Hub 地址后重置。STUN 服务器可以看到公网 IP 和端口，不会收到 Hub 凭据或业务数据。
 
 如果想跳过点对点探测，在任一端打开 **强制使用中继**。
 

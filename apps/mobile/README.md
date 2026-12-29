@@ -26,9 +26,9 @@ Runtime issues one-use invitations from Settings → Multi-device. Hub and Direc
 
 Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE also support HTTPS links with a `#/pair?d=…` fragment. Hub requires a relay for pairing. Direct uses HTTPS and verifies the pin when supplied. Original native Direct TLS tickets retain their separate CA or pin checks. Rebuild the native client to update OS link registration.
 
-For Hub sign-ins, the app loads the agent list through the relay. After agent selection, compatible endpoints try a WebRTC data channel. They can learn each other’s network addresses. The Runtime supplies temporary credentials for the Hub’s STUN listener over encrypted signaling. Failed, interrupted or persistently slow connections can fall back to Hub with the same device grant. Turn on **Force relay** to skip probing. Rebuild the iOS and Android apps to include `react-native-webrtc`.
+For Hub sign-ins, the app loads the agent list through the relay. After agent selection, compatible endpoints try a WebRTC data channel. They can learn each other’s network addresses. Traffic uses the relay while peers exchange candidates in the background. The Runtime can specify standard STUN servers over encrypted signaling. Failed negotiation or a dropped channel leaves the relay available with the same device grant. Turn on **Force relay** to skip probing. Rebuild the iOS and Android apps to include `react-native-webrtc`.
 
-The phone follows the Runtime’s **Also use Cloudflare STUN** setting on each new connection. It defaults to off. When enabled, Cloudflare sees the phone’s public IP address and UDP port during discovery. Hub credentials stay with the self-hosted endpoint.
+The phone follows the Runtime’s **Also use Cloudflare STUN** setting on each new connection. It defaults to off. When enabled, Cloudflare sees the phone’s public IP address and UDP port during discovery. STUN servers receive no Hub credentials.
 
 In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay, or turn it off for automatic selection. The choice is local to this phone and shared by accounts on the same Runtime. Only changing the active Runtime’s Hub mode reconnects it, preserving its grant and assistant. Direct sign-ins are unaffected. The switch on the sign-in screen sets the default for new pairings. Existing pairings inherit the previous device preference until customized.
 
@@ -36,9 +36,9 @@ In **Settings → Accounts & connections**, turn on the switch beside a saved Hu
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
 
-通过 Hub 登录时，应用先经中继完成配对并加载助手列表。选定助手后，兼容的两端会尝试建立 WebRTC 数据通道。协商时双方可以获知对方的网络地址。Runtime 通过加密信令提供 Hub STUN 服务的临时凭据。协商失败、通道中断或持续变慢且中继明显更快时，连接可以回退到 Hub，沿用同一份设备授权。开启「强制使用中继」可跳过探测。需重新构建 iOS 和 Android 应用以包含 `react-native-webrtc`。
+通过 Hub 登录时，应用先经中继完成配对并加载助手列表。选定助手后，兼容的两端会尝试建立 WebRTC 数据通道。协商时双方可以获知对方的网络地址。双方在后台交换候选地址，期间使用中继。Runtime 可通过加密信令指定标准 STUN 服务器。协商失败或通道中断时使用 Hub 中继，沿用同一份设备授权。开启「强制使用中继」可跳过探测。需重新构建 iOS 和 Android 应用以包含 `react-native-webrtc`。
 
-手机每次连接时都会沿用 Runtime 的「同时使用 Cloudflare STUN」设置。该开关默认关闭。开启后，Cloudflare 在探测时能看到手机的公网 IP 地址和 UDP 端口。Hub 鉴权凭据只用于自建端点。
+手机每次连接时都会沿用 Runtime 的「同时使用 Cloudflare STUN」设置。该开关默认关闭。开启后，Cloudflare 在探测时能看到手机的公网 IP 地址和 UDP 端口。STUN 服务器不会收到 Hub 凭据。
 
 在「设置 → 账号与连接」中，打开已保存的 Hub 登录右侧的开关可强制使用中继，关闭则自动选择。每台手机按 Runtime 单独保存，同一个 Runtime 下的账号共用。只有修改当前连接的 Hub 模式才会用原授权和助手重连。Direct 登录不受影响。登录首页的开关只设置新配对的默认值。升级后，已有配对会沿用原来的设备偏好，直到单独修改。
 

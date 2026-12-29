@@ -11,7 +11,7 @@ function flag(name, fallback = '') {
 
 if (args.includes('--help')) {
   console.log(
-    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--force-relay] [--stun-host NAME] [--stun-port PORT] [--stun-bind IP] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
+    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--force-relay] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
   );
   process.exit(0);
 }
@@ -37,17 +37,11 @@ const tls =
     : undefined;
 
 const dataDir = flag('data-dir', process.env.HUB_DATA_DIR);
-const stunPort = flag('stun-port', process.env.HUB_STUN_PORT);
 const relay = await startHubRelayServer({
   host,
   port,
   tls,
   forceRelay: args.includes('--force-relay') || policy === '1' || policy === 'true',
-  stun: {
-    host: flag('stun-host', process.env.HUB_STUN_HOST) || undefined,
-    port: stunPort ? Number(stunPort) : undefined,
-    bind: flag('stun-bind', process.env.HUB_STUN_BIND) || undefined,
-  },
   dataDir,
   logRetention: flag('log-retention', process.env.HUB_LOG_RETENTION) || undefined,
   logHours: Number(flag('log-hours', process.env.HUB_LOG_HOURS ?? '24')),
@@ -59,7 +53,6 @@ const relay = await startHubRelayServer({
 console.info(
   `Zero-Knowledge Hub Relay listening on ${host}:${relay.port} (${relay.tls ? 'HTTPS/WSS' : 'HTTP/WS'})`,
 );
-if (relay.stunPort) console.info(`  Authenticated STUN: UDP ${relay.stunPort}`);
 console.info(`  dataDir: ${dataDir || 'none'} · logRetention: ${relay.logHours}h`);
 console.info(`  Admin UI:    ${relay.adminUrl}`);
 console.info(`  Health:      GET  ${relay.url}/healthz`);

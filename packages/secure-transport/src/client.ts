@@ -21,6 +21,18 @@ import type { Frame, DeviceIdentity, Session } from './crypto.js';
 import type { WireChannel } from './wire-channel.js';
 import { createExecutorReceiver, type ExecutorOptions } from './executor.js';
 export * from './executor.js';
+// Keep failed ICE attempts local to this process and network. A force-relay
+// toggle explicitly resets the host even on platforms without NetworkInformation.
+const cooldowns = new Map<string, { network: string; until: number }>();
+function networkType() {
+  const connection = (
+    globalThis.navigator as
+      | (Navigator & { connection?: { type?: string; effectiveType?: string } })
+      | undefined
+  )?.connection;
+  return connection?.type ?? connection?.effectiveType ?? '';
+}
+
 export interface RawRequest {
   method: 'GET' | 'POST';
   path: string;
@@ -168,7 +180,7 @@ export async function createSecureTransport({
     const peer = path?.channel;
     try {
       response = await (peer
-        ? peer.exchange(envelope, signal, input.method === 'GET')
+        ? peer.exchange(envelope, signal)
         : channel.exchange(envelope, signal));
     } catch (error) {
       const { status, code } = (error ?? {}) as { status?: number; code?: string };
@@ -202,6 +214,7 @@ export async function createSecureTransport({
     return res.body;
   }
   /** @hi-harness/client-sdk SyncTransport implementation over E2EE stream frames. */
+  const upgrades = new Set<() => void>();
   const connections = new Set<ReturnType<typeof createSyncConnection>>();
   function forAgent(agentId?: string, control?: PeerSession) {
     function openStream(
@@ -345,7 +358,7 @@ export async function createSecureTransport({
         }
       };
 
-      const peer = control ? undefined : path?.channel;
+      const peer = control || executor ? undefined : path?.channel;
       const rawStream = (peer ?? channel).openStream({
         async onOpen() {
           try {
@@ -400,10 +413,46 @@ export async function createSecureTransport({
       return handle;
     }
 
-    const sync: SyncTransport = (cursor, receiver) => openStream(cursor, receiver);
     function openExecutor(options: ExecutorOptions) {
       return openStream(undefined, undefined, options);
     }
+    const sync: SyncTransport = (cursor, receiver) => {
+      if (control || !path || path.channel) return openStream(cursor, receiver);
+      // Stop the old subscription before resuming. Frames still decrypting on
+      // the relay are discarded and replayed from the last delivered cursor.
+      let socket = openStream(cursor, {
+        message(event) {
+          if (event.type === 'snapshot') cursor = event.snapshot.cursor;
+          if (event.type === 'change') cursor = event.change.cursor;
+          if (event.type === 'invalidate' || event.type === 'caught_up') cursor = event.cursor;
+          receiver.message(event);
+        },
+        error: (error) => receiver.error(error),
+        close() {
+          upgrades.delete(upgrade);
+          receiver.close();
+        },
+      });
+      function upgrade() {
+        upgrades.delete(upgrade);
+        socket.close();
+        try {
+          socket = openStream(cursor, receiver);
+        } catch (error) {
+          receiver.error(error instanceof Error ? error : new Error('sync_failed'));
+          receiver.close();
+        }
+      }
+      upgrades.add(upgrade);
+      return {
+        ping: () => socket.ping(),
+        close() {
+          upgrades.delete(upgrade);
+          socket.close();
+        },
+      };
+    };
+
     const chat: ChatTransport = {
       request: (path, method = 'GET', body) =>
         rpc({ path, method, body, ...(agentId ? { headers: { 'X-Agent-Id': agentId } } : {}) }),
@@ -426,7 +475,28 @@ export async function createSecureTransport({
     // Keep legacy route selection until a Hub advertises support. Its control
     // stream, policy and any fallback traffic must then stay on that same Hub.
     channel = channel.activeChannel ?? channel;
-    const control = createPeerSession(hubPeer);
+    const network = networkType();
+    const failure = cooldowns.get(hostId);
+    if (hubPeer.forceHubRelay || failure?.network !== network || failure.until <= Date.now())
+      cooldowns.delete(hostId);
+    // Keep the control stream alive for policy and live path reporting even
+    // during cooldown. Declining the config prevents ICE on both endpoints.
+    const control = createPeerSession({
+      ...hubPeer,
+      cooldown: cooldowns.has(hostId),
+      onHubPathChange(next, reason) {
+        if (reason === 'forced') cooldowns.delete(hostId);
+        if (next === 'p2p') {
+          cooldowns.delete(hostId);
+          for (const upgrade of [...upgrades]) upgrade();
+        } else if (next === 'fallback' && !closed) {
+          cooldowns.delete(hostId);
+          if (cooldowns.size >= 128) cooldowns.delete(cooldowns.keys().next().value!);
+          cooldowns.set(hostId, { network, until: Date.now() + 30_000 });
+        }
+        hubPeer.onHubPathChange?.(next, reason);
+      },
+    });
     path = control;
     try {
       forAgent(undefined, control).sync(undefined, {
@@ -434,7 +504,6 @@ export async function createSecureTransport({
         close: control.close,
         error: control.close,
       });
-      await control.ready;
     } catch {
       // Optional Hub control stream could not open. The relay RPC session remains usable.
       control.close();
@@ -475,6 +544,7 @@ export async function createSecureTransport({
     close() {
       closed = true;
       session = undefined;
+      upgrades.clear();
       path?.close();
       controller.abort();
       for (const connection of connections) connection.close();
