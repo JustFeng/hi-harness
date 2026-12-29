@@ -32,9 +32,9 @@ test('desktop Tasks, Runtime, and Skills resolve product copy in the active app 
   });
   await writeFile(
     join(dir, 'index.html'),
-    `<!doctype html><meta charset="utf-8">
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <div id="root"></div><pre id="result"></pre><script>
-localStorage.setItem('hh.desktop.language', 'zh-CN');
+localStorage.setItem('hh.desktop.language', document.documentElement.lang);
 onerror = message => { document.querySelector('#result').textContent = message };
 onunhandledrejection = e => { document.querySelector('#result').textContent = String(e.reason) };
 </script><script type="module" src="check.js"></script>`,
