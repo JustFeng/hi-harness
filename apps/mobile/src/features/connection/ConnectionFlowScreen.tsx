@@ -289,8 +289,7 @@ export function ConnectionFlowScreen({
           )}
           {activeProfile && (
             <Text style={[styles.hostHint, { color: theme.colors.inkMuted }]}>
-              {t(methodLabel(activeProfile, 'short'))} · {activeProfile.hostName} ·{' '}
-              {activeProfile.endpoint}
+              {t(methodLabel(activeProfile))} · {activeProfile.hostName} · {activeProfile.endpoint}
             </Text>
           )}
           {!expired && activeProfile && failure?.kind !== 'auth' && failure?.kind !== 'pairing' && (
@@ -506,7 +505,7 @@ export function ConnectionFlowScreen({
                 <StatusLabel
                   tone="neutral"
                   icon="shield"
-                  label={t(parsedPaste.ticket.directUrl ? 'connect.directE2ee' : 'connect.hubE2ee')}
+                  label={t(parsedPaste.ticket.directUrl ? 'connect.direct' : 'connect.hub')}
                 />
               ) : (
                 <Text style={[styles.ticketTrust, { color: theme.colors.calloutBar }]}>

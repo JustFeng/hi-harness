@@ -32,8 +32,6 @@ The phone follows the Runtime’s **Also use Cloudflare STUN** setting on each n
 
 In **Settings → Accounts & connections**, turn on the switch beside a saved Hub sign-in to force relay, or turn it off for automatic selection. The choice is local to this phone and shared by accounts on the same Runtime. Only changing the active Runtime’s Hub mode reconnects it, preserving its grant and assistant. Direct sign-ins are unaffected. The switch on the sign-in screen sets the default for new pairings. Existing pairings inherit the previous device preference until customized.
 
-Check **Active path** under **Accounts & connections**, the current sign-in or the drawer. **P2P · UDP** and **P2P · TCP** identify the selected protocol, including on a LAN. **Forced relay** reflects the phone's setting. **Server-enforced relay** means the Runtime or Hub requires relay even with the switch off. Older Runtimes may only report **Hub relay**. A slow peer that switches to a faster relay shows **Hub relay · Slow peer**.
-
 在「设置 → 多端连接」中生成一次性邀请。Hub 和加密直连共用 Runtime 的设备授权和加密通道。移动端适配器负责原生 TLS、密钥操作和文件读写。
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
@@ -43,8 +41,6 @@ Check **Active path** under **Accounts & connections**, the current sign-in or t
 手机每次连接时都会沿用 Runtime 的「同时使用 Cloudflare STUN」设置。该开关默认关闭。开启后，Cloudflare 在探测时能看到手机的公网 IP 地址和 UDP 端口。Hub 鉴权凭据只用于自建端点。
 
 在「设置 → 账号与连接」中，打开已保存的 Hub 登录右侧的开关可强制使用中继，关闭则自动选择。每台手机按 Runtime 单独保存，同一个 Runtime 下的账号共用。只有修改当前连接的 Hub 模式才会用原授权和助手重连。Direct 登录不受影响。登录首页的开关只设置新配对的默认值。升级后，已有配对会沿用原来的设备偏好，直到单独修改。
-
-在「账号与连接 → 当前连接路径」、当前登录行或侧边栏查看实际路径。「P2P · UDP」和「P2P · TCP」表示实际使用的协议，局域网内也会显示。「强制中继」表示手机已开启开关。「服务端强制中继」表示手机开关关闭，但 Runtime 或 Hub 要求使用中继。旧版 Runtime 可能只显示「Hub 中继」。因连接变慢而切换到更快的中继时显示「弱网回退中继」。
 
 ### Android computer use / Android 设备操作
 

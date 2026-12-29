@@ -37,7 +37,7 @@ import {
 } from '../../ui';
 import { useChatCoordinator, type ActiveChatTarget } from '../../session/chat-coordinator';
 import { useConnection } from '../../session/connection-manager';
-import { RemoteStatusDot, hubPathKey } from '../connection/RemoteStatusDot';
+import { RemoteStatusDot } from '../connection/RemoteStatusDot';
 import { methodLabel } from '../connection/SavedLogins';
 import type { useDrawerMotion } from './useDrawerMotion';
 
@@ -80,12 +80,11 @@ export function NavigationDrawer({
   const { t } = useLocale();
   const insets = useSafeAreaInsets();
   const { progress, drawerWidth, visible, closeGesture } = motion;
-  const { session, activeProfile, isOfflineBrowsing, isNetworkOnline, hubPath } = useConnection();
+  const { session, activeProfile, isOfflineBrowsing, isNetworkOnline } = useConnection();
   const { syncState, refreshWorkspaceLists, client, loadMoreSidechats, sidechatPaging } =
     useChatCoordinator();
   const profile = session?.profile ?? activeProfile;
   const remoteState = isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected';
-  const hub = profile?.transportKind === 'hub';
   const account = profile?.accountName || profile?.accountEmail || t('connect.account');
   const [goalsCollapsed, setGoalsCollapsed] = useState(false);
   const [sideChatsCollapsed, setSideChatsCollapsed] = useState(false);
@@ -501,7 +500,7 @@ export function NavigationDrawer({
                   <MobileIcon name="chevron-down" size={14} color={theme.colors.inkMuted} />
                 </View>
                 <View style={styles.line}>
-                  <RemoteStatusDot state={remoteState} path={hub ? hubPath : undefined} />
+                  <RemoteStatusDot state={remoteState} />
                   <Text
                     numberOfLines={1}
                     style={[
@@ -510,10 +509,7 @@ export function NavigationDrawer({
                       { color: theme.colors.inkSecondary },
                     ]}
                   >
-                    {profile &&
-                      (hub
-                        ? [t(hubPathKey(remoteState, hubPath)), profile.hostName].join(' · ')
-                        : [profile.hostName, t(methodLabel(profile, 'short'))].join(' · '))}
+                    {profile && [profile.hostName, t(methodLabel(profile))].join(' · ')}
                   </Text>
                 </View>
               </View>

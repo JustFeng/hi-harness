@@ -27,11 +27,7 @@ import {
   type DirectTlsTrust,
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
-import {
-  parseMobilePairingUri,
-  type HubPath,
-  type Identity,
-} from '@hi-harness/secure-transport/client';
+import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
 import type { MobileNoticeKind } from '@hi-harness/contracts';
 import { attachAndroidExecutor } from './android-executor';
@@ -120,8 +116,6 @@ type LastAttempt =
       existingProfile?: SavedRuntimeProfile;
     };
 
-export type MobileHubPath = HubPath | 'forced' | 'remoteForced';
-
 export interface ConnectionContextValue {
   readonly phase: ConnectionPhase;
   readonly session: ActiveSessionContext | null;
@@ -131,7 +125,6 @@ export interface ConnectionContextValue {
   readonly failure: ConnectionFailure | null;
   readonly appState: MobileAppStateStore;
   readonly forceHubRelay: boolean;
-  readonly hubPath: MobileHubPath;
   forceHubRelayFor(runtimeId: string | null): boolean;
   setForceHubRelay(enabled: boolean, runtimeId?: string | null): Promise<boolean>;
   pairWithUri(uri: string): Promise<boolean>;
@@ -202,7 +195,6 @@ function scopedTransportFor(
   credential: string | Identity,
   agentId?: string,
   signal?: AbortSignal,
-  onHubPathChange?: (path: MobileHubPath) => void,
 ) {
   if ('hostId' in profile) {
     if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
@@ -221,11 +213,6 @@ function scopedTransportFor(
           : {
               relayUrl: profile.endpoint,
               forceHubRelay,
-              onHubPathChange(path, reason) {
-                onHubPathChange?.(
-                  reason === 'forced' ? (forceHubRelay ? 'forced' : 'remoteForced') : path,
-                );
-              },
             }),
         hostId: profile.hostId,
         hostSignPublic: profile.hostSignPublic,
@@ -332,8 +319,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [isOfflineBrowsing, setIsOfflineBrowsing] = useState(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState(true);
   const [foregroundCount, setForegroundCount] = useState(0);
-  const [hubStatus, setHubStatus] = useState<{ attempt: number; path: MobileHubPath }>();
-  const hubPath = hubStatus && hubStatus.attempt === session?.attempt ? hubStatus.path : 'probing';
   const activeHub = session?.profile.transportKind === 'hub' ? session.profile.runtimeId : null;
   const forceHubRelayFor = useMemo(() => {
     const defaultRelay = readForceHubRelay(null);
@@ -474,10 +459,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         credential,
         resolvedAgentId,
         signal,
-        (path) => {
-          if (attemptIdRef.current === expectedAttempt)
-            setHubStatus({ attempt: expectedAttempt, path });
-        },
       );
       if (attemptIdRef.current !== expectedAttempt) {
         scopedTransport.close?.();
@@ -929,11 +910,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           await handleAuthInvalidated({ ...current, attempt });
           return;
         }
-        const open = async () =>
-          scopedTransportFor(current.profile, credential, agentId, undefined, (path) => {
-            // The new assistant gets a different epoch, but keeps this transport attempt.
-            if (attempt === attemptIdRef.current) setHubStatus({ attempt, path });
-          });
+        const open = async () => scopedTransportFor(current.profile, credential, agentId);
         nextTransport = await open().catch((error: unknown) => {
           // A mode change starts a fresh Hub handshake without a caller abort signal.
           // Retry its deadline once, before any application request can be sent.
@@ -1008,7 +985,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         current?.profile.transportKind === 'hub' &&
         runtimeId === current.profile.runtimeId
       ) {
-        setHubStatus(undefined);
         await selectAgent(current.agentId, true);
       }
       return true;
@@ -1176,7 +1152,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       failure,
       appState,
       forceHubRelay,
-      hubPath,
       forceHubRelayFor,
       setForceHubRelay,
       pairWithUri,
@@ -1204,7 +1179,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       failure,
       appState,
       forceHubRelay,
-      hubPath,
       forceHubRelayFor,
       setForceHubRelay,
       pairWithUri,

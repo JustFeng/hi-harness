@@ -25,7 +25,6 @@ import {
   shareHubDiagnostics,
 } from '../../transport/hub-diagnostics';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
-import { RemoteStatusDot, hubPathKey } from '../connection/RemoteStatusDot';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import {
@@ -38,7 +37,6 @@ import {
   InitialAvatar,
   ListRow,
   SectionHeader,
-  StatusLabel,
 } from '../../ui';
 
 const REMINDER_INTERVALS = [0, 5, 10, 15, 30, 60, 120] as const;
@@ -106,19 +104,9 @@ export function SettingsScreen({
   const { theme, preference, setPreference } = useTheme();
   const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const {
-    session,
-    activeProfile,
-    selectAgent,
-    signOut,
-    iosPush,
-    hubPath,
-    isNetworkOnline,
-    isOfflineBrowsing,
-  } = useConnection();
+  const { session, activeProfile, selectAgent, signOut, iosPush } = useConnection();
   const profile = session?.profile ?? activeProfile;
   const { client, syncState } = useChatCoordinator();
-  const remoteState = session && isNetworkOnline && !isOfflineBrowsing ? syncState : 'disconnected';
 
   const [showHubDebug, setShowHubDebug] = useState(false);
   useEffect(() => {
@@ -286,39 +274,18 @@ export function SettingsScreen({
                 {profile?.hostName || profile?.endpoint || '—'}
               </Text>
             </View>
-            {profile?.transportKind === 'hub' && (
+            {profile && !('hostId' in profile) && (
               <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
                 <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
-                  {t('settings.activePath')}
+                  {t('settings.trust')}
                 </Text>
-                <View style={styles.pathValue}>
-                  <RemoteStatusDot state={remoteState} path={hubPath} />
-                  <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
-                    {t(hubPathKey(remoteState, hubPath))}
-                  </Text>
-                </View>
-              </View>
-            )}
-            <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
-              <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
-                {t('settings.trust')}
-              </Text>
-              {profile && 'hostId' in profile ? (
-                <StatusLabel
-                  tone="success"
-                  icon="shield-check"
-                  label={t(
-                    profile.transportKind === 'hub' ? 'connect.hubE2ee' : 'connect.directE2ee',
-                  )}
-                />
-              ) : (
                 <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
-                  {profile?.trustMode === 'pin'
+                  {profile.trustMode === 'pin'
                     ? t('connect.pasteTrustPin')
                     : t('connect.pasteTrustCa')}
                 </Text>
-              )}
-            </View>
+              </View>
+            )}
           </View>
 
           <SavedLogins syncState={syncState} />
@@ -834,7 +801,6 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   metaKey: { fontSize: 14 },
-  pathValue: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 6 },
   metaVal: { fontSize: 14, fontWeight: '500', flexShrink: 1, textAlign: 'right' },
   signOutButton: {
     alignItems: 'center',

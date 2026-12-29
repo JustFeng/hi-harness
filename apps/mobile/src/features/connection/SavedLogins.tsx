@@ -6,15 +6,13 @@ import { useLocale } from '../../i18n/locale';
 import { useConnection } from '../../session/connection-manager';
 import { loginId, type SavedRuntimeProfile } from '../../storage/profiles';
 import { useTheme } from '../../theme/theme';
-import { RemoteStatusDot, remoteStatusKey, hubPathKey } from './RemoteStatusDot';
+import { RemoteStatusDot, remoteStatusKey } from './RemoteStatusDot';
 import { HubRelaySwitch } from './HubRelaySwitch';
 import { ListRow, SectionHeader } from '../../ui';
 
-export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'short' = 'full') {
-  if (profile.transportKind === 'hub')
-    return format === 'short' ? 'connect.hub' : 'connect.hubE2ee';
-  if (profile.transportKind === 'direct-e2ee')
-    return format === 'short' ? 'connect.direct' : 'connect.directE2ee';
+export function methodLabel(profile: SavedRuntimeProfile) {
+  if (profile.transportKind === 'hub') return 'connect.hub';
+  if (profile.transportKind === 'direct-e2ee') return 'connect.direct';
   return 'connect.directTls';
 }
 
@@ -82,12 +80,11 @@ function SavedMethod({
 }) {
   const { t } = useLocale();
   const { theme } = useTheme();
-  const { switchProfile, removeProfile, hubPath } = useConnection();
+  const { switchProfile, removeProfile } = useConnection();
   const row = useRef<SwipeableMethods>(null);
-  const method = t(methodLabel(profile, 'short'));
+  const method = t(methodLabel(profile));
   const title = selected ? t('connect.currentMethod', { method }) : method;
   const hub = profile.transportKind === 'hub';
-  const status = t(hub ? hubPathKey(state, hubPath) : remoteStatusKey(state));
   const label = [accountTitle, method, profile.endpoint].join('\n');
   const confirm = () => {
     row.current?.close();
@@ -143,7 +140,7 @@ function SavedMethod({
           style={styles.login}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={label + ', ' + status}
+          accessibilityLabel={label + ', ' + t(remoteStatusKey(state))}
           accessibilityState={{ selected }}
           accessibilityActions={[
             { name: 'activate' },
@@ -155,9 +152,9 @@ function SavedMethod({
           }}
         >
           <ListRow
-            leading={<RemoteStatusDot state={state} path={hub && selected ? hubPath : undefined} />}
+            leading={<RemoteStatusDot state={state} />}
             title={title}
-            subtitle={hub && selected ? status + '\n' + profile.endpoint : profile.endpoint}
+            subtitle={profile.endpoint}
             selected={selected}
             showChevron={!selected && !hub}
             onPress={select}
