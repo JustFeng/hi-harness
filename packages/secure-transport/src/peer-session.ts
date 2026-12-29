@@ -7,7 +7,8 @@ import type { SecureHost } from './server.js';
 
 type State = 'probing' | 'udp' | 'tcp' | 'p2p' | 'forced' | 'fallback' | 'unsupported' | 'closed';
 type Discovery = { url: string; username: string; credential: string };
-type Signal = {
+type StunConfig = { stunUrl?: string; cloudflareStun?: boolean };
+type Signal = StunConfig & {
   type: 'path';
   action: 'start' | 'config' | 'offer' | 'answer' | 'stop' | 'probe' | 'degraded';
   quality?: 1;
@@ -16,20 +17,20 @@ type Signal = {
   discovery?: Discovery;
   sample?: number;
   force?: boolean;
-  stunUrl?: string;
   sdp?: string;
   unsupported?: boolean;
 };
 type Send = (message: Signal) => void;
-interface Host {
+interface Host extends StunConfig {
   secureHost: SecureHost;
   deviceId: string;
   connectionId: string;
-  stunUrl?: string;
   discovery?: Discovery;
   report(state: State, reason?: 'quality', stun?: true): void;
 }
 const label = 'hh-hub-v1';
+export const cloudflareStunHost = 'stun.cloudflare.com';
+const cloudflareStunPort = 3478;
 
 // A separate authenticated Hub stream owns one attempt and the resulting path.
 // Discovery credentials stay inside the paired, encrypted signaling channel.
@@ -191,19 +192,28 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     remote = 'applied';
     debug?.description('applied', type, peer.remoteDescription?.sdp);
   }
-  async function negotiate(stunUrl?: string, offer?: string) {
+  async function negotiate(config: StunConfig, offer?: string) {
     phase = 'gathering';
-    const url = discovery?.url ?? stunUrl;
+    const url = discovery?.url ?? config.stunUrl;
+    const cloudflare = config.cloudflareStun === true && config.stunUrl === undefined;
     if (url !== undefined && !isHubStunUrl(url)) return stop('fallback', 'invalid_stun_url');
     debug?.log('config', {
-      source: discovery ? 'runtime_hub' : url ? 'runtime_custom' : 'none',
+      source: discovery
+        ? 'runtime_hub'
+        : url
+          ? 'runtime_custom'
+          : cloudflare
+            ? 'cloudflare'
+            : 'none',
       port: url ? Number(/(?:\]|[\w.-]):(\d+)$/.exec(url)?.[1] ?? 3478) : undefined,
+      ...(cloudflare ? { cloudflareStun: true, cloudflarePort: cloudflareStunPort } : {}),
     });
     const servers: HubIceServer[] = url ? [{ urls: url }] : [];
     if (discovery !== undefined) {
       if (
         !discovery ||
         !url ||
+        url.slice(5).split(':')[0]?.toLowerCase() === cloudflareStunHost ||
         typeof discovery.username !== 'string' ||
         typeof discovery.credential !== 'string' ||
         !/^[0-9a-f]{24}$/.test(discovery.username) ||
@@ -217,6 +227,8 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
         credential: discovery.credential,
       });
     }
+    // Keep the public binding request separate from the authenticated Hub endpoint.
+    if (cloudflare) servers.push({ urls: 'stun:' + cloudflareStunHost + ':' + cloudflareStunPort });
     let peer: RTCPeerConnection;
     try {
       peer = (await options.createHubPeer!(servers)) as RTCPeerConnection;
@@ -246,10 +258,10 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     debug?.log(type + '.creating');
     const desc = host ? await peer.createAnswer() : await peer.createOffer();
     if (pc !== peer) return;
-    // An external STUN server also yields usable mappings. Start checks
-    // promptly on the offerer. Keep the full window for a multi-homed
-    // Runtime answering with a legacy external STUN configuration.
-    const gathering = gatherIce(peer, !!discovery || (!host && !!url));
+    // A nearby Hub can return a private mapping before the public one arrives.
+    // With two servers, wait for ICE completion or the existing gathering limit.
+    const settleOnMapping = discovery ? !cloudflare : !host && servers.length > 0;
+    const gathering = gatherIce(peer, settleOnMapping);
     finishGathering = gathering.cancel;
     const { sdp, reason } = await gathering.setLocal(desc);
     if (pc !== peer) return;
@@ -300,6 +312,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
         ...(quality ? { quality: 1 } : {}),
         ...(discovery ? { discovery } : {}),
         ...(host.stunUrl ? { stunUrl: host.stunUrl } : {}),
+        ...(host.cloudflareStun === true ? { cloudflareStun: true } : {}),
       });
       return;
     }
@@ -309,7 +322,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
       quality = message.quality === 1;
       discovery = message.discovery;
       debug?.identify(message.connectionId ?? discovery?.username);
-      void negotiate(message.stunUrl).catch(() => stop('fallback', 'local_negotiation'));
+      void negotiate(message).catch(() => stop('fallback', 'local_negotiation'));
       return;
     }
     const sdp = message.sdp;
@@ -321,7 +334,7 @@ export function createPeerSession(options: HubPeerOptions, host?: Host) {
     )
       return stop('fallback', 'invalid_remote_sdp');
     if (host && phase === 'waiting' && message.action === 'offer') {
-      void negotiate(host.stunUrl, sdp).catch(() => stop('fallback', 'local_negotiation'));
+      void negotiate(host, sdp).catch(() => stop('fallback', 'local_negotiation'));
     } else if (!host && phase === 'connecting' && message.action === 'answer' && pc) {
       if (remote === 'pending') void applyRemote(pc, 'answer', sdp);
     } else stop('fallback', 'unexpected_signal');

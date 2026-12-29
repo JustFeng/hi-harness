@@ -439,7 +439,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       });
       const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0, tls: localTls(t) });
       const stunUrl = 'stun:stun.example:3478';
-      async function connect(stunUrl, forceHubRelay = false) {
+      async function connect(stunUrl, forceHubRelay = false, cloudflareStun = false) {
         const ready = Promise.withResolvers();
         const agent = connectHostToHub({
           secureHost: host,
@@ -447,6 +447,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
           relayAuthToken: relay.hostToken,
           stunUrl,
           forceHubRelay,
+          cloudflareStun,
           createHubPeer: async (servers) => {
             if (peers) return peers.createHubPeer(servers);
             throw new Error('Native peer unavailable');
@@ -518,6 +519,7 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
       assert.equal(attempts.length, 3);
       const endpoint = '127.0.0.1:' + relay.stunPort;
       for (const { iceServers } of attempts.slice(1)) {
+        assert.equal(iceServers.length, 2);
         assert.deepEqual(iceServers[0], { urls: 'stun:' + endpoint });
         assert.equal(iceServers[1].urls, 'turn:' + endpoint + '?transport=udp');
         assert.match(iceServers[1].username, /^[0-9a-f]{24}$/);
@@ -577,10 +579,14 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
 
       agent.close();
       peers = createTestPeerPair('udp');
-      agent = await connect();
+      agent = await connect(undefined, false, true);
       await act(async () => state.selectAgent('another-assistant'));
       assert.equal(state.session.agentId, 'another-assistant');
       assert.equal(state.hubPath, 'udp');
+      const { iceServers } = attempts.at(-1);
+      assert.deepEqual(iceServers[0], { urls: 'stun:' + endpoint });
+      assert.equal(iceServers[1].urls, 'turn:' + endpoint + '?transport=udp');
+      assert.deepEqual(iceServers.slice(2), [{ urls: 'stun:stun.cloudflare.com:3478' }]);
       await act(async () => peers.ends[0].close());
       assert.equal(state.hubPath, 'fallback');
       assert.equal((await state.session.transport.gateway.me()).accountId, 'a');

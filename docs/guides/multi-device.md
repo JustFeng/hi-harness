@@ -70,6 +70,8 @@ For [public Direct access](../developers/source-dev.md#pair-a-device-with-direct
 
 If a self-hosted Hub uses a different STUN host or UDP port, open **Advanced settings** in its desktop configuration. Enter either value or both. Blank fields follow Hub. Your phone uses these settings automatically.
 
+If the Runtime and Hub share a router, the Hub may report a private address. To check for a public address as well, enable **Also use Cloudflare STUN** in **Advanced settings** and save. Compatible phones and browsers follow this setting on the next connection. Cloudflare sees the public IP addresses and ports used for discovery. It receives no Hub credentials or application data. The switch defaults to off and resets when you change the Hub address.
+
 To skip peer discovery, turn on **Force relay** on either device.
 
 - **Computer** — Open **Settings → Multi-device → Remote relay (Hub) → Configure**, turn on the switch and save. This applies to all Hub connections to this computer. The switch is hidden when connected to an older Runtime.

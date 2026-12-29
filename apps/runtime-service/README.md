@@ -14,6 +14,8 @@ Runtime 用 Host Token 连接 Hub。默认使用 Hub 提供的 STUN 地址和 UD
 
 在桌面 Hub 的「高级设置」中可以单独覆盖 STUN 地址或端口，留空跟随 Hub。更新请求将非默认偏好放在 `hub.advanced` 下。Runtime 把偏好保存到数据目录下的 `auth/remote-hosts/builtin/hub-advanced.json`，旧版重新保存 `hub.json` 也会保留它。默认不创建该文件，也不改动 `hh.json`。更换 Hub 后，原地址的 STUN 覆盖不再生效。
 
+「同时使用 Cloudflare STUN」默认关闭。打开后，Runtime 通过加密信令下发 `cloudflareStun`，两端并行查询自建 Hub 和 `stun:stun.cloudflare.com:3478`。Cloudflare 可以看到两端的公网 IP 地址和端口。Hub 鉴权凭据只用于自建端点。更换 Hub 地址后需重新开启。
+
 启动前设置 `HH_HUB_FORCE_RELAY=1` 可以锁定强制中继。部署限制解除后，Runtime 恢复用户此前的选择。Hub 运营方也可以独立强制中继。上一试验版的 `HH_HUB_STUN_URL` 仍可显式选择独立的免鉴权 STUN 服务，此时桌面不显示地址覆盖项。清除该变量后使用 Hub 鉴权探测。
 
 ## 已配对的浏览器

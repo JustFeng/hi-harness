@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { createPeerSession } from './peer-session.js';
+import { cloudflareStunHost, createPeerSession } from './peer-session.js';
 import { isHubStunHost, type HubPeerOptions } from './hub-peer.js';
 import { isIP } from 'node:net';
 import { WebSocket as Socket } from 'ws';
@@ -9,6 +9,7 @@ export type HubState = 'connecting' | 'connected' | 'reconnecting' | 'disconnect
 interface HubOptions extends RelayPolicy, HubPeerOptions {
   stunUrl?: string;
   stun?: { host?: string; port?: number };
+  cloudflareStun?: boolean;
   relayUrl: string;
   secureHost: SecureHost;
   relayAuthToken?: string;
@@ -41,6 +42,7 @@ export function connectHostToHub({
   forceHubRelay,
   stunUrl,
   stun,
+  cloudflareStun,
   WebSocketImpl = Socket,
   reconnectDelayMs = 1500,
   maxReconnectDelayMs = 10_000,
@@ -239,6 +241,7 @@ export function connectHostToHub({
             typeof secret === 'string' &&
             /^[a-zA-Z0-9_-]{43}$/.test(secret) &&
             isHubStunHost(host) &&
+            host.toLowerCase() !== cloudflareStunHost &&
             Number.isInteger(port) &&
             port >= 1 &&
             port <= 65535
@@ -298,7 +301,7 @@ export function connectHostToHub({
                 deviceId,
                 connectionId,
                 secureHost,
-                ...(stunUrl ? { stunUrl } : {}),
+                ...(stunUrl ? { stunUrl } : cloudflareStun === true ? { cloudflareStun } : {}),
                 ...(issuer
                   ? {
                       discovery: {

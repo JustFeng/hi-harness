@@ -102,8 +102,13 @@ export function HubSettingsForm({
   const first = !hub.relayUrl;
   const [relayDraft, setRelayDraft] = useState<boolean>();
   const relayHintId = useId();
+  const [cloudflareDraft, setCloudflareDraft] = useState<boolean>();
+  const cloudflareHintId = useId();
   const [sameHub, setSameHub] = useState(true);
   const savedStun = sameHub ? hub.advanced?.stun : undefined;
+  const supportsCloudflare = typeof hub.advanced?.cloudflareStun === 'boolean';
+  const savedCloudflare = sameHub && hub.advanced?.cloudflareStun === true;
+  const cloudflareStun = cloudflareDraft ?? savedCloudflare;
   const locked = hub.forceRelayLocked === true;
   const forceRelay = locked || (relayDraft ?? hub.forceRelay ?? false);
   async function submit(form: HTMLFormElement, enable: boolean) {
@@ -121,6 +126,8 @@ export function HubSettingsForm({
         ? { forceRelay }
         : {};
     const advanced: NonNullable<HubAccessSettingsUpdate['advanced']> = { ...preference };
+    if (supportsCloudflare && !locked && cloudflareStun !== savedCloudflare)
+      advanced.cloudflareStun = cloudflareStun;
     if (hub.advanced && !forceRelay) {
       const formData = new FormData(form);
       const host = String(formData.get('stunHost') ?? '').trim() || undefined;
@@ -169,7 +176,10 @@ export function HubSettingsForm({
             type="text"
             inputMode="url"
             placeholder="hub.example.com"
-            onInput={(e) => setSameHub(hubOrigin(e.currentTarget.value) === hub.relayUrl)}
+            onInput={(e) => {
+              setSameHub(hubOrigin(e.currentTarget.value) === hub.relayUrl);
+              setCloudflareDraft(undefined);
+            }}
             defaultValue={hub.relayUrl}
             required
             maxLength={2048}
@@ -252,6 +262,23 @@ export function HubSettingsForm({
                   />
                 </label>
               </div>
+              {supportsCloudflare && (
+                <div className="multi-device-inline">
+                  <SettingsFormCopy
+                    label={t('settings.devices.cloudflareStun')}
+                    description={
+                      <span id={cloudflareHintId}>{t('settings.devices.cloudflareStunHint')}</span>
+                    }
+                  />
+                  <UiSwitch
+                    aria-label={t('settings.devices.cloudflareStun')}
+                    aria-describedby={cloudflareHintId}
+                    checked={cloudflareStun}
+                    disabled={busy || forceRelay}
+                    onClick={() => setCloudflareDraft(!cloudflareStun)}
+                  />
+                </div>
+              )}
             </div>
           </details>
         )}

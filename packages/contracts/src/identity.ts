@@ -90,6 +90,8 @@ export interface PairingTicketView {
 
 export interface HubAdvancedSettings {
   forceRelay?: boolean;
+  /** Also query Cloudflare STUN on the Runtime and compatible paired devices. */
+  cloudflareStun?: boolean;
   /** An empty object restores Hub discovery. Omit to retain the current override. */
   stun?: { host?: string; port?: number };
 }
@@ -103,7 +105,7 @@ export interface HubAccessStatusView {
   /** Runtime deployment policy requires relay regardless of the saved preference. */
   forceRelayLocked?: boolean;
   /** Omitted by older Runtimes and when deployment settings override discovery. */
-  advanced?: Pick<HubAdvancedSettings, 'stun'>;
+  advanced?: Pick<HubAdvancedSettings, 'stun' | 'cloudflareStun'>;
   state: 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
   hostId?: string;
 }

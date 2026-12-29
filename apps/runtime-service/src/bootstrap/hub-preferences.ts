@@ -31,7 +31,7 @@ export async function openHubPreferences(directory: string) {
     [primary, extra].map((name) => readOptionalTextFile(join(directory, name))),
   );
   const overrides: HubAccessSettingsUpdate = saved ? JSON.parse(saved) : {};
-  let advanced: HubAdvancedSettings & { relayUrl?: string } = {};
+  let advanced: HubAdvancedSettings & { relayUrl?: string; cloudflareStunFor?: string } = {};
   let extensions: Record<string, unknown> = {};
   if (settings) {
     try {
@@ -40,13 +40,15 @@ export async function openHubPreferences(directory: string) {
         !parsed ||
         typeof parsed !== 'object' ||
         Array.isArray(parsed) ||
+        (parsed.cloudflareStunFor !== undefined && typeof parsed.cloudflareStunFor !== 'string') ||
         (parsed.forceRelay !== undefined && typeof parsed.forceRelay !== 'boolean')
       )
         throw new Error('Invalid Hub preferences');
-      const { forceRelay, relayUrl, stun: discovery, ...other } = parsed;
+      const { forceRelay, relayUrl, stun: discovery, cloudflareStunFor, ...other } = parsed;
       const stun = stunOverride(discovery);
       advanced = {
         forceRelay: forceRelay === true,
+        cloudflareStunFor,
         ...(stun ? { relayUrl, stun } : {}),
       };
       // Preserve fields written by a newer Runtime without exposing them to clients.
@@ -64,18 +66,22 @@ export async function openHubPreferences(directory: string) {
     stunFor(url: string) {
       return advanced.relayUrl === url ? advanced.stun : undefined;
     },
+    // Keep consent bound to its origin even if an older Runtime rewrites the STUN override.
+    usesCloudflare(url: string) {
+      return !!url && advanced.cloudflareStunFor === url;
+    },
     async save(
       base: Pick<HubAccessSettingsUpdate, 'enabled' | 'relayUrl' | 'hostToken'>,
       url: string,
-      forceRelay: boolean,
-      stun: HubAdvancedSettings['stun'],
+      { forceRelay, stun, cloudflareStun }: HubAdvancedSettings,
     ) {
       const content = JSON.stringify(base) + '\n';
       const next =
-        forceRelay || stun || Object.keys(extensions).length
+        forceRelay || stun || cloudflareStun || Object.keys(extensions).length
           ? JSON.stringify({
               ...extensions,
               ...(forceRelay ? { forceRelay } : {}),
+              ...(cloudflareStun ? { cloudflareStunFor: url } : {}),
               ...(stun ? { relayUrl: url, stun } : {}),
             }) + '\n'
           : null;

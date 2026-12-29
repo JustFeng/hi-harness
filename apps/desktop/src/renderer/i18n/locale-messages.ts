@@ -945,6 +945,9 @@ export const zhCN = {
   'settings.devices.stunHint':
     'STUN 用于发现可连接的网络地址。只有单独部署或转发时才需要修改。留空使用 Hub 的设置。',
   'settings.devices.stunDisabled': '强制使用中继时不进行 STUN 探测。',
+  'settings.devices.cloudflareStun': '同时使用 Cloudflare STUN',
+  'settings.devices.cloudflareStunHint':
+    'Cloudflare 会看到 Runtime 和配对设备的公网 IP 地址及端口。',
   'settings.devices.forceRelay': '强制使用中继',
   'settings.devices.forceRelayHint': '开启后，所有 Hub 连接都使用中继，跳过点对点连接（P2P）。',
   'settings.devices.forceRelayLocked': '运行服务要求所有 Hub 连接使用中继。',
@@ -5285,6 +5288,9 @@ export const en = {
   'settings.devices.stunHint':
     'STUN helps devices discover reachable addresses. Only change these values if your Hub routes discovery separately. Leave them blank to use the Hub settings.',
   'settings.devices.stunDisabled': 'STUN discovery is off while force relay is on.',
+  'settings.devices.cloudflareStun': 'Also use Cloudflare STUN',
+  'settings.devices.cloudflareStunHint':
+    'Cloudflare can see the public IP addresses and ports of the Runtime and paired devices.',
   'settings.devices.forceRelay': 'Force relay',
   'settings.devices.forceRelayHint':
     'Use the relay for all Hub connections and skip peer-to-peer (P2P) connections.',

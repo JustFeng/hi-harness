@@ -1237,7 +1237,8 @@ function settingsObject(value: JsonValue): value is Record<string, JsonValue> {
 function validHubAdvanced(value: JsonValue) {
   if (
     !settingsObject(value) ||
-    Object.keys(value).some((key) => key !== 'forceRelay' && key !== 'stun') ||
+    Object.keys(value).some((key) => !['forceRelay', 'stun', 'cloudflareStun'].includes(key)) ||
+    (value['cloudflareStun'] !== undefined && typeof value['cloudflareStun'] !== 'boolean') ||
     (value['forceRelay'] !== undefined && typeof value['forceRelay'] !== 'boolean')
   )
     return false;

@@ -15,7 +15,7 @@ import {
 
 async function setup(
   t,
-  { force, legacy, protocol = 'udp', factory, stun, advertised, stunUrl } = {},
+  { force, legacy, protocol = 'udp', factory, stun, advertised, stunUrl, cloudflareStun } = {},
 ) {
   const frames = [];
   const { createHubPeer, ends } = createTestPeerPair(protocol);
@@ -55,6 +55,7 @@ async function setup(
     forceHubRelay: force === 'host',
     stun,
     stunUrl,
+    cloudflareStun,
     WebSocketImpl:
       legacy === 'hub'
         ? class extends WebSocket {
@@ -169,7 +170,10 @@ test('a negotiated relay policy does not fail over to another Hub on reconnect',
 
 for (const side of ['hub', 'host', 'client']) {
   test('legacy ' + side + ' keeps ordinary Hub RPC without attempting ICE', async (t) => {
-    const { client, stats, ends, paths, reasons } = await setup(t, { legacy: side });
+    const { client, stats, ends, paths, reasons } = await setup(t, {
+      legacy: side,
+      cloudflareStun: true,
+    });
     if (side !== 'client') assert.equal(paths.at(-1), 'relay');
     assert.equal(reasons.at(-1), undefined);
     assert.equal(await client.chat.request('/v1/read'), 'ok');
@@ -179,7 +183,10 @@ for (const side of ['hub', 'host', 'client']) {
     assert.equal(result.summary.activeStreams, 0);
   });
   test('force relay at ' + side + ' prevents ICE on both endpoints', async (t) => {
-    const { client, stats, ends, paths, reasons } = await setup(t, { force: side });
+    const { client, stats, ends, paths, reasons } = await setup(t, {
+      force: side,
+      cloudflareStun: true,
+    });
     assert.equal(paths.at(-1), 'relay');
     assert.equal(reasons.at(-1), 'forced');
     assert.equal(await client.chat.request('/v1/read'), 'ok');
@@ -189,17 +196,19 @@ for (const side of ['hub', 'host', 'client']) {
 }
 
 test('authenticated ICE discovery follows the Hub unless an advanced override is set', async (t) => {
-  for (const { stun, advertised, expected } of [
+  for (const { stun, advertised, expected, cloudflareStun } of [
     { expected: '127.0.0.1' },
     { advertised: { host: 'ice.example.org' }, expected: 'ice.example.org' },
     { advertised: { host: 'ice.example.org' }, stun: { port: 4789 }, expected: 'ice.example.org' },
     { stun: { host: '::1' }, expected: '[::1]' },
     { stun: { host: 'ice.example.net', port: 1199 }, expected: 'ice.example.net' },
+    { stun: { port: 4499 }, expected: '127.0.0.1', cloudflareStun: true },
   ]) {
-    const { ends, frames, stunPort, stats } = await setup(t, { stun, advertised });
+    const { ends, frames, stunPort, stats } = await setup(t, { stun, advertised, cloudflareStun });
     const endpoint = expected + ':' + (stun?.port ?? stunPort);
     assert.equal(ends.length, 2);
-    const [binding, proof] = ends[0].iceServers;
+    const [binding, proof, ...extra] = ends[0].iceServers;
+    assert.deepEqual(extra, cloudflareStun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : []);
     assert.deepEqual(binding, { urls: 'stun:' + endpoint });
     assert.equal(proof.urls, 'turn:' + endpoint + '?transport=udp');
     assert.match(proof.username, /^[a-f0-9]{24}$/);
@@ -210,9 +219,28 @@ test('authenticated ICE discovery follows the Hub unless an advanced override is
   }
 });
 
+test('a mistaken Hub override cannot bypass the public STUN opt-in or send a Hub proof', async (t) => {
+  for (const cloudflareStun of [false, true]) {
+    const { ends, diagnostics } = await setup(t, {
+      cloudflareStun,
+      stun: { host: 'STUN.Cloudflare.com' },
+    });
+    assert.equal(ends.length, 2);
+    for (const peer of ends)
+      assert.deepEqual(
+        peer.iceServers,
+        cloudflareStun ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [],
+      );
+    assert.equal(
+      diagnostics.find((e) => e.event === 'config').details.source,
+      cloudflareStun ? 'cloudflare' : 'none',
+    );
+  }
+});
+
 test('explicit legacy STUN endpoints do not receive Hub credentials', async (t) => {
   const stunUrl = 'stun:external.example.org:3478';
-  const { ends } = await setup(t, { stunUrl });
+  const { ends } = await setup(t, { stunUrl, cloudflareStun: true });
   for (const peer of ends) assert.deepEqual(peer.iceServers, [{ urls: stunUrl }]);
 });
 

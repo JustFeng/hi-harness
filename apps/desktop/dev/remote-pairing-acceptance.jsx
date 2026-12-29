@@ -54,6 +54,7 @@ const toggle = (section) => section().querySelector('[role=switch]');
 const config = (section) => section().querySelector('.multi-device-configure');
 const qr = () => find('.multi-device-qr-frame img');
 const panel = () => find('dialog[open]');
+const hubAdvanced = () => find('dialog details.multi-device-advanced');
 function checkRelaySwitch(expected, locked = false) {
   const control = toggle(panel);
   const hint = t(locked ? 'settings.devices.forceRelayLocked' : 'settings.devices.forceRelayHint');
@@ -178,7 +179,7 @@ for (const lang of ['zh-CN', 'en']) {
   await wait('Hub relay preference', () => find('input[name=hostToken]'));
   const forceRelay = lang === 'en';
   checkRelaySwitch(!forceRelay);
-  const details = find('dialog details.multi-device-advanced');
+  const details = hubAdvanced();
   const stunHost = find('[name=stunHost]');
   const stunPort = find('[name=stunPort]');
   if (
@@ -189,6 +190,16 @@ for (const lang of ['zh-CN', 'en']) {
   )
     throw Error('Hub discovery controls must start collapsed');
   details.querySelector('summary').click();
+  const cloudflare = toggle(hubAdvanced);
+  if (
+    !cloudflare?.checkVisibility() ||
+    cloudflare.disabled !== !forceRelay ||
+    cloudflare.getAttribute('aria-checked') !== 'false' ||
+    cloudflare.getAttribute('aria-label') !== t('settings.devices.cloudflareStun') ||
+    document.getElementById(cloudflare.getAttribute('aria-describedby'))?.textContent !==
+      t('settings.devices.cloudflareStunHint')
+  )
+    throw Error('Incorrect Cloudflare STUN default or privacy guidance');
   if (
     !stunHost.checkVisibility() ||
     !stunPort.checkVisibility() ||
@@ -202,14 +213,15 @@ for (const lang of ['zh-CN', 'en']) {
     throw Error('Invalid localized Hub discovery controls');
   await switchTo(panel, false);
   if (stunHost.value || stunPort.value) throw Error('Expected automatic discovery');
+  await switchTo(hubAdvanced, true);
   field('stunHost', 'localhost');
   field('stunPort', '65536');
   if (stunPort.checkValidity()) throw Error('Accepted an invalid UDP port');
   field('stunPort', '4500');
   button('saveHub').click();
   await wait('Hub discovery saved', () => !panel());
-  const custom = (await deviceClient.directAccessStatus()).hub.advanced.stun;
-  if (custom.host !== 'localhost' || custom.port !== 4500)
+  const custom = (await deviceClient.directAccessStatus()).hub.advanced;
+  if (custom.stun.host !== 'localhost' || custom.stun.port !== 4500 || !custom.cloudflareStun)
     throw Error('Hub discovery settings not saved');
   config(hub).click();
   await wait(
@@ -218,11 +230,15 @@ for (const lang of ['zh-CN', 'en']) {
       find('[name=stunHost]')?.value === 'localhost' && find('[name=stunPort]').value === '4500',
   );
   find('dialog .multi-device-advanced summary').click();
+  if (toggle(hubAdvanced).getAttribute('aria-checked') !== 'true')
+    throw Error('Cloudflare STUN preference was lost');
+  await switchTo(hubAdvanced, false);
   field('stunHost', '');
   field('stunPort', '');
   button('saveHub').click();
   await wait('automatic Hub discovery restored', () => !panel());
-  if ((await deviceClient.directAccessStatus()).hub.advanced.stun)
+  const restored = (await deviceClient.directAccessStatus()).hub.advanced;
+  if (restored.stun || restored.cloudflareStun !== false)
     throw Error('Hub discovery override not cleared');
   config(hub).click();
   await wait('Hub settings after reset', () => find('input[name=hostToken]'));
@@ -708,6 +724,7 @@ for (const lang of ['zh-CN', 'en']) {
     />,
   );
   await wait('Hub defaults', () => button('saveAndEnable'));
+  if (toggle(hubAdvanced)) throw Error('Offered Cloudflare STUN to an older Runtime');
   field('relayUrl', 'hub.example.com:8443');
   field('hostToken', 'fixture');
   button('saveAndEnable').click();

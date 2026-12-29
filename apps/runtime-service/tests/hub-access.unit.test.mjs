@@ -492,7 +492,7 @@ test(
       JSON.parse(await readFile(join(builtin, 'hub.json'), 'utf8'));
     const advancedSettings = async () => JSON.parse(await readFile(advancedPath, 'utf8'));
     assert.equal((await get()).hub.relayUrl, '');
-    assert.deepEqual((await get()).hub.advanced, {});
+    assert.deepEqual((await get()).hub.advanced, { cloudflareStun: false });
     assert.equal((await get()).hub.forceRelay, false);
     for (const body of [{ hub }, { tls: { source: 'self_signed' } }, { serviceName: 'New' }]) {
       await api(host, settings, body, 403);
@@ -518,6 +518,9 @@ test(
       { stun: { port: 2.4 } },
       { stun: { port: 65536 } },
       { forceRelay: 'false' },
+      { cloudflareStun: 'true' },
+      { cloudflareStun: 1 },
+      { cloudflareStun: null },
       { stun: { token: 'secret' } },
     ])
       await save({ hub: { ...hub, advanced } }, 400);
@@ -529,15 +532,17 @@ test(
     assert.equal((await save({ hub })).hub.tokenConfigured, true);
     assert.deepEqual(await legacySettings(), { enabled: false, ...hub });
     await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
+    await save({ hub: { advanced: { cloudflareStun: true } } });
+    assert.deepEqual(await advancedSettings(), { cloudflareStunFor: relay.url });
     for (const stun of [{ host: 'ice.example.org' }, { port: 4499 }, { host: '::1', port: 4001 }]) {
       const result = await save({ hub: { advanced: { stun } } });
-      assert.deepEqual(result.hub.advanced, { stun });
+      assert.deepEqual(result.hub.advanced, { stun, cloudflareStun: true });
       assert.deepEqual(await legacySettings(), { enabled: false, ...hub });
       assert.ok(!JSON.stringify(await advancedSettings()).includes(relay.hostToken));
       assert.equal((await stat(advancedPath)).mode & 0o777, 0o600);
     }
     const changed = await save({ hub: { ...hub, relayUrl: 'https://new.example' } });
-    assert.deepEqual(changed.hub.advanced, {});
+    assert.deepEqual(changed.hub.advanced, { cloudflareStun: false });
     await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
     await save({ hub });
     await save({ hub: { relayUrl: 'https://other.example' } }, 400);
@@ -555,7 +560,7 @@ test(
     assert.deepEqual(await legacySettings(), { enabled: true, ...hub });
     assert.equal((await advancedSettings()).forceRelay, true);
     await save({ hub: { enabled: true } });
-    assert.deepEqual((await get()).hub.advanced, { stun: customStun });
+    assert.deepEqual((await get()).hub.advanced, { stun: customStun, cloudflareStun: false });
     await waitFor('connected');
     const first = await save({
       enabled: true,
@@ -604,8 +609,8 @@ test(
     );
     assert.deepEqual((await get()).customEndpoints, [publicUrl, mistaken]);
     await save({ hub: { ...hub, enabled: true } });
-    assert.deepEqual((await get()).hub.advanced, {});
-    await save({ hub: { advanced: { stun: customStun } } });
+    assert.deepEqual((await get()).hub.advanced, { cloudflareStun: false });
+    await save({ hub: { advanced: { stun: customStun, cloudflareStun: true } } });
     await save({ hub: { enabled: true } });
     await waitFor('connected');
     await save({ customEndpoints: [] });
@@ -640,8 +645,11 @@ test(
     const restored = await get();
     // Older clients update URL, credentials and enabled state without sending a relay preference.
     assert.equal(restored.hub.forceRelay, true);
-    assert.deepEqual(restored.hub.advanced, { stun: customStun });
-    assert.deepEqual((await save({ hub: { advanced: { stun: {} } } })).hub.advanced, {});
+    assert.deepEqual(restored.hub.advanced, { stun: customStun, cloudflareStun: true });
+    assert.deepEqual((await save({ hub: { advanced: { stun: {} } } })).hub.advanced, {
+      cloudflareStun: true,
+    });
+    await save({ hub: { advanced: { cloudflareStun: false } } });
     assert.equal((await advancedSettings()).forceRelay, true);
     assert.equal((await save({ hub: { forceRelay: false } })).hub.forceRelay, false);
     await assert.rejects(stat(advancedPath), { code: 'ENOENT' });
@@ -737,9 +745,14 @@ test(
     await writeFile(advancedPath, JSON.stringify({ ...extensions, forceRelay: true }));
     await start();
     assert.equal((await get()).hub.forceRelay, true);
-    assert.deepEqual((await get()).hub.advanced, {});
+    assert.deepEqual((await get()).hub.advanced, { cloudflareStun: false });
     await save({ hub: { advanced: { forceRelay: false } } });
     assert.deepEqual(await advancedSettings(), extensions);
+    await service.stop();
+    config.gateway.hubAccess = { ...defaults, stunUrl: 'stun:legacy.example.org' };
+    await start();
+    assert.equal((await get()).hub.advanced, undefined);
+    await save({ hub: { advanced: { cloudflareStun: true } } }, 403);
     await service.stop();
     config.gateway.hubAccess = { ...defaults, forceRelay: true };
     await start();

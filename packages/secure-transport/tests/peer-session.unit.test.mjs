@@ -88,7 +88,7 @@ const mapping =
 const publicAnswer =
   'm=application test\r\na=ice-pwd:remoteSecret\r\na=candidate:2 1 udp 43 198.51.100.7 55693 typ srflx raddr 192.168.1.1 rport 58788 ufrag privateRemote\r\n';
 
-async function nativeAttempt(t, overrides = {}) {
+async function nativeAttempt(t, overrides = {}, cloudflareStun) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const diagnostic = [];
   const paths = [];
@@ -134,6 +134,7 @@ async function nativeAttempt(t, overrides = {}) {
   session.receive({
     type: 'path',
     action: 'config',
+    cloudflareStun,
     discovery: {
       url: 'stun:hub.example.org:3478',
       username: 'a'.repeat(24),
@@ -158,6 +159,26 @@ test('native candidates arriving before setLocalDescription resolves survive a s
   peer.candidate(mapping.replace('34851', '34852'));
   assert.equal(diagnostic.at(-1).details.late, true);
   assert.equal(diagnostic.find((e) => e.event === 'offer.sent').details.candidates[0].port, 34851);
+});
+
+test('dual discovery retains a slower public mapping within the existing ICE deadline', async (t) => {
+  const { tick, messages, peer, diagnostic } = await nativeAttempt(t, {}, true);
+  await tick(350);
+  assert.equal(messages.length, 1);
+  const later = mapping.replace('203.0.113.7 34851', '198.51.100.12 41012');
+  peer.candidate(later);
+  await tick(850);
+  assert.equal(messages[1].action, 'offer');
+  assert.equal(
+    messages[1].sdp,
+    peer.localDescription.sdp + 'a=' + mapping + '\r\na=' + later + '\r\n',
+  );
+  assert.deepEqual(diagnostic.find((e) => e.event === 'config').details, {
+    source: 'runtime_hub',
+    port: 3478,
+    cloudflareStun: true,
+    cloudflarePort: 3478,
+  });
 });
 
 test('ICE diagnostics distinguish the received, applied and checked endpoints without credentials', async (t) => {

@@ -46,6 +46,7 @@ export async function createRemoteAccessManager(
   const forceRelayLocked = defaults.forceRelay === true;
   let preferRelay = preferences.preferRelay;
   let stun = preferences.stunFor(relayUrl);
+  let cloudflareStun = preferences.usesCloudflare(relayUrl);
   function tokenFor(url: string, token: string | undefined) {
     const value = token ?? (url === defaultUrl ? defaults.relayToken : undefined);
     if (value && options.isAccountToken(value))
@@ -137,7 +138,9 @@ export async function createRemoteAccessManager(
       secureHost: remote.host,
       ...(token ? { relayAuthToken: token } : {}),
       forceHubRelay: forceRelayLocked || preferRelay,
-      ...(defaults.stunUrl ? { stunUrl: defaults.stunUrl } : stun ? { stun } : {}),
+      ...(defaults.stunUrl
+        ? { stunUrl: defaults.stunUrl }
+        : { cloudflareStun, ...(stun ? { stun } : {}) }),
       async createHubPeer(iceServers) {
         // Load native bindings only after both peers agree to try ICE. A rejected
         // factory leaves the encrypted Hub session on its existing relay.
@@ -171,7 +174,10 @@ export async function createRemoteAccessManager(
     if (disabledByHost && update.enabled)
       throw new ApplicationError('forbidden', 'Hub access is disabled by the host');
     const forceRelay = update.advanced?.forceRelay ?? update.forceRelay;
-    if (defaults.stunUrl && update.advanced?.stun !== undefined)
+    if (
+      defaults.stunUrl &&
+      (update.advanced?.stun !== undefined || update.advanced?.cloudflareStun !== undefined)
+    )
       throw new ApplicationError('forbidden', 'The host controls Hub discovery');
     if (forceRelayLocked && forceRelay === false)
       throw new ApplicationError('forbidden', 'The host requires Hub relay');
@@ -189,6 +195,8 @@ export async function createRemoteAccessManager(
     const nextEnabled = update.enabled ?? enabled;
     // Preserve the user's preference when a deployment temporarily mandates relay.
     const nextPreferRelay = forceRelayLocked ? preferRelay : (forceRelay ?? preferRelay);
+    const nextCloudflareStun =
+      update.advanced?.cloudflareStun ?? (url === relayUrl && cloudflareStun);
     const nextStun =
       update.advanced?.stun !== undefined
         ? stunOverride(update.advanced.stun)
@@ -203,8 +211,11 @@ export async function createRemoteAccessManager(
         ...(token !== undefined ? { hostToken: token } : {}),
       },
       url,
-      nextPreferRelay,
-      nextStun,
+      {
+        forceRelay: nextPreferRelay,
+        cloudflareStun: nextCloudflareStun,
+        ...(nextStun ? { stun: nextStun } : {}),
+      },
     );
     if (
       agent &&
@@ -212,6 +223,7 @@ export async function createRemoteAccessManager(
       url === relayUrl &&
       token === hostToken &&
       nextPreferRelay === preferRelay &&
+      nextCloudflareStun === cloudflareStun &&
       nextStun?.host === stun?.host &&
       nextStun?.port === stun?.port
     )
@@ -221,6 +233,7 @@ export async function createRemoteAccessManager(
     relayUrl = url;
     hostToken = token;
     preferRelay = nextPreferRelay;
+    cloudflareStun = nextCloudflareStun;
     stun = nextStun;
     if (remote && !stopped) connect(remote);
   }
@@ -243,7 +256,7 @@ export async function createRemoteAccessManager(
       relayUrl,
       tokenConfigured: Boolean(hostToken || (relayUrl === defaultUrl && defaults.relayToken)),
       forceRelay: forceRelayLocked || preferRelay,
-      ...(!defaults.stunUrl ? { advanced: stun ? { stun } : {} } : {}),
+      ...(!defaults.stunUrl ? { advanced: { cloudflareStun, ...(stun ? { stun } : {}) } } : {}),
       ...(forceRelayLocked ? { forceRelayLocked } : {}),
       state,
       ...(builtin ? { hostId: builtin.host.hostId } : {}),
