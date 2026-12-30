@@ -24,6 +24,14 @@ struct CapturedFrame: Codable {
   let pointHeight: Int
   let orientation: UInt32
   var capturedAt = Int(Date().timeIntervalSince1970 * 1000)
+  var video: VideoPacket?
+}
+
+struct VideoPacket: Codable {
+  let codec: String
+  let keyFrame: Bool
+  let ptsUs: Int64
+  let data: Data
 }
 
 struct CaptureSession: Codable, Equatable {

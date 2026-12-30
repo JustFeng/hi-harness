@@ -1,4 +1,5 @@
 import CoreImage
+import CoreMedia
 import ImageIO
 import UniformTypeIdentifiers
 import os
@@ -23,6 +24,13 @@ enum FrameEncoder {
     }
     guard result == KERN_SUCCESS else { throw CaptureError.unavailable }
     return peak ? Int(info.ledger_phys_footprint_peak) : Int(info.phys_footprint)
+  }
+
+  static func checkMemory(reserving required: Int, limit: Int) throws {
+    guard try footprint() < limit - required else { throw CaptureError.memoryLimit }
+    #if os(iOS) && !targetEnvironment(simulator)
+    guard os_proc_available_memory() > required else { throw CaptureError.memoryLimit }
+    #endif
   }
 
   // Sample rows in place, including chroma planes. Never retain the ReplayKit buffer.
@@ -55,7 +63,8 @@ enum FrameEncoder {
 
   static func encode(
     _ buffer: CVPixelBuffer, orientation: CGImagePropertyOrientation,
-    for session: CaptureSession, limit: Int = budget, unchanged: Bool = false
+    for session: CaptureSession, limit: Int = budget, unchanged: Bool = false,
+    video: PreviewVideoEncoder? = nil, pts: CMTime = .invalid
   ) throws -> CapturedFrame {
     guard session.phase == .running, let request = session.request,
           request.expires > Date(), (0.1...1).contains(request.quality)
@@ -80,18 +89,22 @@ enum FrameEncoder {
     }
     if unchanged, request.preview != nil { return result(Data()) }
     let bytes = request.preview == nil ? maxBytes : previewMaxBytes
-    // The input surface is already in the footprint. Reserve the RGBA target, two bounded JPEG
-    // buffers and 4 MiB for ImageIO. The plist handoff runs after the render target is released.
-    let required = request.preview == nil ? reserve : width * height * 4 + 2 * bytes + 4 * 1024 * 1024
-    guard try footprint() < limit - required else { throw CaptureError.memoryLimit }
-    // Simulator processes have no jetsam allowance and report zero.
-    #if !targetEnvironment(simulator)
-    guard os_proc_available_memory() > required else { throw CaptureError.memoryLimit }
-    #endif
     let input = CIImage(cvPixelBuffer: buffer).oriented(orientation)
     let scaled = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    let gray = request.preview.map { $0.settings.colorMode == .grayscale } ?? (request.grayscale == true)
     defer { context.clearCaches() }
+    if let video, let ticket = request.preview, ticket.codec != nil {
+      do {
+        return try video.encode(scaled, context: context, frame: result(Data()), ticket: ticket,
+                                pts: pts, limit: limit)
+      } catch {
+        // Preserve preview on unsupported hardware, memory pressure or dropped samples.
+        video.reset()
+      }
+    }
+    let gray = request.preview.map { $0.settings.colorMode == .grayscale } ?? (request.grayscale == true)
+    // Reserve the RGBA target, two bounded JPEG buffers and 4 MiB for ImageIO.
+    let required = request.preview == nil ? reserve : width * height * 4 + 2 * bytes + 4 * 1024 * 1024
+    try checkMemory(reserving: required, limit: limit)
     guard let image = context.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: width, height: height),
                                             format: gray ? .L8 : .RGBA8, colorSpace: gray ? graySpace : colorSpace)
     else { throw CaptureError.invalidFrame }

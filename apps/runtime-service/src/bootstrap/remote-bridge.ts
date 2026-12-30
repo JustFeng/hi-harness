@@ -73,6 +73,9 @@ export function bridge(
               adapter: executor.adapter,
               platform: executor.platform,
               name: executor.name,
+              ...(executor.binaryScreen === 1 && { binaryScreen: 1 }),
+              ...(executor.videoPreview === 1 && { videoPreview: 1 }),
+              ...(executor.multiplex === true && { multiplex: true }),
               ...(executor.preview === true && { preview: true }),
             }
           : { cursor, mode };
@@ -91,6 +94,9 @@ export function bridge(
       return {
         close: () => socket.close(),
         ...(executor && { send: (message: string) => socket.send(message) }),
+        ...(executor?.binaryScreen === 1 && {
+          sendBinary: (record: Uint8Array<ArrayBuffer>) => socket.send(record),
+        }),
       };
     },
   };

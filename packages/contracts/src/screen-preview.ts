@@ -33,3 +33,18 @@ export const ScreenPreviewSchema = z.discriminatedUnion('unchanged', [
 ]);
 
 export type ScreenPreview = z.infer<typeof ScreenPreviewSchema>;
+
+// One Annex B access unit. Key frames carry the decoder parameter sets.
+// Only the existing JSON plugin boundary uses Base64.
+export const ScreenVideoPreviewSchema = z.object({
+  ...metadata,
+  unchanged: z.literal(false),
+  video: z.object({
+    codec: z.enum(['h264', 'hevc']),
+    keyFrame: z.boolean(),
+    ptsUs: z.int(),
+    data: z.string().min(4).max(2_796_204).base64(),
+  }),
+});
+export type ScreenVideoPreview = z.infer<typeof ScreenVideoPreviewSchema>;
+export type ScreenVideoCodec = ScreenVideoPreview['video']['codec'];

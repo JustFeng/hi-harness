@@ -106,6 +106,7 @@ module.exports = (config) => {
       'Core/CaptureStore',
       'Core/Preview',
       'Core/FrameEncoder',
+      'Core/H264StreamEncoder',
       'Core/FrameProducer',
       'Broadcast/SampleHandler',
     ]);

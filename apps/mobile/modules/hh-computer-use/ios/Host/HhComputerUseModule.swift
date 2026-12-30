@@ -151,13 +151,12 @@ public final class HhComputerUseModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("capturePreview") { (revision: String, previewID: String, promise: Promise) in
-      guard self.lastRevision?.uuidString == revision, self.lastPreviewID?.uuidString == previewID,
-            self.waiting == nil else { return promise.reject("unavailable", "Preview unavailable") }
-      let now = Self.uptimeMs
-      guard let ticket = self.preview.take(now: now) else {
-        return promise.resolve(["retryAfterMs": max(50, self.preview.retryAfterMs(now: now))])
-      }
-      self.requestFrame(revision, quality: ticket.settings.compression, preview: ticket, promise: promise)
+      self.capturePreview(revision, previewID, promise: promise)
+    }.runOnQueue(.main)
+
+    AsyncFunction("captureVideoPreview") { (revision: String, previewID: String, codec: String,
+                                            force: Bool, promise: Promise) in
+      self.capturePreview(revision, previewID, codec: codec, force: force, promise: promise)
     }.runOnQueue(.main)
 
     AsyncFunction("previewFeedback") { (seq: Int, rtt: Int, accepted: Bool, unchanged: Bool) -> Int in
@@ -403,6 +402,19 @@ public final class HhComputerUseModule: Module {
     #endif
   }
 
+  private func capturePreview(_ revision: String, _ previewID: String, codec: String? = nil,
+                              force: Bool = false, promise: Promise) {
+    guard self.lastRevision?.uuidString == revision, self.lastPreviewID?.uuidString == previewID,
+          self.waiting == nil else { return promise.reject("unavailable", "Preview unavailable") }
+    let now = Self.uptimeMs
+    guard var ticket = self.preview.take(now: now) else {
+      return promise.resolve(["retryAfterMs": max(50, self.preview.retryAfterMs(now: now))])
+    }
+    ticket.codec = codec
+    ticket.forceKeyFrame = force
+    self.requestFrame(revision, quality: ticket.settings.compression, preview: ticket, promise: promise)
+  }
+
   private func requestFrame(_ revision: String, quality: Double, shortEdge: Int? = nil,
                             grayscale: Bool? = nil, preview ticket: PreviewTicket? = nil,
                             promise: Promise) {
@@ -455,9 +467,15 @@ public final class HhComputerUseModule: Module {
       "pointWidth": frame.pointWidth, "pointHeight": frame.pointHeight
     ]
     if let ticket = waiting.request.preview {
-      result.merge(ticket.metadata(capturedAt: frame.capturedAt, unchanged: frame.jpeg.isEmpty)) { _, value in value }
+      let unchanged = frame.jpeg.isEmpty && frame.video == nil
+      result.merge(ticket.metadata(capturedAt: frame.capturedAt, unchanged: unchanged)) { _, value in value }
     }
-    if !frame.jpeg.isEmpty { result["data"] = frame.jpeg.base64EncodedString() }
+    if let video = frame.video {
+      result["video"] = ["codec": video.codec, "keyFrame": video.keyFrame, "ptsUs": video.ptsUs] as [String: Any]
+      result["data"] = video.data
+    } else if !frame.jpeg.isEmpty {
+      result["data"] = frame.jpeg
+    }
     waiting.promise.resolve(result)
   }
 }

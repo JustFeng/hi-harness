@@ -83,6 +83,12 @@ private enum HubCrypto {
     return (box.ciphertext + box.tag).base64Url
   }
 
+  static func aesGcmEncryptBytes(_ key: String, _ iv: String, _ plaintext: Data, _ aad: String) throws -> Data {
+    let (key, nonce) = try aesParameters(key, iv)
+    let box = try AES.GCM.seal(plaintext, using: key, nonce: nonce, authenticating: Data(base64Url: aad))
+    return box.ciphertext + box.tag
+  }
+
   static func aesGcmDecrypt(_ key: String, _ iv: String, _ ciphertext: String, _ aad: String) throws -> String {
     let (key, nonce) = try aesParameters(key, iv)
     let data = try Data(base64Url: ciphertext)
@@ -118,6 +124,7 @@ public final class HhHubCryptoModule: Module {
     AsyncFunction("hkdfSha256", HubCrypto.hkdfSha256)
     AsyncFunction("sha256", HubCrypto.sha256)
     AsyncFunction("aesGcmEncrypt", HubCrypto.aesGcmEncrypt)
+    AsyncFunction("aesGcmEncryptBytes", HubCrypto.aesGcmEncryptBytes)
     AsyncFunction("aesGcmDecrypt", HubCrypto.aesGcmDecrypt)
     Function("randomBytes", HubCrypto.randomBytes)
     AsyncFunction("detectQrFromImageUri", HubCrypto.detectQrFromImageUri)

@@ -69,6 +69,8 @@ struct PreviewTicket: Codable, Equatable {
   let previousSeq: Int?
   let skipped: Int
   let rttMs: Int
+  var codec: String?
+  var forceKeyFrame: Bool?
 
   func metadata(capturedAt: Int, unchanged: Bool) -> [String: Any] {
     [

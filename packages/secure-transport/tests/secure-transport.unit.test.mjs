@@ -19,6 +19,102 @@ import {
   isPairingLink,
 } from '../dist/index.js';
 
+function executor(t) {
+  const calls = [];
+  const sent = [];
+  const onClose = t.mock.fn();
+  const receiver = createExecutorReceiver(
+    {
+      onRequest(action, signal) {
+        const request = Promise.withResolvers();
+        calls.push({ action, signal, ...request });
+        return request.promise;
+      },
+      onClose,
+    },
+    (frame) => sent.push(frame),
+  );
+  t.after(receiver.close);
+  const receive = (frame) => receiver.message({ version: 1, ...frame });
+  receive({ type: 'ready' });
+  const invoke = (requestId, type) => receive({ requestId, action: { type } });
+  return { calls, sent, onClose, receive, invoke, close: receiver.close };
+}
+
+test('legacy id frames retain one slot and their original reply format', async (t) => {
+  const { calls, sent, onClose, receive } = executor(t);
+  receive({ id: 'a', action: { type: 'observe' } });
+  receive({ id: 'b', action: { type: 'tap' } });
+  assert.equal(calls.length, 1);
+  assert.equal(sent[0].id, 'b');
+  assert.equal(sent[0].result.error, 'device_busy');
+  calls[0].resolve({ ok: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(sent[1], { version: 1, id: 'a', result: { ok: true } });
+  assert.equal(onClose.mock.callCount(), 0);
+});
+
+test('executor correlates reordered replies, isolates cancellation and bounds each lane', async (t) => {
+  const { calls, sent, onClose, invoke, receive } = executor(t);
+  invoke('a', 'capture');
+  invoke('b', 'touch_down');
+  invoke('c', 'hardware_status');
+  invoke('d', 'estop');
+  invoke('a', 'other');
+  invoke('e', 'preview');
+  invoke('f', 'key');
+  invoke('g', 'hardware_status');
+  assert.equal(calls.length, 4);
+  assert.deepEqual(
+    sent.splice(0),
+    ['e', 'f', 'g'].map((requestId) => ({
+      version: 1,
+      requestId,
+      result: { ok: false, error: 'device_busy', status: 503 },
+    })),
+  );
+  receive({ cancel: 'b' });
+  assert.deepEqual(
+    calls.map(({ signal }) => signal.aborted),
+    [false, true, false, false],
+  );
+  invoke('h', 'tap');
+  for (const call of calls.reverse()) call.resolve({ ok: true, type: call.action.type });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    sent.map(({ requestId, result }) => [requestId, result.type]),
+    [
+      ['h', 'tap'],
+      ['d', 'estop'],
+      ['c', 'hardware_status'],
+      ['a', 'capture'],
+    ],
+  );
+  assert.equal(onClose.mock.callCount(), 0);
+});
+
+for (const end of ['close', 'timeout']) {
+  test(
+    'executor ' + end + ' aborts all eight outstanding calls and drops late completions',
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const { calls, sent, onClose, invoke, close } = executor(t);
+      for (let i = 1; i <= 9; i++) invoke(String(i), 'signaling');
+      assert.equal(calls.length, 8);
+      assert.equal(sent[0].requestId, '9');
+      assert.equal(sent[0].result.status, 503);
+      if (end === 'close') close();
+      else t.mock.timers.tick(20_000);
+      assert.ok(calls.every(({ signal }) => signal.aborted));
+      for (const call of calls) call.resolve({ ok: true });
+      await new Promise(setImmediate);
+      t.mock.timers.tick(20_000);
+      assert.equal(sent.length, 1);
+      assert.equal(onClose.mock.callCount(), 1);
+    },
+  );
+}
+
 test('preview timestamps preserve the age of the sample across clock skew', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 60000 });
   for (const clock of [10000, 80000, undefined]) {
@@ -112,9 +208,14 @@ async function setup(now = Date.now, authority, openExecutor) {
       return body;
     },
     openStream(handlers) {
-      const stream = host.attachSyncStream({ send: handlers.onFrame, close: handlers.onClose });
+      const stream = host.attachSyncStream({
+        send: handlers.onFrame,
+        close: handlers.onClose,
+        binaryScreen: true,
+      });
       queueMicrotask(handlers.onOpen);
       return {
+        sendBinary: stream.onBinary,
         send(frame) {
           frames.push(frame);
           return stream.onFrame(frame);
@@ -134,6 +235,42 @@ async function setup(now = Date.now, authority, openExecutor) {
     options: { ...invite, channel, deviceIdentity: await generateIdentity() },
   };
 }
+for (const binary of [true, false]) {
+  test(
+    'executor ready precedes an immediately queued action, gateway binary=' + binary,
+    { timeout: 3000 },
+    async (t) => {
+      const reply = Promise.withResolvers();
+      const { options } = await setup(Date.now, undefined, ({ executor, onEvent }) => {
+        assert.equal(executor.binaryScreen, 1);
+        onEvent({ version: 1, type: 'ready', ...(binary && { binaryScreen: 1 }) });
+        onEvent({ version: 1, requestId: '1', action: { type: 'screenshot' } });
+        return { sendBinary: reply.resolve, send: reply.resolve, close() {} };
+      });
+      await pairDevice(options);
+      const client = await createSecureTransport(options);
+      t.after(() => client.close());
+      client.forAgent('main').openExecutor({
+        platform: 'ios',
+        adapter: 'hi-cua',
+        name: 'Phone',
+        multiplex: true,
+        binaryScreen: true,
+        async onRequest() {
+          return {
+            ok: true,
+            image: { mimeType: 'image/jpeg', data: Uint8Array.of(255, 216, 255, 217) },
+          };
+        },
+        onClose: () => reply.reject(Error('executor disconnected')),
+      });
+      const response = await reply.promise;
+      if (binary) assert.deepEqual(response.slice(-4), Uint8Array.of(255, 216, 255, 217));
+      else assert.equal(JSON.parse(response).result.image.data, '/9j/2Q==');
+    },
+  );
+}
+
 test('strict Hub URI, origin and expiry policy', async () => {
   const { invite } = await setup();
   const uri = formatHubPairingUri(invite);

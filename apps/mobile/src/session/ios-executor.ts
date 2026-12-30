@@ -1,4 +1,9 @@
-import type { DeviceGrantSource, ScreenPreview } from '@hi-harness/contracts';
+import type {
+  DeviceGrantSource,
+  ScreenPreview,
+  ScreenVideoPreview,
+  ScreenVideoCodec,
+} from '@hi-harness/contracts';
 import type { PreviewChannel } from '@hi-harness/secure-transport/client';
 import type { MobileAuthenticatedTransport } from '../transport/direct-tls-core';
 
@@ -19,7 +24,10 @@ export const defaultPreview: PreviewSettings = {
   intervalMs: 1000,
   adaptive: true,
 };
-type PreviewSample = Omit<ScreenPreview, 'image'> & { data?: string };
+type PreviewSample = Omit<ScreenPreview, 'image'> & {
+  data?: string | Uint8Array;
+  video?: Omit<ScreenVideoPreview['video'], 'data'>;
+};
 type HardwareStatus = {
   selected: boolean;
   connected: boolean;
@@ -101,7 +109,7 @@ export interface IosComputerUse {
     quality: number,
     shortEdge: number,
     grayscale: boolean,
-  ): Promise<Geometry & { data: string }>;
+  ): Promise<Geometry & { data: string | Uint8Array }>;
   cancelFrame(): void;
   setPreview(
     enabled: boolean,
@@ -115,6 +123,12 @@ export interface IosComputerUse {
   capturePreview(
     revision: string,
     previewID: string,
+  ): Promise<PreviewSample | { retryAfterMs: number }>;
+  captureVideoPreview?(
+    revision: string,
+    previewID: string,
+    codec: ScreenVideoCodec,
+    forceKeyFrame: boolean,
   ): Promise<PreviewSample | { retryAfterMs: number }>;
   previewFeedback(seq: number, rtt: number, accepted: boolean, unchanged: boolean): Promise<number>;
   cancelPreview(): void;
@@ -340,7 +354,16 @@ function livePreview(native: IosComputerUse, channel: PreviewChannel) {
       if (key !== current) return;
       let delay = 500;
       try {
-        const sample = await native.capturePreview(revision, preview.id);
+        const request = channel.video;
+        const sample =
+          request && native.captureVideoPreview
+            ? await native.captureVideoPreview(
+                revision,
+                preview.id,
+                request.codec,
+                request.forceKeyFrame,
+              )
+            : await native.capturePreview(revision, preview.id);
         if (key !== current) return;
         const now = native.sharingState();
         if (
@@ -354,19 +377,27 @@ function livePreview(native: IosComputerUse, channel: PreviewChannel) {
           delay = sample.retryAfterMs;
           return;
         }
-        const { data, ...metadata } = sample;
+        const { data, video, ...metadata } = sample;
         const { frameSeq, capturedAt, ttlMs, unchanged } = metadata;
         const start = Date.now();
         let accepted = false;
         if (frameSeq > highest && capturedAt + ttlMs > Date.now()) {
           highest = frameSeq;
           if (unchanged) accepted = await channel.send({ ...metadata, unchanged: true });
-          else if (data)
+          else if (video && data instanceof Uint8Array) {
+            accepted = await channel.send({
+              ...metadata,
+              unchanged: false,
+              video: { ...video, data },
+            });
+          } else if (data && !video)
             accepted = await channel.send({
               ...metadata,
               unchanged: false,
               image: { mimeType: 'image/jpeg', data },
             });
+          if (accepted && request && (video?.keyFrame || (!video && !unchanged)))
+            request.forceKeyFrame = false;
         }
         if (key !== current) return;
         const rtt = Math.max(0, Date.now() - start);
@@ -395,6 +426,7 @@ export function attachIosExecutor(
   // Scope opt-in and consent to the current paired session, including account and agent changes.
   native.setBeta(false);
   let screen: Observation | undefined;
+  let capture: AbortSignal | undefined;
   let sequence = 0;
   let stream: { close(): void } | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -402,7 +434,7 @@ export function attachIosExecutor(
   let disposed = false;
   let enabled = false;
   let remotePause: string | undefined;
-  let typing = false;
+  let typing: (() => void) | undefined;
   let preview: ReturnType<typeof livePreview> | undefined;
   let touching = false;
   let inFlight = 0;
@@ -411,6 +443,7 @@ export function attachIosExecutor(
 
   function interrupt() {
     touching = false;
+    capture = undefined;
     screen = undefined;
     if (stopping) return stopping;
     unconfirmed = true;
@@ -436,8 +469,9 @@ export function attachIosExecutor(
   function reset() {
     if (touching || inFlight > 0) interrupt();
     screen = undefined;
+    capture = undefined;
     native.cancelFrame();
-    if (typing) native.cancelKeyboardInput();
+    typing?.();
   }
 
   async function input(
@@ -461,9 +495,13 @@ export function attachIosExecutor(
       characterCount: Array.from(text).length,
       loopback: false,
     };
-    const cancel = () => native.cancelKeyboardInput();
+    const cancel = () => {
+      if (typing !== cancel) return;
+      typing = undefined;
+      native.cancelKeyboardInput();
+    };
     signal.addEventListener('abort', cancel);
-    typing = true;
+    typing = cancel;
     try {
       const { status, id } = await native.injectText(text, { action, revision: target.revision });
       if (status === 'delivered' && id) return { ...receipt, ok: true, id, performed: true };
@@ -471,7 +509,8 @@ export function attachIosExecutor(
       const now = native.sharingState();
       if (!now.enabled || now.status !== 'running') return blocked(now);
       if (now.revision !== target.revision) return { ok: false, error: 'observe_again' };
-      if (screen !== target) return { ok: false, error: 'cancelled' };
+      // A concurrent screenshot may replace the observation without cancelling input.
+      if (typing !== cancel) return { ok: false, error: 'cancelled' };
       const unavailable = status === 'unavailable' || status === 'full_access_required';
       const ascii = /^[\x20-\x7e]+$/.test(text);
       const hid = now.hardware;
@@ -499,7 +538,7 @@ export function attachIosExecutor(
     } catch {
       return { ok: false, error: 'delivery_unknown' };
     } finally {
-      typing = false;
+      if (typing === cancel) typing = undefined;
       signal.removeEventListener('abort', cancel);
     }
   }
@@ -547,7 +586,7 @@ export function attachIosExecutor(
     }
     if (disposed || !enabled || !before.enabled) return blocked(before);
     if (action.type === 'estop' && hardware?.selected) {
-      if (typing) native.cancelKeyboardInput();
+      typing?.();
       return interrupt();
     }
     if (signal.aborted) return { ok: false, error: 'cancelled' };
@@ -598,14 +637,22 @@ export function attachIosExecutor(
             ? captureSettings.get(action.quality)
             : undefined;
       if (!settings) return invalid;
-      screen = undefined;
-      signal.addEventListener('abort', reset);
+      // Keep the previous observation usable for controls while a fresh JPEG is pending.
+      capture = signal;
+      const cancel = () => {
+        if (capture !== signal) return;
+        capture = undefined;
+        screen = undefined;
+        native.cancelFrame();
+      };
+      signal.addEventListener('abort', cancel);
       try {
         const result = await native.captureFrame(revision, ...settings).catch(() => undefined);
         const now = native.sharingState();
         if (signal.aborted || disposed || !enabled) return { ok: false, error: 'cancelled' };
         if (!now.enabled || now.status !== 'running') return blocked(now);
-        if (!result || revision !== now.revision) return { ok: false, error: 'observe_again' };
+        if (capture !== signal || !result || revision !== now.revision)
+          return { ok: false, error: 'observe_again' };
         const { data, ...geometry } = result;
         const windowId = ++sequence;
         screen = { ...geometry, windowId, revision, runId: action.runId };
@@ -619,7 +666,8 @@ export function attachIosExecutor(
           image: { mimeType: 'image/jpeg', data },
         };
       } finally {
-        signal.removeEventListener('abort', reset);
+        if (capture === signal) capture = undefined;
+        signal.removeEventListener('abort', cancel);
       }
     }
     if (!screen || screen.revision !== revision || screen.runId !== action.runId)
@@ -674,6 +722,9 @@ export function attachIosExecutor(
     stream = openExecutor({
       adapter: 'hi-cua',
       platform: 'ios',
+      multiplex: true,
+      binaryScreen: true,
+      videoPreview: !!native.captureVideoPreview,
       name,
       onRequest,
       onPreviewReady(channel) {
@@ -718,7 +769,7 @@ export function attachIosExecutor(
       touching = false;
       if (state.hardware?.selected) {
         screen = undefined;
-        if (typing) native.cancelKeyboardInput();
+        typing?.();
       }
     }
     if (screen && screen.revision !== state.revision) screen = undefined;

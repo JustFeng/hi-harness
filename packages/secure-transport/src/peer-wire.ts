@@ -6,6 +6,7 @@ import type { StreamHandlers, WireChannel } from './wire-channel.js';
 const maxBytes = 40 * 1024 * 1024;
 const chunkSize = 12 * 1024;
 type Packet =
+  | { type: 'screen'; id: number; sessionId: string; end: number }
   | { type: 'rpc'; id: number; frame: Frame }
   | { type: 'result'; id: number; status: number; frame: Frame }
   | { type: 'stream'; id: number; frame: Frame }
@@ -17,27 +18,54 @@ export function peerWire(
   host?: { secureHost: SecureHost; deviceId: string },
 ): WireChannel & {
   readonly open: boolean;
+  readonly lost: AbortSignal;
+  sendScreen(sessionId: string, end: number, packets: Uint8Array<ArrayBuffer>[]): void;
   close(): void;
 } {
+  const lifetime = new AbortController();
+  dc.binaryType = 'arraybuffer';
   let closed = false;
   let serial = 0;
   let serving = 0;
   const pending = new Map<number, (result?: Extract<Packet, { type: 'result' }>) => void>();
   const receivers = new Map<number, StreamHandlers>();
   const streams = new Map<number, ReturnType<SecureHost['attachSyncStream']>>();
-  const queue: { text: string; rpcId?: number }[] = [];
+  type Screen = Extract<Packet, { type: 'screen' }>;
+  let target: Screen | undefined;
+  const queue: {
+    text: string;
+    rpcId?: number;
+    screen?: { route: Screen; packets: Uint8Array<ArrayBuffer>[]; next: number };
+  }[] = [];
   let queued = 0;
   let offset = 0;
   let drain: ReturnType<typeof setTimeout> | undefined;
   function flush() {
     drain = undefined;
     try {
-      // Native bridges can report bufferedAmount late. Yield after about 48 KiB
+      // Native bridges can report bufferedAmount late. Yield after 48-64 KiB
       // to keep native queues bounded.
       for (let n = 0; !closed && queue.length && n < 4; n++) {
         if (dc.readyState !== 'open') return fail();
         if (dc.bufferedAmount > 512 * 1024) break;
-        const { text } = queue[0]!;
+        const { text, screen } = queue[0]!;
+        if (screen) {
+          // Keep a route and its HHF1 batch together. The fragments remain binary
+          // and can be replayed unchanged on the original executor socket.
+          if (screen.next === 0) dc.send('.' + text);
+          const packet = screen.packets[screen.next++];
+          if (packet) {
+            dc.send(packet.buffer);
+            queued -= packet.length;
+          } else {
+            dc.send('!');
+          }
+          if (screen.next >= screen.packets.length) {
+            queue.shift();
+            queued -= text.length;
+          }
+          continue;
+        }
         const part = text.slice(offset, offset + chunkSize);
         offset += part.length;
         const last = offset === text.length;
@@ -54,12 +82,13 @@ export function peerWire(
       fail();
     }
   }
-  function send(packet: Packet) {
+  function send(packet: Packet, packets: Uint8Array<ArrayBuffer>[] = []) {
     if (closed) return;
     const text = JSON.stringify(packet);
-    queued += text.length;
+    queued += text.length + packets.reduce((sum, packet) => sum + packet.length, 0);
     if (queued > maxBytes || queue.length >= 1024) return fail();
-    queue.push(packet.type === 'rpc' ? { text, rpcId: packet.id } : { text });
+    if (packet.type === 'screen') queue.push({ text, screen: { route: packet, packets, next: 0 } });
+    else queue.push(packet.type === 'rpc' ? { text, rpcId: packet.id } : { text });
     if (!drain) flush();
   }
   async function receive(packet: Packet) {
@@ -75,7 +104,10 @@ export function peerWire(
       } else fail();
       return;
     }
-    if (packet.type === 'rpc') {
+    if (packet.type === 'screen') {
+      if (typeof packet.sessionId !== 'string' || !Number.isSafeInteger(packet.end)) return fail();
+      target = packet;
+    } else if (packet.type === 'rpc') {
       const { frame } = packet;
       if (frame.type !== 'rpc_req' || frame.deviceId !== host.deviceId || serving >= 64)
         return fail();
@@ -110,7 +142,14 @@ export function peerWire(
   let size = 0;
   dc.onmessage = ({ data }) => {
     if (closed) return;
+    if (data instanceof ArrayBuffer && host && target) {
+      host.secureHost.receiveScreen(host.deviceId, target.sessionId, new Uint8Array(data));
+      return;
+    }
     if (data === '!') {
+      if (!parts.length && host && target)
+        host.secureHost.receiveScreen(host.deviceId, target.sessionId, target.end);
+      target = undefined;
       parts.length = size = 0;
       return;
     }
@@ -123,6 +162,7 @@ export function peerWire(
       parts.length >= Math.ceil(maxBytes / chunkSize)
     )
       return fail();
+    target = undefined;
     parts.push(data.slice(1));
     if (data[0] !== '.') return;
     try {
@@ -135,6 +175,32 @@ export function peerWire(
   };
   return {
     kind: 'hub_peer',
+    lost: lifetime.signal,
+    sendScreen(sessionId, end, packets) {
+      if (!packets.length) {
+        const index = queue.findIndex(
+          ({ screen }) => screen?.route.sessionId === sessionId && screen.route.end === end,
+        );
+        if (index >= 0) {
+          const item = queue[index]!;
+          const screen = item.screen!;
+          for (const packet of screen.packets.slice(screen.next)) queued -= packet.length;
+          // The header was already sent. Discard the tail and reset this record
+          // before the next JSON packet, including when the socket is backpressured.
+          queued -= item.text.length;
+          queue.splice(index, 1);
+          if (screen.next > 0) {
+            try {
+              dc.send('!');
+            } catch {
+              fail();
+            }
+            return;
+          }
+        }
+      }
+      send({ type: 'screen', id: ++serial, sessionId, end }, packets);
+    },
     get open() {
       return !closed && dc.readyState === 'open';
     },
@@ -193,6 +259,7 @@ export function peerWire(
     close() {
       if (closed) return;
       closed = true;
+      lifetime.abort();
       clearTimeout(drain);
       queue.length = parts.length = 0;
       for (const finish of pending.values()) finish();

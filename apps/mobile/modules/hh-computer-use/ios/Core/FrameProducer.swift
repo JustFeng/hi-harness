@@ -12,7 +12,9 @@ final class FrameProducer {
   private var lastRequest: UUID?
   private var watchGeometry = false
   private var lastGeometry: [Int]?
-  private var baseline: (seq: Int, hash: Int)?
+  private let video = PreviewVideoEncoder()
+  private var releaseVideo = false
+  private var baseline: (seq: Int, hash: Int, codec: String?)?
 
   init(store: CaptureStore, id: UUID, limit: Int = FrameEncoder.budget) {
     self.store = store
@@ -29,6 +31,7 @@ final class FrameProducer {
       }
       producer.lock.lock()
       defer { producer.lock.unlock() }
+      if session.phase != .running || session.preview == nil { producer.releaseVideo = true }
       producer.watchGeometry = session.phase == .running && session.watchGeometry == true
       if session.phase == .running, let request = session.request, request.id != producer.lastRequest {
         producer.pending = session
@@ -49,7 +52,10 @@ final class FrameProducer {
     let requested = pending
     pending = nil
     let watching = watchGeometry
+    let release = releaseVideo
+    releaseVideo = false
     lock.unlock()
+    if release { video.reset() }
     guard watching || requested != nil else { return }
     let direction = orientation()
     if watching, let buffer = CMSampleBufferGetImageBuffer(sample) {
@@ -77,12 +83,18 @@ final class FrameProducer {
         let hash = try preview.map {
           try FrameEncoder.fingerprint(buffer, orientation: direction, settings: $0.settings)
         }
-        let unchanged = baseline != nil && preview?.previousSeq == baseline?.seq && hash == baseline?.hash
+        let continuous = baseline != nil && preview?.previousSeq == baseline?.seq &&
+          preview?.codec == baseline?.codec
+        let force = preview?.forceKeyFrame == true
+        if preview != nil && !continuous { video.reset() }
+        let unchanged = continuous && !force && hash == baseline?.hash
         let frame = try FrameEncoder.encode(buffer, orientation: direction, for: requested,
-                                            limit: limit, unchanged: unchanged)
+                                            limit: limit, unchanged: unchanged, video: video,
+                                            pts: sample.presentationTimeStamp)
         try store.publish(frame, sessionID: id)
-        if let preview, let hash { baseline = (preview.frameSeq, hash) }
+        if let preview, let hash { baseline = (preview.frameSeq, hash, preview.codec) }
       } catch {
+        if requested.request?.preview != nil { video.reset() }
         // A cancelled or replaced request must not disturb the next one.
         _ = try? store.update {
           guard $0.matchesCapture(requested) else { throw CaptureError.denied }

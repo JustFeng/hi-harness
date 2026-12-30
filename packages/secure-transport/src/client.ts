@@ -20,6 +20,7 @@ import type { SyncServerMessage } from '@hi-harness/contracts';
 import type { Frame, DeviceIdentity, Session } from './crypto.js';
 import type { WireChannel } from './wire-channel.js';
 import { createExecutorReceiver, type ExecutorOptions } from './executor.js';
+import { createScreenSender } from './screen-stream.js';
 export * from './executor.js';
 // Keep failed ICE attempts local to this process and network. A force-relay
 // toggle explicitly resets the host even on platforms without NetworkInformation.
@@ -229,6 +230,7 @@ export async function createSecureTransport({
       let streamSessionId = '';
       let streamKeys: Session['keys'] | undefined;
       let streamSendSeq = 0;
+      let screen: ReturnType<typeof createScreenSender> | undefined;
       const streamReplay = new ReplayWindow(1); // Strict monotonic on ordered sync stream
       let clientState: Awaited<ReturnType<typeof createClientHello>>['state'] | undefined;
 
@@ -281,6 +283,8 @@ export async function createSecureTransport({
               void sendEncrypted({ type: 'executor_data', part, end: offset === data.length });
             }
           },
+          (record, key) => screen?.send(record, key),
+          (key) => screen?.cancel(key),
         );
       let recvQueue = Promise.resolve();
       const handleStreamFrame = async (frame: Frame) => {
@@ -310,6 +314,12 @@ export async function createSecureTransport({
                       adapter: executor.adapter,
                       platform: executor.platform,
                       name: executor.name,
+                      ...(executor.multiplex && { multiplex: true }),
+                      ...(executor.binaryScreen &&
+                        rawStream.sendBinary && {
+                          binaryScreen: 1,
+                          ...(executor.videoPreview && { videoPreview: 1 }),
+                        }),
                       ...(executor.onPreviewReady && { preview: true }),
                     },
                   }
@@ -349,6 +359,28 @@ export async function createSecureTransport({
             if (message.type !== 'pong')
               control.receive(event as Parameters<PeerSession['receive']>[0]);
           } else if (device) {
+            const ready = event as {
+              type: string;
+              binaryScreen?: number;
+              screenCancel?: number;
+              end?: number;
+            };
+            if (ready.type === 'screen_ack') return screen?.acknowledge(ready.end);
+            if (ready.type === 'ready' && ready.binaryScreen === 1) {
+              if (screen || !executor?.binaryScreen || !rawStream.sendBinary)
+                throw new Error('unexpected_screen_ready');
+              screen = createScreenSender(
+                { sessionId: streamSessionId, keys: streamKeys },
+                (bytes) => rawStream.sendBinary!(bytes),
+                fail,
+                ready.screenCancel === 1
+                  ? {
+                      path,
+                      cancel: (end) => void sendEncrypted({ type: 'screen_cancel', end }),
+                    }
+                  : undefined,
+              );
+            }
             if (message.type !== 'pong') device.message(message);
           } else {
             if (message.type !== 'pong') path?.business?.('sync', !!peer);
@@ -359,6 +391,7 @@ export async function createSecureTransport({
         }
       };
 
+      // An executor keeps its grant, controls and ACKs on the original socket across path changes.
       const peer = control || executor ? undefined : path?.channel;
       const rawStream = (peer ?? channel).openStream({
         async onOpen() {
@@ -382,6 +415,7 @@ export async function createSecureTransport({
               streamClosed = true;
               clearInterval(heartbeat);
               activeStreams.delete(handle);
+              screen?.close();
               device?.close();
               receiver?.close();
             }
@@ -398,6 +432,7 @@ export async function createSecureTransport({
           streamClosed = true;
           clearInterval(heartbeat);
           activeStreams.delete(handle);
+          screen?.close();
           rawStream.close();
           device?.close();
         },
