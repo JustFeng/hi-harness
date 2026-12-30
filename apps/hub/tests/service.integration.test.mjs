@@ -284,6 +284,54 @@ test(
   },
 );
 
+test(
+  'one stream carries HHF1 uploads and a 50 MiB chunked download from its own host',
+  { timeout: 15000 },
+  async (t) => {
+    const relay = await setup(t);
+    const headers = auth(relay.hostToken);
+    const host = new WebSocket(relay.hostUrl, { headers });
+    const other = new WebSocket(relay.hostUrl.replace(hostId, 'c'.repeat(24)), { headers });
+    await Promise.all([once(host, 'open'), once(other, 'open')]);
+    const opened = once(host, 'message');
+    const client = new WebSocket(
+      relay.hostUrl.replace('/host?', '/stream?') + '&deviceId=' + deviceId,
+    );
+    await once(client, 'open');
+    const { streamId, binary, screen } = JSON.parse((await opened)[0]);
+    assert.equal(binary, 1);
+    assert.equal(screen, 1);
+    const prefix = Buffer.from(streamId, 'ascii');
+    const upload = Buffer.alloc(16384, 0xff);
+    upload.write('HHF1');
+    const received = once(host, 'message');
+    client.send(upload);
+    assert.deepEqual(await received, [Buffer.concat([prefix, upload]), true]);
+
+    const chunkSize = 512 * 1024;
+    const overhead = 28;
+    const chunk = Buffer.alloc(chunkSize + overhead, 0xff);
+    other.send(Buffer.concat([prefix, chunk]));
+    const flushed = once(other, 'pong');
+    other.ping();
+    await flushed;
+    host.send(Buffer.concat([prefix, Buffer.alloc(overhead)]));
+    host.send(Buffer.concat([prefix, chunk, Buffer.alloc(1)]));
+    const count = (50 * 1024 * 1024) / chunkSize;
+    for (let i = 0; i < count; i++) {
+      chunk.writeUInt32BE(i);
+      const inbound = once(client, 'message');
+      host.send(Buffer.concat([prefix, chunk]));
+      const [data, isBinary] = await inbound;
+      assert.equal(isBinary, true);
+      assert.ok(data.equals(chunk));
+    }
+    const { summary } = relay.stats();
+    assert.equal(summary.streamFrameCount, count + 1);
+    assert.equal(summary.bytesRelayed, upload.length + count * chunk.length);
+  },
+);
+
 test('recent activity is bounded and expires independently from hourly rollups', async (t) => {
   const { createAnalytics } = await import('../dist/analytics.js');
   let time = Date.UTC(2026, 1, 1);

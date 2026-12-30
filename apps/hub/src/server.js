@@ -498,10 +498,33 @@ export async function startHubRelayServer({
           entry.lastSeenAt = Date.now();
         });
 
-        ws.on('message', (raw) => {
-          const text = String(raw);
+        ws.on('message', (raw, binary) => {
           entry.alive = true;
           entry.lastSeenAt = Date.now();
+          if (binary) {
+            // Only the currently registered host can route to its own client streams.
+            // Strip the UUID without converting the ciphertext to text or accumulating a file.
+            if (
+              hostEntries.get(hostId)?.ws !== ws ||
+              raw.length <= 36 + 28 ||
+              raw.length > 36 + 28 + 512 * 1024
+            )
+              return;
+            const client = clientStreams.get(raw.toString('latin1', 0, 36));
+            if (client?.host !== ws || client.ws.readyState !== client.ws.OPEN) return;
+            const frame = raw.subarray(36);
+            if (client.ws.bufferedAmount + frame.length > 2 * 1024 * 1024)
+              return client.ws.terminate();
+            totals.streamFrameCount++;
+            totals.bytesRelayed += frame.length;
+            entry.frameCount++;
+            entry.bytesRelayed += frame.length;
+            analytics.record(null, hostId, client.deviceId, frame.length);
+            onWireFrame?.('h2c_binary', frame);
+            send(client.ws, frame);
+            return;
+          }
+          const text = String(raw);
           onWireFrame?.('host_ws', text);
           let packet;
           try {
