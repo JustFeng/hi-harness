@@ -29,7 +29,7 @@ export interface DeviceAuthority {
   pair(code: string, device: DeviceRegistration, clientIp: string): Promise<boolean>;
   authorize(device: DeviceRegistration): Promise<void>;
 }
-type ExecutorIdentity = { adapter: string; name: string; platform: string };
+type ExecutorIdentity = { adapter: string; name: string; platform: string; preview?: boolean };
 interface Upstream {
   close(): void;
   send?(message: string): void;

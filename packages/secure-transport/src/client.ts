@@ -310,6 +310,7 @@ export async function createSecureTransport({
                       adapter: executor.adapter,
                       platform: executor.platform,
                       name: executor.name,
+                      ...(executor.onPreviewReady && { preview: true }),
                     },
                   }
                 : syncMode

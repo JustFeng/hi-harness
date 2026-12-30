@@ -11,6 +11,7 @@ import type { PluginDeviceClient } from '@hi-harness/plugin-sdk';
 import { WebSocket } from 'ws';
 import type { GatewayDependencies, GatewayOptions } from './api.js';
 import { sessionHash } from './http.js';
+import { ScreenPreviewReceiver } from './screen-preview.js';
 
 type Payload = Record<string, JsonValue>;
 type Registration = {
@@ -26,6 +27,7 @@ interface Endpoint {
   session: string;
   grantId?: string;
   owner?: { lifetime: AbortSignal; runId?: string };
+  preview?: boolean;
   releasing?: Promise<void>;
   info: { id: string; platform: string; name: string };
   authorized(): Promise<boolean>;
@@ -140,10 +142,12 @@ export function createDeviceExecutors(
           if (!device || !matches(context, adapter, device)) return unavailable();
           if (device.releasing) await device.releasing;
           lifetime.throwIfAborted();
+          if (active.get(id) !== device) return unavailable();
           const owner = device.owner ?? { lifetime };
           if (owner.lifetime !== lifetime) throw new ApplicationError('conflict', 'Device is busy');
           const abort = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
-          if (action.type === 'status') return device.call(action, abort);
+          if (action.type === 'status' || (action.type === 'preview' && device.preview))
+            return device.call(action, abort);
           device.owner = owner;
           const runId = typeof action.runId === 'string' ? action.runId : undefined;
           // The device can bind the first run before its reply reaches the gateway.
@@ -216,6 +220,8 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       let cancelled: string | undefined;
       let pending: { id: string; verifying?: boolean; finish(result?: Payload): void } | undefined;
       let checkingStatus: Promise<Payload> | undefined;
+      let preview: ScreenPreviewReceiver | undefined;
+      let previewEpoch = 0;
       let alive = true;
       const close = () => {
         unregister?.();
@@ -227,6 +233,7 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
         pending?.finish();
         ws.close(1008);
       };
+      // Slow handshakes may retry. Reserve 1008 for rejected credentials.
       const deadline = setTimeout(close, 5000);
       const heartbeat = setInterval(() => {
         if (!alive) return close();
@@ -238,6 +245,8 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       });
       ws.once('error', close);
       ws.once('close', () => {
+        previewEpoch++;
+        preview?.clear();
         clients.delete(ws);
         clearTimeout(deadline);
         clearInterval(heartbeat);
@@ -252,6 +261,35 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
       let authorized: () => Promise<boolean>;
       async function receive(frame: Payload) {
         if (unregister) {
+          if (preview && frame.version === 1) {
+            if (frame.type === 'previewEnd') {
+              previewEpoch++;
+              preview.clear();
+              return;
+            }
+            if (frame.type === 'preview') {
+              const epoch = previewEpoch;
+              const update = frame.update;
+              if (
+                !update ||
+                typeof update !== 'object' ||
+                !('frameSeq' in update) ||
+                !Number.isSafeInteger(update.frameSeq)
+              )
+                return close();
+              if (!(await authorized()) || epoch !== previewEpoch) return;
+              const accepted = preview.accept(update);
+              send(
+                JSON.stringify({
+                  version: 1,
+                  type: 'previewAck',
+                  frameSeq: update.frameSeq,
+                  accepted,
+                }),
+              );
+              return;
+            }
+          }
           // A successful reply may cross a cancellation in flight.
           if (cancelled && frame.id === cancelled && frame.version === 1) {
             cancelled = undefined;
@@ -293,8 +331,16 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
           reject();
           return false;
         };
+        if (
+          device &&
+          frame.adapter === 'hi-cua' &&
+          frame.platform === 'ios' &&
+          frame.preview === true
+        )
+          preview = new ScreenPreviewReceiver();
         unregister = deps.deviceExecutors!.register({
           context,
+          preview: !!preview,
           session: sessionHash(frame.token),
           adapter: frame.adapter,
           ...(device && { grantId: device.deviceId }),
@@ -311,6 +357,10 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
             if (Buffer.byteLength(message) > 16384)
               throw new ApplicationError('invalid_request', 'Device command too large');
             if (!(await authorized())) return unavailable();
+            if (preview && action.type === 'preview') {
+              signal?.throwIfAborted();
+              return preview.read(action.afterSeq);
+            }
             // The transport has one request slot. Discovery must not reject the next input or release.
             if (checkingStatus) await Promise.allSettled([checkingStatus]);
             signal?.throwIfAborted();
@@ -343,7 +393,13 @@ export function deviceListener(deps: GatewayDependencies, options: GatewayOption
           },
         });
         clearTimeout(deadline);
-        send(JSON.stringify({ version: 1, type: 'ready' }));
+        send(
+          JSON.stringify({
+            version: 1,
+            type: 'ready',
+            ...(preview && { preview: true, previewClock: Date.now() }),
+          }),
+        );
       }
       ws.on('message', (raw, binary) => {
         if (binary || (!unregister && raw.toString().length > 16384)) return close();

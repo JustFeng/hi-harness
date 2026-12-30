@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   connectHostToHub,
   createSecureTransport,
+  createExecutorReceiver,
   generateIdentity,
   pairDevice,
   formatHubPairingUri,
@@ -17,6 +18,69 @@ import {
   setCryptoProvider,
   isPairingLink,
 } from '../dist/index.js';
+
+test('preview timestamps preserve the age of the sample across clock skew', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 60000 });
+  for (const clock of [10000, 80000, undefined]) {
+    let channel, sent;
+    const receiver = createExecutorReceiver(
+      {
+        onRequest: async () => ({}),
+        onPreviewReady: (value) => {
+          channel = value;
+        },
+        onClose() {},
+      },
+      (frame) => {
+        sent = frame;
+      },
+    );
+    receiver.message({ version: 1, type: 'ready', preview: true, previewClock: clock });
+    const baseline = Date.now();
+    t.mock.timers.tick(500);
+    const pending = channel.send({ frameSeq: 1, ttlMs: 3000, capturedAt: baseline + 150 });
+    assert.equal(sent.update.capturedAt, (clock ?? baseline) + 150);
+    receiver.message({ version: 1, type: 'previewAck', frameSeq: 1, accepted: true });
+    assert.equal(await pending, true);
+    receiver.close();
+  }
+});
+
+test('the optional preview channel bounds in-flight frames and ignores late ACKs without cancelling actions', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sent = [];
+  let channel;
+  const pending = Promise.withResolvers();
+  const receiver = createExecutorReceiver(
+    {
+      onRequest: () => pending.promise,
+      onPreviewReady: (value) => {
+        channel = value;
+      },
+      onClose() {},
+    },
+    (frame) => sent.push(frame),
+  );
+  receiver.message({ version: 1, type: 'ready', preview: true });
+  receiver.message({ version: 1, id: 'observe', action: { type: 'observe' } });
+  const first = channel.send({ frameSeq: 1, ttlMs: 3000 });
+  assert.equal(await channel.send({ frameSeq: 2, ttlMs: 3000 }), false);
+  assert.equal(sent.length, 1);
+  t.mock.timers.tick(3000);
+  assert.equal(await first, false);
+  const next = channel.send({ frameSeq: 3, ttlMs: 3000 });
+  receiver.message({ version: 1, type: 'previewAck', frameSeq: 1, accepted: false });
+  receiver.message({ version: 1, type: 'previewAck', frameSeq: 3, accepted: true });
+  assert.equal(await next, true);
+  const ending = channel.send({ frameSeq: 4, ttlMs: 3000 });
+  channel.end();
+  assert.equal(await ending, false);
+  assert.equal(sent.at(-1).type, 'previewEnd');
+  pending.resolve({ ok: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.at(-1).id, 'observe');
+  receiver.close();
+});
 
 function issued() {
   return {

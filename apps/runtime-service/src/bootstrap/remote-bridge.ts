@@ -73,6 +73,7 @@ export function bridge(
               adapter: executor.adapter,
               platform: executor.platform,
               name: executor.name,
+              ...(executor.preview === true && { preview: true }),
             }
           : { cursor, mode };
         socket.send(JSON.stringify({ type: 'auth', token, agentId, ...fields }));

@@ -31,6 +31,7 @@ import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transpo
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
 import type { MobileNoticeKind } from '@hi-harness/contracts';
 import { attachAndroidExecutor } from './android-executor';
+import { attachIosExecutor } from './ios-executor';
 import { createIosPush, iosPushModule, type PushStatus } from './ios-push';
 import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
@@ -347,8 +348,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     [session?.transport],
   );
   useEffect(() => {
-    if (phase === 'connected' && isNetworkOnline && !isOfflineBrowsing && session?.transport)
+    if (phase === 'connected' && isNetworkOnline && !isOfflineBrowsing && session?.transport) {
+      if (Platform.OS === 'ios')
+        return attachIosExecutor(session.transport, session.grantSource, modelName || 'iPhone');
       return attachAndroidExecutor(session.transport, session.grantSource, modelName || 'Android');
+    }
   }, [phase, isNetworkOnline, isOfflineBrowsing, session?.transport, session?.grantSource]);
 
   const reloadProfiles = useCallback(() => {

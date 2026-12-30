@@ -718,6 +718,7 @@ export function createAuthenticatedTransportWithNative(
                     adapter: options.adapter,
                     platform: options.platform,
                     name: options.name,
+                    ...(options.onPreviewReady && { preview: true }),
                   }),
                 onFrame: receiver.message,
                 onError: receiver.close,
