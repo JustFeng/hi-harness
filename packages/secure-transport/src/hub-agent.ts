@@ -221,6 +221,12 @@ export function connectHostToHub({
     const onMessage = async (raw: Socket.MessageEvent) => {
       if (stopped || closedThisSocket) return;
       alive = true;
+      if (Buffer.isBuffer(raw.data) || raw.data instanceof ArrayBuffer) {
+        const bytes = Buffer.isBuffer(raw.data) ? raw.data : Buffer.from(raw.data);
+        const stream = streams.get(bytes.toString('ascii', 0, 36));
+        if (stream) await stream.onBinary(bytes.subarray(36));
+        return;
+      }
       let packet;
       try {
         const text = String(raw.data);
@@ -274,6 +280,7 @@ export function connectHostToHub({
         if (streams.has(streamId)) return;
         const attached = secureHost.attachSyncStream({
           clientIp,
+          binaryScreen: packet.binary === 1 && packet.screen === 1,
           openPath(deviceId) {
             if (socket !== ws || hubForce === undefined || pathCount >= 64) return;
             const connectionId = randomBytes(12).toString('hex');

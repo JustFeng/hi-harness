@@ -7,6 +7,7 @@ export interface StreamHandlers {
   onError(error: Error): void;
 }
 export interface WireStream {
+  sendBinary?: ((frame: Uint8Array<ArrayBuffer>) => void | Promise<void>) | undefined;
   send(frame: Frame): void;
   close(): void;
 }
@@ -92,6 +93,12 @@ export function createHubRelayChannel({
         }
       };
       return {
+        sendBinary(frame) {
+          if (closed || socket.readyState !== 1) throw new Error('stream_closed');
+          socket.send(
+            frame.buffer.byteLength === frame.length ? frame.buffer : frame.slice().buffer,
+          );
+        },
         send(envelope) {
           if (!closed && socket.readyState === 1) {
             socket.send(wrap(envelope));
@@ -207,6 +214,9 @@ export function createAutoChannel(
 
       tryConnect();
       return {
+        get sendBinary() {
+          return currentStream?.sendBinary?.bind(currentStream);
+        },
         send(envelope) {
           currentStream?.send(envelope);
         },

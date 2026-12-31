@@ -612,17 +612,37 @@ export async function startHubRelayServer({
         });
         touchDevice(deviceId, hostId, { streamDelta: 1 });
         analytics.record('stream_open', hostId, deviceId, 0, uaHint(req.headers['user-agent']));
-        send(hostEntry.ws, JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip }));
+        // binary:1 is HHF1 framing. Advertise uploads separately from download-only Hubs.
+        send(
+          hostEntry.ws,
+          JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip, binary: 1, screen: 1 }),
+        );
 
-        ws.on('message', (raw) => {
-          const text = String(raw);
-          const bytes = Buffer.byteLength(text);
+        ws.on('message', (raw, binary) => {
+          if (hostEntries.get(hostId) !== hostEntry || clientStreams.get(streamId) !== stream)
+            return ws.close();
+          if (
+            binary &&
+            (!Buffer.isBuffer(raw) ||
+              raw.length <= 28 ||
+              raw.length > 16384 ||
+              raw.readUInt32BE(0) !== 0x48484631)
+          )
+            return ws.close(1003);
+          const text = binary ? '' : String(raw);
+          const bytes = binary ? raw.length : Buffer.byteLength(text);
           totals.streamFrameCount++;
           totals.bytesRelayed += bytes;
           hostEntry.frameCount++;
           hostEntry.bytesRelayed += bytes;
           analytics.record(null, hostId, deviceId, bytes);
           hostEntry.lastSeenAt = Date.now();
+          if (binary) {
+            onWireFrame?.('c2h_binary', raw);
+            // The relay, never the device, supplies the authenticated socket's routing prefix.
+            send(hostEntry.ws, Buffer.concat([Buffer.from(streamId, 'ascii'), raw]));
+            return;
+          }
           onWireFrame?.('c2h_stream', text);
           try {
             const packet = JSON.parse(text);
